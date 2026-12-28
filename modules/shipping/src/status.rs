@@ -2,6 +2,7 @@ use opsapi::Error;
 use shippingapi::{ShipmentStatus, MAX_IDEMPOTENCY_KEY_BYTES, MAX_SOURCE_BYTES, MAX_TRACKING_BYTES, SHIPMENT_SOURCES};
 
 use crate::order_mail::MailKind;
+use crate::parcels::{lock_owner, make_parcel};
 use crate::service::{emit_status, internal, parse_status, status_text, Service};
 
 pub(crate) fn check_record(tracking: &str, source: &str, idempotency_key: &str) -> Result<(), Error> {
@@ -41,6 +42,9 @@ impl Service {
     ) -> Result<(), Error> {
         check_record(&tracking, &source, &idempotency_key)?;
         let mut tx = self.pool.begin().await.map_err(internal)?;
+        if self.carrier.name().is_some() {
+            lock_owner(&mut tx, &order_id).await.map_err(internal)?;
+        }
         let row: Option<(String, String, String)> =
             sqlx::query_as("SELECT user_id, status, tracking FROM shipping.shipments WHERE order_id = $1 FOR UPDATE")
                 .bind(&order_id)
@@ -107,6 +111,11 @@ impl Service {
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
+        if let Some(carrier) = self.carrier.name() {
+            if status == ShipmentStatus::Shipped || next_tracking != stored_tracking {
+                make_parcel(&mut tx, &order_id, carrier).await.map_err(internal)?;
+            }
+        }
         if moved {
             emit_status(&self.bus, &mut tx, &order_id, &user_id, status, &next_tracking)
                 .await

@@ -18,12 +18,15 @@
 //! Parcel lockers come from the provider `SHIPPING_POINTS_PROVIDER` names, none when it is unset (`points`). An order whose
 //! delivery method is a locker takes the locker's address (`order_lockers`) and keeps it once it is paid or `address_for`
 //! gave it to the ERP (`handed_lockers`); both rows go with the address (`order_locker`).
+//! A shipped order with a number gets a parcel (`parcels`) in the transaction that records either, while a carrier is set
+//! (`carrier`); no setting names one yet.
 //! A customer's choice about an order with a problem passes here to `storeapi::OrderProblems` unless the parcel was sent.
 
 mod address;
 mod address_book;
 mod admin;
 mod capabilities;
+mod carrier;
 pub mod conformance;
 mod fulfil;
 mod mail_job;
@@ -31,6 +34,8 @@ mod order_locker;
 mod order_mail;
 mod order_mail_send;
 mod order_mail_text;
+mod parcels;
+mod parcels_schema;
 mod points;
 mod points_fake;
 mod problem_choice;
@@ -227,6 +232,7 @@ impl Module for ShippingModule {
             .sql(return_mail::RETURN_MAIL_DDL)
             .sql(return_notice::RETURN_NOTICE_DDL)
             .sql(short_mail::SHORT_MAIL_DDL)
+            .sql(parcels_schema::PARCELS_DDL)
             .index(
                 "shipping.shipments_user_created_idx",
                 "CREATE INDEX shipments_user_created_idx ON shipping.shipments (user_id, created_at DESC, order_id DESC)",
@@ -280,6 +286,18 @@ impl Module for ShippingModule {
             .index(
                 "shipping.short_mail_jobs_user_idx",
                 "CREATE INDEX short_mail_jobs_user_idx ON shipping.short_mail_jobs (user_id)",
+            )
+            .index(
+                "shipping.parcels_current_idx",
+                "CREATE UNIQUE INDEX parcels_current_idx ON shipping.parcels (order_id) WHERE replaced_at IS NULL",
+            )
+            .index(
+                "shipping.parcels_order_idx",
+                "CREATE INDEX parcels_order_idx ON shipping.parcels (order_id)",
+            )
+            .index(
+                "shipping.parcels_due_idx",
+                "CREATE INDEX parcels_due_idx ON shipping.parcels (next_ask_at) WHERE next_ask_at IS NOT NULL",
             )
             .index(
                 "shipping.purged_users_pending_idx",
@@ -464,6 +482,8 @@ mod order_mail_send_tests;
 mod order_mail_tests;
 #[cfg(test)]
 mod order_mail_text_tests;
+#[cfg(test)]
+mod parcels_tests;
 #[cfg(test)]
 mod return_mail_tests;
 #[cfg(test)]

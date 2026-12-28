@@ -2,6 +2,7 @@
 //! take and how many calls run at once. Searches and lookups of one code have a share of calls each, so searches,
 //! which anybody can send, never keep an order from its locker.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use shippingapi::{
     MIN_LOCKER_QUERY_CHARS,
 };
 use tokio::sync::Semaphore;
+use tokio::time::error::Elapsed;
 
 use crate::points_fake::FakePoints;
 use crate::service::{env_text, Service};
@@ -45,6 +47,18 @@ impl Share {
             calls: Semaphore::new(calls),
             limit,
         }
+    }
+
+    /// Runs `call` once a place is free; the wait counts into the time limit.
+    pub(crate) async fn wait_for<T>(
+        &self,
+        call: impl Future<Output = anyhow::Result<T>>,
+    ) -> Result<anyhow::Result<T>, Elapsed> {
+        let asked = async {
+            let _call = self.calls.acquire().await?;
+            call.await
+        };
+        tokio::time::timeout(self.limit, asked).await
     }
 }
 
@@ -103,11 +117,7 @@ impl Points {
         if code.is_empty() || code.len() > MAX_LOCKER_CODE_BYTES {
             return Ok(None);
         }
-        let asked = async {
-            let _call = self.lookups.calls.acquire().await?;
-            provider.find(&code).await
-        };
-        answer(tokio::time::timeout(self.lookups.limit, asked).await)
+        answer(self.lookups.wait_for(provider.find(&code)).await)
     }
 }
 
@@ -126,7 +136,7 @@ fn checked_query(query: &str) -> Result<&str, Error> {
     Ok(text)
 }
 
-fn answer<T>(said: Result<anyhow::Result<T>, tokio::time::error::Elapsed>) -> Result<T, Error> {
+fn answer<T>(said: Result<anyhow::Result<T>, Elapsed>) -> Result<T, Error> {
     let failed = match said {
         Ok(Ok(answer)) => return Ok(answer),
         Ok(Err(e)) => format!("{e:#}"),

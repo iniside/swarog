@@ -6,6 +6,7 @@ use shippingapi::ShipmentStatus;
 use sqlx::PgPool;
 use storeapi::{Fulfillment, OrderProblems, Orders, PartialRefunds};
 
+use crate::carrier::Carrier;
 use crate::order_mail::OrderMail;
 use crate::points::Points;
 use crate::returns::DEFAULT_RETURN_DAYS;
@@ -22,6 +23,8 @@ pub(crate) struct Service {
     /// How many days after the delivery a customer can ask for a return.
     pub(crate) return_days: i32,
     pub(crate) points: Points,
+    /// Without a provider no order gets a parcel.
+    pub(crate) carrier: Carrier,
 }
 
 impl Service {
@@ -36,6 +39,7 @@ impl Service {
             order_mail: OnceLock::new(),
             return_days: DEFAULT_RETURN_DAYS,
             points: Points::new(None),
+            carrier: Carrier::new(None),
         }
     }
 
