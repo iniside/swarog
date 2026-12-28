@@ -24,9 +24,8 @@ _None._
   `modules/mail/src/admin.rs`; suspected to be the durable-plane test deadlock, not that
   step. Closed by: finding the hanging test and its wait, then a fix at the source.
   Source: 0c380299 hand-off.
-- [ ] **In-tree producer for `mail.send_requested`**
-  MAIL-03. Only mail consumes `SEND_REQUESTED` (Grep of modules/, lower bound). The
-  intended producer is accounts. Source: docs/roadmap/feature-tracker.md:246 @ fd797b3a
+- [x] **In-tree producer for `mail.send_requested`**
+  MAIL-03. Closed 2026-12-28: accounts, shipping, wishes and companies emit it. Source: docs/roadmap/feature-tracker.md:246 @ fd797b3a
   (2026-09-05).
 
 ### Known limits (admin-control-plane-redesign step 25)
