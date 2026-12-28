@@ -11,7 +11,7 @@ use storeapi::{
 
 use super::ApprovalRequest;
 use crate::checkout_code_tests::{cart, conflict, over_edge};
-use crate::company_checkout::tests::{anna, setup};
+use crate::company_checkout::tests::{self, anna};
 use crate::company_prices::tests::{dead, feed, told, Companies, BUYER, COMPANY, OTHER};
 use crate::delivery::tests::{settings as method_settings, CURRENCY};
 use crate::delivery::MethodSettings;
@@ -20,6 +20,14 @@ use crate::order_tests::line;
 use crate::orders::CheckoutRequest;
 use crate::tests::unique;
 use crate::vat::tests::Kit;
+
+/// The shop of the company's checkout, with the event log that a sent request is told on.
+pub(crate) async fn setup() -> Option<(Kit, Arc<Companies>)> {
+    let (k, companies) = tests::setup().await?;
+    let plane = asyncevents::Plane::new(k.pool.clone(), testdb::dsn().to_string()).unwrap();
+    plane.migrate().await.unwrap();
+    Some((k, companies))
+}
 
 fn asking(lines: &[CartLine], method: Option<&str>, shown_total: i64) -> ApprovalRequest {
     ApprovalRequest {
@@ -34,27 +42,27 @@ fn asking(lines: &[CartLine], method: Option<&str>, shown_total: i64) -> Approva
 
 impl Kit {
     /// The request for what the cart costs the company now, by courier.
-    async fn over(&self, lines: &[CartLine]) -> ApprovalRequest {
+    pub(crate) async fn over(&self, lines: &[CartLine]) -> ApprovalRequest {
         asking(lines, Some(&self.s.courier), self.company_quote(lines).await.total)
     }
 
-    async fn ask(&self, request: &ApprovalRequest) -> Result<CompanyApproval, Error> {
+    pub(crate) async fn ask(&self, request: &ApprovalRequest) -> Result<CompanyApproval, Error> {
         let svc = self.s.svc();
         svc.ask_company_approval(anna(), COMPANY.into(), request.clone()).await
     }
 
-    async fn mine(&self, cursor: &str, limit: i64) -> Result<CompanyApprovalPage, Error> {
+    pub(crate) async fn mine(&self, cursor: &str, limit: i64) -> Result<CompanyApprovalPage, Error> {
         let svc = self.s.svc();
         svc.my_company_approvals(anna(), COMPANY.into(), cursor.into(), limit)
             .await
     }
 
-    async fn one(&self, company: &str, id: &str) -> Result<CompanyApproval, Error> {
+    pub(crate) async fn one(&self, company: &str, id: &str) -> Result<CompanyApproval, Error> {
         let svc = self.s.svc();
         svc.my_company_approval(anna(), company.into(), id.into()).await
     }
 
-    async fn sent(&self) -> i64 {
+    pub(crate) async fn sent(&self) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM store.company_approvals")
             .fetch_one(&self.pool)
             .await
@@ -62,7 +70,7 @@ impl Kit {
     }
 
     /// What somebody did to the request, and in how many seconds it runs out.
-    async fn put(&self, id: &str, state: &str, runs_out_in: f64) {
+    pub(crate) async fn put(&self, id: &str, state: &str, runs_out_in: f64) {
         sqlx::query(
             "UPDATE store.company_approvals SET state = $2, expires_at = now() + make_interval(secs => $3) WHERE id = $1",
         )
@@ -75,7 +83,7 @@ impl Kit {
     }
 
     /// A private order tied to the request.
-    async fn tie(&self, id: &str, pan: &str) -> String {
+    pub(crate) async fn tie(&self, id: &str, pan: &str) -> String {
         let private = cart(&[line(pan, 1)], None, Some(&self.s.courier), 1_230 + PRICE);
         let order = self.press(&private).await.unwrap().id;
         sqlx::query("INSERT INTO store.company_approval_orders (order_id, approval_id) VALUES ($1, $2)")
@@ -464,11 +472,11 @@ async fn the_buyer_pages_through_their_own_requests_and_sees_how_each_stands() {
     let decision = got.decision.unwrap();
     let want = ApprovalDecision {
         verdict: ApprovalVerdict::Approved,
-        decided_by: "maria".into(),
+        decided_by: None,
         decided_at: decision.decided_at.clone(),
         comment: Some("Fine".into()),
     };
-    assert_eq!(decision, want);
+    assert_eq!(decision, want, "the buyer is not told who decided");
     k.s.svc().cancel_order(anna(), order).await.unwrap();
     let got = k.one(COMPANY, id).await.unwrap();
     assert_eq!((got.state, got.order_id), (ApprovalState::Expired, None));

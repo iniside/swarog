@@ -2,8 +2,9 @@ use bus::HistoryPolicy;
 use serde_json::json;
 
 use crate::{
-    Delivery, Line, OrderPaid, OrderRefunded, OrderShortOfStock, PartialRefundOutcome, PartialRefundSettled,
-    RefundReason, ORDER_PAID, ORDER_REFUNDED, ORDER_SHORT_OF_STOCK, PARTIAL_REFUND_SETTLED,
+    CompanyApprovalChanged, CompanyApprovalState, Delivery, Line, OrderPaid, OrderRefunded, OrderShortOfStock,
+    PartialRefundOutcome, PartialRefundSettled, RefundReason, COMPANY_APPROVAL_CHANGED, ORDER_PAID, ORDER_REFUNDED,
+    ORDER_SHORT_OF_STOCK, PARTIAL_REFUND_SETTLED,
 };
 
 #[test]
@@ -13,6 +14,7 @@ fn every_topic_is_version_1_retained_30_days() {
         (*ORDER_REFUNDED.contract(), "store.order_refunded"),
         (*PARTIAL_REFUND_SETTLED.contract(), "store.partial_refund_settled"),
         (*ORDER_SHORT_OF_STOCK.contract(), "store.order_short_of_stock"),
+        (*COMPANY_APPROVAL_CHANGED.contract(), "store.company_approval_changed"),
     ] {
         assert_eq!(contract.topic, topic);
         assert_eq!(contract.version, 1, "{topic}");
@@ -33,7 +35,8 @@ fn golden_samples_cover_every_topic_and_round_trip() {
             ("store.order_paid", 1),
             ("store.order_refunded", 1),
             ("store.partial_refund_settled", 1),
-            ("store.order_short_of_stock", 1)
+            ("store.order_short_of_stock", 1),
+            ("store.company_approval_changed", 1)
         ]
     );
     for (topic, _, value) in samples {
@@ -49,6 +52,13 @@ fn golden_samples_cover_every_topic_and_round_trip() {
             "store.order_short_of_stock" => {
                 assert_eq!(value, json!({"order_id": "order-1", "user_id": "user-1"}));
                 let parsed: OrderShortOfStock = serde_json::from_value(value.clone()).expect("short parses");
+                assert_eq!(serde_json::to_value(parsed).expect("serializes"), value);
+            }
+            "store.company_approval_changed" => {
+                let wire = json!({"approval_id": "approval-1", "company_id": "company-1", "user_id": "user-1",
+                                  "revision": 2, "state": "waiting"});
+                assert_eq!(value, wire);
+                let parsed: CompanyApprovalChanged = serde_json::from_value(value.clone()).expect("changed parses");
                 assert_eq!(serde_json::to_value(parsed).expect("serializes"), value);
             }
             _ => {
@@ -141,6 +151,18 @@ fn partial_refund_outcomes_on_the_wire() {
         (PartialRefundOutcome::Failed, "failed"),
     ] {
         assert_eq!(serde_json::to_value(outcome).expect("serializes"), json!(wire));
+    }
+}
+
+#[test]
+fn states_of_a_request_on_the_wire() {
+    for (state, wire) in [
+        (CompanyApprovalState::Waiting, "waiting"),
+        (CompanyApprovalState::Approved, "approved"),
+        (CompanyApprovalState::Rejected, "rejected"),
+        (CompanyApprovalState::ChangesWanted, "changes_wanted"),
+    ] {
+        assert_eq!(serde_json::to_value(state).expect("serializes"), json!(wire));
     }
 }
 

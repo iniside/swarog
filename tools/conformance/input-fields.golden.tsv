@@ -643,6 +643,14 @@ store.reportFulfilled	idempotency_key	wire
 store.reportFulfilled	order_id	wire
 store.retire	external_ref	wire
 store.retire	source	wire
+store.reviseCompanyApproval	approval_id	external
+store.reviseCompanyApproval	code	external
+store.reviseCompanyApproval	company_id	external
+store.reviseCompanyApproval	delivery_method	external
+store.reviseCompanyApproval	idempotency_key	external
+store.reviseCompanyApproval	lines.product_id	external
+store.reviseCompanyApproval	note	external
+store.reviseCompanyApproval	seen_state	external
 store.setStock	levels.external_ref	wire
 store.setStock	reflected_orders	wire
 store.setStock	source	wire
@@ -676,6 +684,9 @@ store.upsertProducts	decls.texts.title.en	wire
 store.upsertProducts	decls.texts.title.pl	wire
 store.upsertProducts	decls.title	wire
 store.upsertProducts	source	wire
+store.withdrawCompanyApproval	approval_id	external
+store.withdrawCompanyApproval	company_id	external
+store.withdrawCompanyApproval	seen_state	external
 tracker.addArea	name	external
 tracker.addArea	project	external
 tracker.addMember	handle	external

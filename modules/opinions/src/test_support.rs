@@ -9,9 +9,10 @@ use opinionsapi::{Author, MyReview, ReviewDraft, SentVersion};
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyApproval, CompanyApprovalPage, CompanyOrder,
-    CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView,
-    Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
+    ApprovalState, AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyApproval, CompanyApprovalPage,
+    CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort,
+    FamilyView, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct,
+    Storefront,
 };
 use tokio::sync::oneshot;
 
@@ -293,6 +294,34 @@ impl Storefront for FakeStore {
         _identity: Identity,
         _company_id: String,
         _approval_id: String,
+    ) -> Result<CompanyApproval, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn revise_company_approval(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _approval_id: String,
+        _seen_state: Option<ApprovalState>,
+        _seen_revision: i64,
+        _lines: Vec<CartLine>,
+        _idempotency_key: String,
+        _delivery_method: Option<String>,
+        _shown_total: i64,
+        _code: Option<String>,
+        _note: Option<String>,
+    ) -> Result<CompanyApproval, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn withdraw_company_approval(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _approval_id: String,
+        _seen_state: Option<ApprovalState>,
+        _seen_revision: i64,
     ) -> Result<CompanyApproval, Error> {
         unreachable!("no review asks this")
     }

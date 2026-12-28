@@ -151,6 +151,8 @@ async fn store_svc_judges_the_limit_its_companies_peer_answers() {
         return;
     };
     let (database, pool) = own_database(&shared).await;
+    let plane = asyncevents::Plane::new(pool.clone(), testdb::dsn().to_string()).unwrap();
+    plane.migrate().await.unwrap();
     let companies = peer(true);
     let ctx = process(&pool, companies.local_addr().to_string()).await;
     let feed = ctx

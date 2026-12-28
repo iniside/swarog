@@ -7,7 +7,7 @@ use std::sync::Arc;
 use companiesapi::{Company, CompanyDirectory, CompanyName, CompanyRole, FoundCompany};
 use opsapi::{Error, Identity, Status};
 use storeapi::{
-    AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText, MediaDecl, Offer,
+    ApprovalState, AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText, MediaDecl, Offer,
     PartialRefundAnswer, PriceListDecl, PriceRowDecl, PriceSource, ProductDecl, ProductGroup, ProductKind,
     ProductTexts, RefundRefusal, StockLevel,
 };
@@ -354,20 +354,26 @@ pub fn conformance_company_quote_delivery_method_rejected(len: usize) -> bool {
     })
 }
 
-/// Drives one text of `ask_company_approval`, named by its path on the wire, without a `companies`: what passes the
-/// checks is Unavailable.
+/// Drives one text of `ask_company_approval`, or of `revise_company_approval` when `revises`, named by its path on the
+/// wire, without a `companies`: what passes the checks is Unavailable.
 #[doc(hidden)]
-pub fn conformance_ask_approval_field_rejected(field: &str, len: usize) -> bool {
+pub fn conformance_approval_field_rejected(revises: bool, field: &str, len: usize) -> bool {
     let mut request = approval_request();
     match field {
         "idempotency_key" => request.key = text(len),
         "delivery_method" => request.delivery_method = Some(text(len)),
         "note" => request.note = Some(text(len)),
-        other => panic!("no ask_company_approval field {other:?}"),
+        other => panic!("a request for approval has no field {other:?}"),
     }
     rejected(|svc| async move {
-        svc.ask_company_approval(Identity::user(PROBE_USER), PROBE_ID.into(), request)
-            .await
+        let who = Identity::user(PROBE_USER);
+        if revises {
+            let seen = Some(ApprovalState::Waiting);
+            svc.revise_company_approval(who, PROBE_ID.into(), PROBE_ID.into(), seen, 1, request)
+                .await
+        } else {
+            svc.ask_company_approval(who, PROBE_ID.into(), request).await
+        }
     })
 }
 
@@ -434,7 +440,7 @@ pub async fn conformance_company_orders_outage() -> Result<(), Error> {
     asked.map(|_| ())
 }
 
-/// A request for approval and the reads of one's own over the same `companies`: an error, never "may not buy".
+/// A request for approval, its changes and the reads of one's own over the same `companies`: an error, never "may not buy".
 #[doc(hidden)]
 pub async fn conformance_company_approvals_outage() -> Result<(), Error> {
     let who = || Identity::user(PROBE_USER);
@@ -442,7 +448,16 @@ pub async fn conformance_company_approvals_outage() -> Result<(), Error> {
     let listed = svc.my_company_approvals(who(), PROBE_ID.into(), String::new(), 0);
     let one = svc.my_company_approval(who(), PROBE_ID.into(), PROBE_ID.into());
     let asked = svc.ask_company_approval(who(), PROBE_ID.into(), approval_request());
-    for answer in [listed.await.map(|_| ()), one.await.map(|_| ())] {
+    let (seen, id) = (Some(ApprovalState::Waiting), || PROBE_ID.to_owned());
+    let revised = svc.revise_company_approval(who(), id(), id(), seen, 1, approval_request());
+    let withdrawn = svc.withdraw_company_approval(who(), id(), id(), seen, 1);
+    let others = [
+        listed.await.map(|_| ()),
+        one.await.map(|_| ()),
+        revised.await.map(|_| ()),
+        withdrawn.await.map(|_| ()),
+    ];
+    for answer in others {
         match answer {
             Err(e) if e.status == Status::Unavailable => {}
             other => return other,

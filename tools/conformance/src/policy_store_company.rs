@@ -31,13 +31,15 @@ const ASK_LINES: &str = "opaque uuids, at most storeapi::MAX_CART_LINES per call
 const ASK_CODE: &str =
     "never read: a request for approval with a code is refused with one word, whatever its text, and nothing keeps it";
 
-const ASK_KEY: &str = "store::orders::check_idempotency_key checks the key is 1..=MAX_IDEMPOTENCY_KEY_BYTES bytes before the company is asked for. The \"store ask company approval idempotency key\" CapCase drives Service::ask_company_approval ITSELF without a `companies`, so at the cap it answers Unavailable and over it Invalid";
+const ASK_KEY: &str = "store::orders::check_idempotency_key checks the key is 1..=MAX_IDEMPOTENCY_KEY_BYTES bytes before the company is asked for. The \"store ask company approval idempotency key\" and \"store revise company approval idempotency key\" CapCases drive Service::ask_company_approval and Service::revise_company_approval THEMSELVES without a `companies`, so at the cap each answers Unavailable and over it Invalid";
 
-const ASK_METHOD: &str = "store::quote::check_asked runs store::delivery::check_key (1..=MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens) on a named method before the company is asked for. The \"store ask company approval delivery method\" CapCase drives Service::ask_company_approval ITSELF without a `companies`, so at the cap it answers Unavailable and over it Invalid";
+const ASK_METHOD: &str = "store::quote::check_asked runs store::delivery::check_key (1..=MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens) on a named method before the company is asked for. The \"store ask company approval delivery method\" and \"store revise company approval delivery method\" CapCases drive Service::ask_company_approval and Service::revise_company_approval THEMSELVES without a `companies`, so at the cap each answers Unavailable and over it Invalid";
 
-const ASK_NOTE: &str = "store::company_approvals::checked trims the note and refuses one over MAX_APPROVAL_TEXT_BYTES or with a control character other than newline and tab before the company is asked for. The \"store ask company approval note\" CapCase drives Service::ask_company_approval ITSELF without a `companies`, so at the cap it answers Unavailable and over it Invalid";
+const ASK_NOTE: &str = "store::company_approvals::checked trims the note and refuses one over MAX_APPROVAL_TEXT_BYTES or with a control character other than newline and tab before the company is asked for. The \"store ask company approval note\" and \"store revise company approval note\" CapCases drive Service::ask_company_approval and Service::revise_company_approval THEMSELVES without a `companies`, so at the cap each answers Unavailable and over it Invalid";
 
 const APPROVAL: &str = "an opaque uuid: store::company_approval_read answers NotFound for any id store::catalog::is_uuid_text does not admit, before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
+
+const SEEN_STATE: &str = "a closed vocabulary, not free text: storeapi::ApprovalState is an enum, so the request decode refuses any other value, and store::company_approvals::Seen refuses a state the change is not taken from";
 
 const PRICES_CALL: &str = "store.companyPrices";
 const CODES_CALL: &str = "store.productsByCode";
@@ -48,6 +50,8 @@ const CHECKOUT_CALL: &str = "store.startCheckout";
 const ASK_CALL: &str = "store.askCompanyApproval";
 const APPROVALS_CALL: &str = "store.myCompanyApprovals";
 const APPROVAL_CALL: &str = "store.myCompanyApproval";
+const REVISE_CALL: &str = "store.reviseCompanyApproval";
+const WITHDRAW_CALL: &str = "store.withdrawCompanyApproval";
 
 fn key(method: &str, field: &str) -> InputKey {
     InputKey {
@@ -64,16 +68,31 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         basis: METHOD,
     };
     let validated = |cap, basis| InputPolicy::Validated { cap, basis };
-    let ask_key = validated(storeapi::MAX_IDEMPOTENCY_KEY_BYTES, ASK_KEY);
-    let ask_method = validated(storeapi::MAX_DELIVERY_KEY_BYTES, ASK_METHOD);
-    let ask_note = validated(storeapi::MAX_APPROVAL_TEXT_BYTES, ASK_NOTE);
-    vec![
-        (key(ASK_CALL, "code"), opaque(ASK_CODE)),
-        (key(ASK_CALL, "company_id"), opaque(COMPANY)),
-        (key(ASK_CALL, "delivery_method"), ask_method),
-        (key(ASK_CALL, "idempotency_key"), ask_key),
-        (key(ASK_CALL, "lines.product_id"), opaque(ASK_LINES)),
-        (key(ASK_CALL, "note"), ask_note),
+    let contents = |call| {
+        [
+            (key(call, "code"), opaque(ASK_CODE)),
+            (key(call, "company_id"), opaque(COMPANY)),
+            (
+                key(call, "delivery_method"),
+                validated(storeapi::MAX_DELIVERY_KEY_BYTES, ASK_METHOD),
+            ),
+            (
+                key(call, "idempotency_key"),
+                validated(storeapi::MAX_IDEMPOTENCY_KEY_BYTES, ASK_KEY),
+            ),
+            (key(call, "lines.product_id"), opaque(ASK_LINES)),
+            (
+                key(call, "note"),
+                validated(storeapi::MAX_APPROVAL_TEXT_BYTES, ASK_NOTE),
+            ),
+        ]
+    };
+    let mut rows = vec![
+        (key(REVISE_CALL, "approval_id"), opaque(APPROVAL)),
+        (key(REVISE_CALL, "seen_state"), opaque(SEEN_STATE)),
+        (key(WITHDRAW_CALL, "approval_id"), opaque(APPROVAL)),
+        (key(WITHDRAW_CALL, "company_id"), opaque(COMPANY)),
+        (key(WITHDRAW_CALL, "seen_state"), opaque(SEEN_STATE)),
         (key(APPROVALS_CALL, "company_id"), opaque(COMPANY)),
         (key(APPROVALS_CALL, "cursor"), opaque(ORDERS_CURSOR)),
         (key(APPROVAL_CALL, "company_id"), opaque(COMPANY)),
@@ -90,18 +109,20 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key(QUOTE_CALL, "company_id"), opaque(COMPANY)),
         (key(QUOTE_CALL, "delivery_method"), method),
         (key(QUOTE_CALL, "lines.product_id"), opaque(LINES)),
-    ]
+    ];
+    rows.extend([ASK_CALL, REVISE_CALL].into_iter().flat_map(contents));
+    rows
 }
 
 pub(crate) fn cap_cases() -> Vec<CapCase> {
-    let ask = |name, cap, proves, field: &'static str| CapCase {
+    let approval = |revises, name, cap, proves, field: &'static str| CapCase {
         name,
         cap,
         exact: false,
         writer: None,
         credential: None,
         proves,
-        probe: Arc::new(move |len| store::conformance::conformance_ask_approval_field_rejected(field, len)),
+        probe: Arc::new(move |len| store::conformance::conformance_approval_field_rejected(revises, field, len)),
     };
     vec![
         CapCase {
@@ -113,22 +134,46 @@ pub(crate) fn cap_cases() -> Vec<CapCase> {
             proves: &[(QUOTE_CALL, "delivery_method")],
             probe: Arc::new(store::conformance::conformance_company_quote_delivery_method_rejected),
         },
-        ask(
+        approval(
+            false,
             "store ask company approval idempotency key",
             storeapi::MAX_IDEMPOTENCY_KEY_BYTES,
             &[(ASK_CALL, "idempotency_key")],
             "idempotency_key",
         ),
-        ask(
+        approval(
+            false,
             "store ask company approval delivery method",
             storeapi::MAX_DELIVERY_KEY_BYTES,
             &[(ASK_CALL, "delivery_method")],
             "delivery_method",
         ),
-        ask(
+        approval(
+            false,
             "store ask company approval note",
             storeapi::MAX_APPROVAL_TEXT_BYTES,
             &[(ASK_CALL, "note")],
+            "note",
+        ),
+        approval(
+            true,
+            "store revise company approval idempotency key",
+            storeapi::MAX_IDEMPOTENCY_KEY_BYTES,
+            &[(REVISE_CALL, "idempotency_key")],
+            "idempotency_key",
+        ),
+        approval(
+            true,
+            "store revise company approval delivery method",
+            storeapi::MAX_DELIVERY_KEY_BYTES,
+            &[(REVISE_CALL, "delivery_method")],
+            "delivery_method",
+        ),
+        approval(
+            true,
+            "store revise company approval note",
+            storeapi::MAX_APPROVAL_TEXT_BYTES,
+            &[(REVISE_CALL, "note")],
             "note",
         ),
     ]

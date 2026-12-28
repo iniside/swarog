@@ -224,6 +224,7 @@ fn defined_topics() -> Vec<Contract> {
         of(storeevents::ORDER_REFUNDED.contract()),
         of(storeevents::PARTIAL_REFUND_SETTLED.contract()),
         of(storeevents::ORDER_SHORT_OF_STOCK.contract()),
+        of(storeevents::COMPANY_APPROVAL_CHANGED.contract()),
         of(shippingevents::STATUS_CHANGED.contract()),
         of(opinionsevents::TOTALS_CHANGED.contract()),
         of(webhooksevents::SOURCE_DECLARED.contract()),

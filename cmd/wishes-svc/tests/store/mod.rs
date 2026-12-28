@@ -7,9 +7,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyApproval, CompanyApprovalPage, CompanyOrder,
-    CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort,
-    FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView,
+    ApprovalState, AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyApproval, CompanyApprovalPage,
+    CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage,
+    FamilySort, FamilyView, LocalText, Order, OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView,
     ReceivedProduct, Storefront,
 };
 
@@ -237,6 +237,34 @@ impl Storefront for OneFamily {
         _identity: Identity,
         _company_id: String,
         _approval_id: String,
+    ) -> Result<CompanyApproval, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn revise_company_approval(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _approval_id: String,
+        _seen_state: Option<ApprovalState>,
+        _seen_revision: i64,
+        _lines: Vec<CartLine>,
+        _idempotency_key: String,
+        _delivery_method: Option<String>,
+        _shown_total: i64,
+        _code: Option<String>,
+        _note: Option<String>,
+    ) -> Result<CompanyApproval, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn withdraw_company_approval(
+        &self,
+        _identity: Identity,
+        _company_id: String,
+        _approval_id: String,
+        _seen_state: Option<ApprovalState>,
+        _seen_revision: i64,
     ) -> Result<CompanyApproval, Error> {
         unreachable!("no list asks this")
     }

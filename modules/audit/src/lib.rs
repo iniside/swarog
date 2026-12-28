@@ -76,6 +76,7 @@ const DURABLE_TOPICS: &[&str] = &[
     "store.order_refunded",
     "store.partial_refund_settled",
     "store.order_short_of_stock",
+    "store.company_approval_changed",
     "shipping.status_changed",
     "opinions.totals_changed",
 ];
@@ -117,6 +118,7 @@ const DURABLE_SPEC_IDS: &[&str] = &[
     "audit.store-order-refunded.v1",
     "audit.store-partial-refund-settled.v1",
     "audit.store-order-short-of-stock.v1",
+    "audit.store-company-approval-changed.v1",
     "audit.shipping-status-changed.v1",
     "audit.opinions-totals-changed.v1",
 ];

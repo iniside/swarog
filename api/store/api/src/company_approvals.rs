@@ -10,6 +10,10 @@ pub const COMPANY_APPROVAL_NOT_NEEDED: &str = "company_approval_not_needed";
 /// company.
 pub const COMPANY_APPROVALS_FULL: &str = "company_approvals_full";
 
+/// The word of a change refused with `Status::Conflict` because the request does not stand as the caller saw it any
+/// more. The text after it tells the state and the revision it has now.
+pub const COMPANY_APPROVAL_CHANGED: &str = "company_approval_changed";
+
 /// Most open requests of one buyer for one company. Open is one that waits, one a manager wants changed, and an
 /// approved one that was not ordered, each until its `CompanyApproval::expires_at`.
 pub const MAX_OPEN_APPROVALS: i64 = 10;
@@ -42,11 +46,12 @@ pub enum ApprovalVerdict {
 }
 
 /// What a manager decided about the revision a request is at. `decided_by` is their account, which may have left the
-/// company or be deleted since.
+/// company or be deleted since; it is only told to a manager or an accountant of the company, never to the buyer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalDecision {
     pub verdict: ApprovalVerdict,
-    pub decided_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
     pub decided_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,

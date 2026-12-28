@@ -9,7 +9,7 @@ use storeapi::{
 };
 
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
-use crate::company_approvals::ApprovalRequest;
+use crate::company_approvals::{ApprovalRequest, Seen};
 use crate::order_read::ts;
 use crate::orders::folded;
 use crate::service::{caller, internal, Service};
@@ -34,7 +34,7 @@ macro_rules! columns {
         concat!(
             "a.id, a.company_id, a.user_id, s.state, a.revision, r.currency, r.total, r.net_total, r.limit_amount, \
              r.limit_currency, r.delivery_key, r.delivery_pl, r.delivery_en, r.delivery_kind, r.delivery_price, \
-             r.delivery_vat_rate_bp, r.note, r.verdict, r.decided_by, r.comment, \
+             r.delivery_vat_rate_bp, r.note, r.verdict, r.comment, \
              CASE WHEN s.state = 'ordered' THEN o.id END AS order_id, ",
             lines_of!("a.revision"),
             " AS lines, ",
@@ -80,7 +80,7 @@ const ONE_OF_MINE_SQL: &str = concat!(
 const OF_KEY_SQL: &str = concat!(
     "SELECT ",
     columns!(),
-    ", k.delivery_key AS key_delivery, k.note AS key_note, ",
+    ", k.revision AS key_revision, k.delivery_key AS key_delivery, k.note AS key_note, ",
     lines_of!("k.revision"),
     " AS key_lines ",
     approvals!(),
@@ -117,7 +117,6 @@ struct ApprovalRow {
     delivery_vat_rate_bp: Option<i32>,
     note: Option<String>,
     verdict: Option<String>,
-    decided_by: Option<String>,
     decided_at: Option<String>,
     comment: Option<String>,
     order_id: Option<String>,
@@ -132,6 +131,7 @@ struct ApprovalRow {
 struct KeyRow {
     #[sqlx(flatten)]
     now: ApprovalRow,
+    key_revision: i64,
     key_delivery: Option<String>,
     key_note: Option<String>,
     key_lines: Json<Vec<Line>>,
@@ -148,6 +148,18 @@ fn parse_state(s: &str) -> Result<ApprovalState, Error> {
         "expired" => ApprovalState::Expired,
         other => return Err(internal(format!("unknown state of an approval {other:?}"))),
     })
+}
+
+pub(crate) fn state_text(state: ApprovalState) -> &'static str {
+    match state {
+        ApprovalState::Waiting => "waiting",
+        ApprovalState::ChangesWanted => "changes_wanted",
+        ApprovalState::Approved => "approved",
+        ApprovalState::Ordered => "ordered",
+        ApprovalState::Rejected => "rejected",
+        ApprovalState::Withdrawn => "withdrawn",
+        ApprovalState::Expired => "expired",
+    }
 }
 
 fn parse_verdict(s: &str) -> Result<ApprovalVerdict, Error> {
@@ -170,7 +182,20 @@ fn line_of(line: Line) -> ApprovalLine {
     }
 }
 
+fn no_such_request() -> Error {
+    Error::not_found("no such request")
+}
+
+/// An id that no request can have never reaches a statement.
+pub(crate) fn check_approval_id(id: &str) -> Result<(), Error> {
+    if is_uuid_text(id) {
+        return Ok(());
+    }
+    Err(no_such_request())
+}
+
 impl ApprovalRow {
+    /// The request as its buyer reads it: who decided is left out.
     fn approval(self) -> Result<CompanyApproval, Error> {
         let delivery = self
             .delivery_key
@@ -185,11 +210,11 @@ impl ApprovalRow {
                 kind: self.delivery_kind,
                 net_price: net_of_delivery((self.delivery_vat_rate_bp, price)),
             });
-        let decision = match self.verdict.zip(self.decided_by).zip(self.decided_at) {
+        let decision = match self.verdict.zip(self.decided_at) {
             None => None,
-            Some(((verdict, decided_by), decided_at)) => Some(ApprovalDecision {
+            Some((verdict, decided_at)) => Some(ApprovalDecision {
                 verdict: parse_verdict(&verdict)?,
-                decided_by,
+                decided_by: None,
                 decided_at,
                 comment: self.comment,
             }),
@@ -221,12 +246,14 @@ impl ApprovalRow {
 }
 
 impl Service {
-    /// The request that was sent under the key, as it stands now; a conflict when something else was.
+    /// The request that was sent under the key, or whose revision after `seen` was, as it stands now; a conflict when
+    /// something else was.
     pub(crate) async fn approval_of_key(
         &self,
         user: &str,
         company_id: &str,
         request: &ApprovalRequest,
+        seen: Option<&Seen>,
     ) -> Result<Option<CompanyApproval>, Error> {
         let row: Option<KeyRow> = sqlx::query_as(OF_KEY_SQL)
             .bind(user)
@@ -239,7 +266,12 @@ impl Service {
         };
         let sent = row.key_lines.iter().map(|l| (l.product_id.as_str(), l.quantity));
         let asked = request.lines.iter().map(|l| (l.product_id.as_str(), l.quantity));
-        let same = row.now.company_id == company_id
+        let same_place = match seen {
+            None => row.key_revision == 1,
+            Some(seen) => row.now.id == seen.approval_id && row.key_revision - 1 == seen.revision,
+        };
+        let same = same_place
+            && row.now.company_id == company_id
             && row.key_delivery == request.delivery_method
             && row.key_note == request.note
             && request.code.is_none()
@@ -294,17 +326,23 @@ impl Service {
     ) -> Result<CompanyApproval, Error> {
         let user = caller(&identity, "reading a request for approval")?;
         let company = self.company_of_buyer(&identity, &company_id).await?;
-        let not_found = || Error::not_found("no such request");
-        if !is_uuid_text(&approval_id) {
-            return Err(not_found());
-        }
+        self.approval_of_buyer(&user, &company.id, &approval_id).await
+    }
+
+    pub(crate) async fn approval_of_buyer(
+        &self,
+        user: &str,
+        company_id: &str,
+        approval_id: &str,
+    ) -> Result<CompanyApproval, Error> {
+        check_approval_id(approval_id)?;
         let row: Option<ApprovalRow> = sqlx::query_as(ONE_OF_MINE_SQL)
-            .bind(&company.id)
-            .bind(&user)
-            .bind(&approval_id)
+            .bind(company_id)
+            .bind(user)
+            .bind(approval_id)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
-        row.ok_or_else(not_found)?.approval()
+        row.ok_or_else(no_such_request)?.approval()
     }
 }

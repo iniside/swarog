@@ -114,28 +114,92 @@ LANGUAGE sql VOLATILE AS $fn$
 	         idx integer, product_id text, title text, quantity bigint, unit_price bigint, vat_rate_bp integer)
 $fn$;
 
--- False when the buyer has p_most open requests for the company. A key that was used makes nothing and is true.
-CREATE OR REPLACE FUNCTION store.ask_company_approval(
-	p_company text, p_user text, p_key text, p_wait_seconds double precision, p_most bigint, p_asked jsonb
-) RETURNS boolean
+-- `outcome` is 'sent' with the id of the new request, 'used' when the key was used, which makes nothing, or 'full' when
+-- the buyer has p_most open requests for the company.
+CREATE OR REPLACE FUNCTION store.send_company_approval(
+	p_company text, p_user text, p_key text, p_wait_seconds double precision, p_asked jsonb, p_most bigint,
+	OUT outcome text, OUT made text
+)
 LANGUAGE plpgsql VOLATILE AS $fn$
-DECLARE
-	v_id text := gen_random_uuid()::text;
 BEGIN
 	PERFORM store.lock_approvals_of(p_user);
 	IF EXISTS (SELECT 1 FROM store.company_approval_revisions r
 	            WHERE r.user_id = p_user AND r.idempotency_key = p_key) THEN
-		RETURN true;
+		outcome := 'used';
+		RETURN;
 	END IF;
 	IF (SELECT count(*) FROM store.company_approvals a
 	     WHERE a.company_id = p_company AND a.user_id = p_user AND a.expires_at > now()
 	       AND store.company_approval_standing(a.state, a.expires_at, store.company_approval_order(a.id))
 	           IN ('waiting', 'changes_wanted', 'approved')) >= p_most THEN
+		outcome := 'full';
+		RETURN;
+	END IF;
+	made := gen_random_uuid()::text;
+	INSERT INTO store.company_approvals (id, company_id, user_id, state, revision, expires_at)
+	VALUES (made, p_company, p_user, 'waiting', 1, now() + make_interval(secs => p_wait_seconds));
+	PERFORM store.add_approval_revision(made, 1, p_user, p_key, p_asked);
+	outcome := 'sent';
+END
+$fn$;
+
+-- Locks the request and answers how it stands at that revision; NULL when it is at another one. An order made with it
+-- is read and not locked: the checkout that makes one holds this lock.
+CREATE OR REPLACE FUNCTION store.lock_company_approval(p_approval text, p_revision bigint) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $fn$
+BEGIN
+	PERFORM 1 FROM store.company_approvals a WHERE a.id = p_approval FOR NO KEY UPDATE;
+	RETURN (SELECT store.company_approval_standing(a.state, a.expires_at, store.company_approval_order(a.id))
+	          FROM store.company_approvals a WHERE a.id = p_approval AND a.revision = p_revision);
+END
+$fn$;
+
+-- 'sent', 'used' as above, or 'changed' when the buyer has no such request that stands as p_state at p_revision.
+CREATE OR REPLACE FUNCTION store.revise_company_approval(
+	p_company text, p_user text, p_key text, p_wait_seconds double precision, p_asked jsonb,
+	p_approval text, p_revision bigint, p_state text
+) RETURNS text
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_state text;
+BEGIN
+	PERFORM store.lock_approvals_of(p_user);
+	IF EXISTS (SELECT 1 FROM store.company_approval_revisions r
+	            WHERE r.user_id = p_user AND r.idempotency_key = p_key) THEN
+		RETURN 'used';
+	END IF;
+	SELECT store.lock_company_approval(a.id, p_revision) INTO v_state FROM store.company_approvals a
+	 WHERE a.id = p_approval AND a.company_id = p_company AND a.user_id = p_user;
+	IF v_state IS DISTINCT FROM p_state THEN
+		RETURN 'changed';
+	END IF;
+	UPDATE store.company_approvals
+	   SET state = 'waiting', revision = p_revision + 1, updated_at = now(),
+	       expires_at = now() + make_interval(secs => p_wait_seconds)
+	 WHERE id = p_approval;
+	PERFORM store.add_approval_revision(p_approval, p_revision + 1, p_user, p_key, p_asked);
+	RETURN 'sent';
+END
+$fn$;
+
+-- False when the buyer has no such request that stands as p_state at p_revision. One already withdrawn at that revision
+-- is true and stays as it is.
+CREATE OR REPLACE FUNCTION store.withdraw_company_approval(
+	p_company text, p_user text, p_approval text, p_revision bigint, p_state text
+) RETURNS boolean
+LANGUAGE plpgsql VOLATILE AS $fn$
+DECLARE
+	v_state text;
+BEGIN
+	SELECT store.lock_company_approval(a.id, p_revision) INTO v_state FROM store.company_approvals a
+	 WHERE a.id = p_approval AND a.company_id = p_company AND a.user_id = p_user;
+	IF v_state = 'withdrawn' THEN
+		RETURN true;
+	END IF;
+	IF v_state IS DISTINCT FROM p_state THEN
 		RETURN false;
 	END IF;
-	INSERT INTO store.company_approvals (id, company_id, user_id, state, revision, expires_at)
-	VALUES (v_id, p_company, p_user, 'waiting', 1, now() + make_interval(secs => p_wait_seconds));
-	PERFORM store.add_approval_revision(v_id, 1, p_user, p_key, p_asked);
+	UPDATE store.company_approvals SET state = 'withdrawn', updated_at = now() WHERE id = p_approval;
 	RETURN true;
 END
 $fn$;

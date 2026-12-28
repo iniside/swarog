@@ -616,6 +616,65 @@ pub trait Storefront: Send + Sync {
         approval_id: String,
     ) -> Result<CompanyApproval, Error>;
 
+    /// Sends a new revision of the caller's request, which then waits again for as long as a new one, and answers it.
+    /// `seen_state` and `seen_revision` are what the caller saw it at; without one of them it is `Status::Invalid`.
+    ///
+    /// Only a request that waits or that a manager wants changed takes one: any other `seen_state` is
+    /// `Status::Invalid`. When the request does not stand as the caller saw it any more it is `Status::Conflict` with
+    /// `COMPANY_APPROVAL_CHANGED` and nothing changes. The contents are priced and refused as in
+    /// `ask_company_approval`, before that is looked at; the request keeps its place among the open ones. The errors of
+    /// `my_company_approval` count too.
+    ///
+    /// Retry-safe as `ask_company_approval` is, with the same keys: a repeat with the same request, `seen_revision`
+    /// and contents answers the request as it stands now.
+    #[http(
+        verb = "POST",
+        path = "/store/companies/{company_id}/my-approvals/{id}/revise",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "company_id", approval_id = "id")
+    )]
+    #[retry_safe]
+    #[allow(clippy::too_many_arguments)]
+    async fn revise_company_approval(
+        &self,
+        identity: Identity,
+        company_id: String,
+        approval_id: String,
+        seen_state: Option<ApprovalState>,
+        seen_revision: i64,
+        lines: Vec<CartLine>,
+        idempotency_key: String,
+        delivery_method: Option<String>,
+        shown_total: i64,
+        code: Option<String>,
+        note: Option<String>,
+    ) -> Result<CompanyApproval, Error>;
+
+    /// Takes the caller's request back and answers it. `seen_state` and `seen_revision` are what the caller saw it
+    /// at: `Waiting`, `ChangesWanted` or `Approved`, any other or a missing one is
+    /// `Status::Invalid`. When the request does not stand
+    /// so any more it is `Status::Conflict` with `COMPANY_APPROVAL_CHANGED` and nothing changes. The errors of
+    /// `my_company_approval` count too.
+    ///
+    /// Retry-safe because a request that is withdrawn at that revision is answered as it is.
+    #[http(
+        verb = "POST",
+        path = "/store/companies/{company_id}/my-approvals/{id}/withdraw",
+        auth = "user",
+        success = 200,
+        path_args(company_id = "company_id", approval_id = "id")
+    )]
+    #[retry_safe]
+    async fn withdraw_company_approval(
+        &self,
+        identity: Identity,
+        company_id: String,
+        approval_id: String,
+        seen_state: Option<ApprovalState>,
+        seen_revision: i64,
+    ) -> Result<CompanyApproval, Error>;
+
     /// Cancels the caller's `pending` order and returns it: its stock is free at once and its open
     /// checkout session is expired at the provider soon after. A payment that still arrives makes the
     /// order `paid` with the reason `paid_after_cancel`, as for an order whose checkout expired.
@@ -855,5 +914,7 @@ pub trait OrderProblems: Send + Sync {
     ) -> Result<ProblemAnswer, Error>;
 }
 
+#[cfg(test)]
+mod operations_tests;
 #[cfg(test)]
 mod tests;

@@ -171,6 +171,7 @@ fn derived_columns() -> String {
          WHEN 'store.order_refunded' THEN {order} \
          WHEN 'store.partial_refund_settled' THEN {order} \
          WHEN 'store.order_short_of_stock' THEN {order} \
+         WHEN 'store.company_approval_changed' THEN {approval} \
          WHEN 'shipping.status_changed' THEN {order} \
          WHEN 'opinions.totals_changed' THEN {product} \
          ELSE '{MISSING}' END",
@@ -184,6 +185,7 @@ fn derived_columns() -> String {
         repository = subject("repository", "repository"),
         merge_request = subject("merge_request", "merge_request_id"),
         order = subject("order", "order_id"),
+        approval = subject("approval", "approval_id"),
         product = subject("product", "product_id"),
     );
     let detail = format!(
@@ -223,6 +225,7 @@ fn derived_columns() -> String {
          WHEN 'store.partial_refund_settled' THEN {outcome} || ' · ' || {lines_amount} || ' + ' || \
               {delivery_amount} || ' ' || {currency} \
          WHEN 'store.order_short_of_stock' THEN {owner} \
+         WHEN 'store.company_approval_changed' THEN {state} || ' · rev ' || {revision} || ' · ' || {owner} \
          WHEN 'shipping.status_changed' THEN {status} || ' · ' || {tracking} \
          WHEN 'opinions.totals_changed' THEN 'stars ' || {stars_1} || ' · ' || {stars_2} || ' · ' || {stars_3} || ' · ' || \
               {stars_4} || ' · ' || {stars_5} \
@@ -264,6 +267,7 @@ fn derived_columns() -> String {
         outcome = field("outcome"),
         lines_amount = field("lines_amount"),
         delivery_amount = field("delivery_amount"),
+        state = field("state"),
         status = field("status"),
         tracking = field("tracking"),
         stars_1 = field("stars_1"),

@@ -1,11 +1,12 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CodeMatch, CompanyApproval, CompanyApprovalPage,
-    CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort,
-    FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, OrderProblems, Orders, PartialRefundAnswer,
-    PartialRefunds, PaymentOption, PriceListDecl, PriceLists, PriceRunAnswer, ProblemAnswer, ProblemChoice,
-    ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct, RefundPieces, StockLevel, Storefront,
+    ApprovalState, AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CodeMatch, CompanyApproval,
+    CompanyApprovalPage, CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote, DeliveryMethod, FamilyFilter,
+    FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, OrderProblems,
+    Orders, PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists, PriceRunAnswer,
+    ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct, RefundPieces,
+    StockLevel, Storefront,
 };
 
 use crate::company_approvals::ApprovalRequest;
@@ -185,6 +186,51 @@ impl Storefront for Service {
         approval_id: String,
     ) -> Result<CompanyApproval, Error> {
         Service::my_company_approval(self, identity, company_id, approval_id).await
+    }
+
+    async fn revise_company_approval(
+        &self,
+        identity: Identity,
+        company_id: String,
+        approval_id: String,
+        seen_state: Option<ApprovalState>,
+        seen_revision: i64,
+        lines: Vec<CartLine>,
+        idempotency_key: String,
+        delivery_method: Option<String>,
+        shown_total: i64,
+        code: Option<String>,
+        note: Option<String>,
+    ) -> Result<CompanyApproval, Error> {
+        let request = ApprovalRequest {
+            lines,
+            key: idempotency_key,
+            delivery_method,
+            shown_total,
+            code,
+            note,
+        };
+        Service::revise_company_approval(
+            self,
+            identity,
+            company_id,
+            approval_id,
+            seen_state,
+            seen_revision,
+            request,
+        )
+        .await
+    }
+
+    async fn withdraw_company_approval(
+        &self,
+        identity: Identity,
+        company_id: String,
+        approval_id: String,
+        seen_state: Option<ApprovalState>,
+        seen_revision: i64,
+    ) -> Result<CompanyApproval, Error> {
+        Service::withdraw_company_approval(self, identity, company_id, approval_id, seen_state, seen_revision).await
     }
 
     async fn cancel_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {

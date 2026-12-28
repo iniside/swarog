@@ -14,7 +14,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
-| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds, the prices of a company | `companies` | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock` |
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds, the prices of a company | `companies` | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock`, `store.company_approval_changed` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
@@ -288,13 +288,15 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
 ### Requests for approval
 
 A buyer whose order is over their limit can ask the managers of the company to approve it (`modules/store/src/company_approvals.rs`). So far
-a request can be sent and read by the buyer; nothing decides about one or orders with it yet, and the live shop has no page for it.
+a request can be sent, revised, withdrawn and read by the buyer; nothing decides about one or orders with it yet, and the live shop has no page for it.
 
 | Call | Operation |
 |---|---|
 | `POST /store/companies/{company_id}/my-approvals` with `lines`, `idempotency_key`, `delivery_method`, `shown_total` and optional `note`; answers 201 with the request | `store.askCompanyApproval` |
 | `POST /store/companies/{company_id}/my-approvals/list` with `cursor` and `limit`: the caller's own, newest first | `store.myCompanyApprovals` |
 | `GET /store/companies/{company_id}/my-approvals/{id}`: one of them | `store.myCompanyApproval` |
+| `POST /store/companies/{company_id}/my-approvals/{id}/revise` with `seen_state`, `seen_revision` and the fields of the first call: new contents, which wait again | `store.reviseCompanyApproval` |
+| `POST /store/companies/{company_id}/my-approvals/{id}/withdraw` with `seen_state` and `seen_revision` | `store.withdrawCompanyApproval` |
 
 - **What it keeps.** The lines with title, quantity and price, the delivery, the net and gross total, the limit of that moment and the note
   (1000 bytes). No address, phone or email. It holds no goods, and stock is not looked at.
@@ -303,6 +305,11 @@ a request can be sent and read by the buyer; nothing decides about one or orders
   from the eleventh open request of a buyer for a company. A key used with other contents is `key_used` (409).
 - **How it stands** is `waiting`, `changes_wanted`, `approved`, `ordered`, `rejected`, `withdrawn` or `expired`. A request waits 14 days. Running out is read from the
   time (`store.company_approval_standing`), and an approval counts as ordered while an order made with it is not cancelled.
+- **Changes by the buyer.** A request that is `waiting` or `changes_wanted` takes a new revision, and one that is `approved` can also be withdrawn. Both count
+  only from the state and the revision the buyer saw; else the answer is `company_approval_changed` (409) with the state and revision of now after the word.
+- **Event.** `store.company_approval_changed` with the ids, the revision and the state, in the transaction that stores a first or a new revision. A repeated key
+  and a withdrawal send none. So far `audit` listens.
+- The buyer's answer never says who decided (`decision.decided_by` is absent).
 - `companies` is asked at every call, a repeated key included: somebody who may not buy for the company any more gets `company_not_allowed` (403)
   also for their own requests, and `company_no_answer` (503) means that it is not known now.
 - **Tables.** `store.company_approvals` has the state, `store.company_approval_revisions` with `store.company_approval_lines` each content that was sent with its key
@@ -1246,7 +1253,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart`, `store.productsByCode` |
   | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson`, `companies.companyInvitations`, `companies.invitePerson`, `companies.withdrawInvitation`, `companies.lookAtInvitation`, `companies.acceptInvitation` |
   | The orders of a company | `store.companyOrders`, `store.companyOrder` |
-  | Requests for approval | `store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval` |
+  | Requests for approval | `store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval`, `store.reviseCompanyApproval`, `store.withdrawCompanyApproval` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
@@ -1259,7 +1266,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
-  Add `store.familyCards`, `store.quoteCart` and `store.productsByCode` only once every gateway and store process runs the release that has them, and the other three for a company, those for its people the two for its orders and the three for approvals once every companies process does too.
+  Add `store.familyCards`, `store.quoteCart` and `store.productsByCode` only once every gateway and store process runs the release that has them, and the other three for a company, those for its people, the two for its orders and the five for approvals once every companies process does too.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and

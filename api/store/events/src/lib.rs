@@ -116,6 +116,29 @@ pub struct OrderShortOfStock {
     pub user_id: String,
 }
 
+/// What a request for approval came to. On the wire in snake case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanyApprovalState {
+    /// Sent, or sent again as a new revision.
+    Waiting,
+    Approved,
+    Rejected,
+    ChangesWanted,
+}
+
+/// A buyer's request that a manager approves a company's order began to wait, or was decided: one event per revision
+/// for each. Nothing tells of one that was withdrawn, ordered or ran out, so a consumer that acts later says how the
+/// request stood and not how it stands. `user_id` is the buyer; what the request holds and who decided is not told.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanyApprovalChanged {
+    pub approval_id: String,
+    pub company_id: String,
+    pub user_id: String,
+    pub revision: i64,
+    pub state: CompanyApprovalState,
+}
+
 pub static ORDER_PAID: LazyLock<EventType<OrderPaid>> =
     LazyLock::new(|| define("store.order_paid", 1, HistoryPolicy::MinRetention { days: 30 }));
 
@@ -133,6 +156,14 @@ pub static PARTIAL_REFUND_SETTLED: LazyLock<EventType<PartialRefundSettled>> = L
 pub static ORDER_SHORT_OF_STOCK: LazyLock<EventType<OrderShortOfStock>> = LazyLock::new(|| {
     define(
         "store.order_short_of_stock",
+        1,
+        HistoryPolicy::MinRetention { days: 30 },
+    )
+});
+
+pub static COMPANY_APPROVAL_CHANGED: LazyLock<EventType<CompanyApprovalChanged>> = LazyLock::new(|| {
+    define(
+        "store.company_approval_changed",
         1,
         HistoryPolicy::MinRetention { days: 30 },
     )
@@ -218,6 +249,18 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 user_id: "user-1".to_string(),
             })
             .expect("OrderShortOfStock serializes to json"),
+        ),
+        (
+            "store.company_approval_changed",
+            1,
+            serde_json::to_value(CompanyApprovalChanged {
+                approval_id: "approval-1".to_string(),
+                company_id: "company-1".to_string(),
+                user_id: "user-1".to_string(),
+                revision: 2,
+                state: CompanyApprovalState::Waiting,
+            })
+            .expect("CompanyApprovalChanged serializes to json"),
         ),
     ]
 }
