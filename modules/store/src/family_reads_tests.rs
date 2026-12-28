@@ -72,6 +72,7 @@ async fn a_family_offers_only_its_variants_on_sale() {
     let mut stocked = in_group("stocked", "g", "s");
     stocked.vat_rate_bp = Some(2300);
     stocked.axes[0].value_label = both("Small");
+    stocked.texts.title = both("Little one");
     let sold_out = in_group("sold-out", "g", "m");
     let mut inactive = in_group("inactive", "g", "l");
     inactive.offer.active = false;
@@ -109,9 +110,14 @@ async fn a_family_offers_only_its_variants_on_sale() {
     let small = card.variants.iter().find(|v| v.product_id == stocked).unwrap();
     let want = CardVariant {
         product_id: stocked.clone(),
+        code: Some("stocked".into()),
+        title: Some("Product stocked".into()),
+        titles: both("Little one"),
         axes: vec![CardAxis {
             axis: "size".into(),
             value: "s".into(),
+            axis_label: LocalText::default(),
+            value_label: both("Small"),
         }],
         price: 100,
         currency: "PLN".into(),
@@ -121,6 +127,11 @@ async fn a_family_offers_only_its_variants_on_sale() {
         filtered_out: false,
     };
     assert_eq!(small, &want);
+    let sorted = svc
+        .list_families(String::new(), 50, None, Some(FamilySort::PriceAsc), None, None)
+        .await
+        .unwrap();
+    assert_eq!(sorted.items, cards, "the read of a question shows the same card");
     let other = card.variants.iter().find(|v| v.product_id != stocked).unwrap();
     assert_eq!((other.available, other.vat_rate_bp), (0, None));
 
@@ -499,10 +510,15 @@ fn the_largest_page_of_feed_values_fits_the_edge_frame() {
     let id = "00000000-0000-4000-8000-000000000000".to_string();
     let variant = CardVariant {
         product_id: id.clone(),
+        code: None,
+        title: None,
+        titles: LocalText::default(),
         axes: vec![
             CardAxis {
                 axis: two(MAX_AXIS_BYTES),
                 value: two(MAX_AXIS_VALUE_BYTES),
+                axis_label: LocalText::default(),
+                value_label: LocalText::default(),
             };
             MAX_PRODUCT_AXES
         ],
@@ -578,6 +594,7 @@ fn the_largest_page_of_feed_values_fits_the_edge_frame() {
         suggestion: Some(two(MAX_QUERY_BYTES)),
     };
     let bytes = serde_json::to_vec(&page).unwrap().len();
-    // The shop texts of a page have a quarter of the frame, tested beside them.
+    // The shop texts of a page have a quarter of the frame and the words of its variants an eighth, each tested
+    // beside them.
     assert!(bytes < edge::MAX_FRAME / 8 * 5, "{bytes} bytes");
 }

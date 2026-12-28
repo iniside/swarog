@@ -180,6 +180,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "store.listPaymentProviders", verb: "GET", path: "/store/payment-providers", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "store.listProducts", verb: "POST", path: "/store/products/list", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "store.myOrders", verb: "POST", path: "/store/orders/list", auth: "user", success: 200, path_args: &[] },
+    OpInfo { method: "store.productsByCode", verb: "POST", path: "/store/products/by-code", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "store.quoteCart", verb: "POST", path: "/store/cart/quote", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "store.quoteCompanyCart", verb: "POST", path: "/store/company/quote", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "store.startCheckout", verb: "POST", path: "/store/checkout", auth: "user", success: 201, path_args: &[] },

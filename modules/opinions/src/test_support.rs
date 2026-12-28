@@ -9,9 +9,9 @@ use opinionsapi::{Author, MyReview, ReviewDraft, SentVersion};
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CheckoutSession, CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote,
-    DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView, Order, OrderPage, Orders, PaymentOption,
-    ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
+    AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyOrder, CompanyOrderPage, CompanyPrice,
+    CompanyQuote, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView, Order, OrderPage, Orders,
+    PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
 };
 use tokio::sync::oneshot;
 
@@ -169,6 +169,10 @@ impl Storefront for FakeStore {
     }
 
     async fn family_cards(&self, _product_ids: Vec<String>) -> Result<Vec<AskedFamily>, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn products_by_code(&self, _codes: Vec<String>) -> Result<Vec<CodeMatch>, Error> {
         unreachable!("no review asks this")
     }
 

@@ -57,9 +57,11 @@ impl Obstacle {
     pub(crate) fn into_error(self) -> Error {
         let unrated = match self {
             Obstacle::VatUnknown(unrated) => unrated,
-            Obstacle::OverLimit(CompanyOrderLimit { amount, currency }) => return Error::conflict(format!(
+            Obstacle::OverLimit(CompanyOrderLimit { amount, currency }) => {
+                return Error::conflict(format!(
                 "{COMPANY_OVER_LIMIT}: {amount} {currency}: the order is over the net limit of the buyer (minor units)"
-            )),
+            ))
+            }
         };
         let lines: Vec<String> = unrated.lines.iter().map(usize::to_string).collect();
         let mut named = Vec::new();

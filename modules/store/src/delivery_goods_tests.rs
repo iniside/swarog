@@ -135,6 +135,13 @@ async fn goods_in(svc: &Service, id: &str, category: &str, payer: &str) -> BTree
         "family_cards",
         !svc.family_cards(vec![id.into()]).await.unwrap().is_empty(),
     );
+    let code = sqlx::query_scalar("SELECT external_ref FROM store.products WHERE id = $1")
+        .bind(id)
+        .fetch_one(&svc.pool)
+        .await
+        .unwrap();
+    let by_code = svc.products_by_code(vec![code]).await.unwrap().remove(0);
+    note("products_by_code", by_code.products.iter().any(|p| p.product_id == id));
     match svc.checkout(user(), cart(id, payer)).await {
         Ok(_) => note("checkout", true),
         Err(e) => {
@@ -179,6 +186,7 @@ async fn a_product_is_no_goods_while_a_method_names_it_and_again_after() {
         "get_family",
         "check_products",
         "family_cards",
+        "products_by_code",
         "checkout",
     ]);
     assert_eq!(goods_in(&svc, &id, &category, &payer).await, all, "before");

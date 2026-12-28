@@ -608,6 +608,7 @@ store.listFamilies	sort	external
 store.listProducts	cursor	external
 store.myOrders	cursor	external
 store.orderOwner	order_id	wire
+store.productsByCode	codes	external
 store.putPriceLists	lists.currency	wire
 store.putPriceLists	lists.name	wire
 store.putPriceLists	lists.reference	wire

@@ -370,7 +370,9 @@ while nothing is asked beside a page and two otherwise (**Listing: filters, orde
 
 - `POST /store/families/list` answers cards, paged by family id (a product in no group is a family of one under its own
   id). A card has no long text: name, tagline, badge, category, `rating`, and each variant's axis values, price, stock, VAT
-  rate and reduction.
+  rate and reduction. Each variant also has its `code` (the feeder's `external_ref`), its own `title` and `titles`, and the labels of its
+  axis values. An older store leaves these out, and so do the last cards of an answer in which they would take more than an eighth of
+  the internal edge's frame (`modules/store/src/card_words.rs`).
 - `GET /store/families/{id}` takes a family id or the id of any of its products, so a product link keeps working when the
   product joins a group. The answer's `id` is the family's; the caller finds its own product id among `variants`.
 
@@ -396,6 +398,19 @@ up to 50 `product_ids` and answers each family of theirs once, in family id orde
 in it, and `card`, the listing's card. Unlike the listing it keeps a family with nothing on sale, with a name and no variants. An asked
 product that is not in `card.variants` is not on sale; an id that is unknown, malformed or a family's is left out. A 404 is a gateway
 or store that does not know the call yet, never an answer about a product.
+
+`POST /store/products/by-code` (`store.productsByCode`, no user, `modules/store/src/codes.rs`) finds products on sale by the code the
+ERP gave them. It takes up to 50 `codes` and answers one entry for each, in the order asked: `products`, at most five, by source and then
+by code, and `more` when others fit too.
+
+- ASCII letters match in either case and spaces around a code do not count, so one code can fit products of two sources, or of one source
+  that tells the cases apart.
+- No `products` means that nothing on sale has the code. The answer does not tell whether something ever had it, and an empty or an
+  over-long code gets the same one.
+- A product has `product_id`, `source`, `code`, its family's `family_id`, `name` and `names`, its own `title` and `titles`, `axes` with
+  their labels, the public gross `price`, `currency`, `available` and, when known, `vat_rate_bp`. The prices of a company come only from
+  `store.companyPrices` and `store.quoteCompanyCart`.
+- A 404 is a gateway or store that does not know the call yet.
 
 ### The list of wishes
 
@@ -1197,15 +1212,15 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}`, `POST /store/families/cards`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list`, `POST /shipping/lockers/search` and the calls `POST /wishes/alerts/stop` and `POST /companies/invitations/look` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  `GET /store/families/{id}`, `POST /store/families/cards`, `POST /store/products/by-code`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list`, `POST /shipping/lockers/search` and the calls `POST /wishes/alerts/stop` and `POST /companies/invitations/look` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
   the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
-  `dev-key-client` does not reach the family reads, the delivery methods, the product check, the quote, the payment providers, the search for lockers and the cancel: its role's policy is at the 4096-byte cap.
+  `dev-key-client` does not reach the family reads, the lookup by code, the delivery methods, the product check, the quote, the payment providers, the search for lockers and the cancel: its role's policy is at the 4096-byte cap.
 - **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
 
   | For | Operations |
   |---|---|
   | Catalogue and cart | `store.listProducts`, `store.getProduct`, `store.listFamilies`, `store.getFamily`, `store.familyCards`, `store.checkProducts`, `store.quoteCart` |
-  | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart` |
+  | Buying for a company | `companies.myCompanies`, `store.companyPrices`, `store.quoteCompanyCart`, `store.productsByCode` |
   | The people of a company | `companies.myMemberships`, `companies.companyPeople`, `companies.setPersonRole`, `companies.setPersonName`, `companies.setPersonLimit`, `companies.clearPersonLimit`, `companies.removePerson`, `companies.companyInvitations`, `companies.invitePerson`, `companies.withdrawInvitation`, `companies.lookAtInvitation`, `companies.acceptInvitation` |
   | The orders of a company | `store.companyOrders`, `store.companyOrder` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
@@ -1220,7 +1235,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
 
   Add the ordering ones to a live role only once every gateway, store, shipping and erp process runs the release that has them (**The order's email**,
   **Delivery methods**), and list the app's origin in `STORE_RETURN_ORIGINS`: without it no payment opens and the order waits unpaid.
-  Add `store.familyCards` and `store.quoteCart` only once every gateway and store process runs the release that has them, and the three for a company, those for its people and the two for its orders once every companies process does too.
+  Add `store.familyCards`, `store.quoteCart` and `store.productsByCode` only once every gateway and store process runs the release that has them, and the other three for a company, those for its people and the two for its orders once every companies process does too.
   Add `store.myOrders` only once every store and shipping process runs the release that shows the order's times. Upgrade store
   first: an older one leaves the times out and answers `Orders::find_order` with `NotFound`.
   Add `shipping.getMyShipment` and the returns only once every gateway, store and shipping process runs the release that has them, and

@@ -161,7 +161,7 @@ store.familyCards,store.listDeliveryMethods,store.checkProducts,store.quoteCart,
 companies.myCompanies,companies.myMemberships,companies.companyPeople,companies.setPersonRole,\
 companies.setPersonName,companies.setPersonLimit,companies.clearPersonLimit,companies.removePerson,\
 companies.companyInvitations,companies.invitePerson,companies.withdrawInvitation,\
-companies.lookAtInvitation,companies.acceptInvitation,store.companyPrices,store.quoteCompanyCart,\
+companies.lookAtInvitation,companies.acceptInvitation,store.companyPrices,store.quoteCompanyCart,store.productsByCode,\
 store.companyOrders,store.companyOrder,\
 store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.cancelOrder,\
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\

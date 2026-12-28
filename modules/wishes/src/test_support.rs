@@ -9,9 +9,9 @@ use lifecycle::{Context, Module};
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CheckoutSession, CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote,
-    DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort, FamilyView, LocalText, Order, OrderPage, Orders,
-    PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
+    AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyOrder, CompanyOrderPage, CompanyPrice,
+    CompanyQuote, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort, FamilyView, LocalText, Order,
+    OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
 };
 use tokio::sync::oneshot;
 use wishesapi::Wishlist;
@@ -227,6 +227,10 @@ impl Storefront for FakeStore {
         self.checked.lock().unwrap().push(product_ids.clone());
         let checks = self.checks.lock().unwrap();
         Ok(product_ids.iter().filter_map(|id| checks.get(id).cloned()).collect())
+    }
+
+    async fn products_by_code(&self, _codes: Vec<String>) -> Result<Vec<CodeMatch>, Error> {
+        unreachable!("no list asks this")
     }
 
     async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {

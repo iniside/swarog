@@ -29,13 +29,14 @@ macro_rules! rows_on_sale {
         concat!(
             "SELECT s.id, s.product_id, s.source, s.title, s.axes, s.price, s.currency, s.available, \
                     s.vat_rate_bp, s.lowest_price, s.reduced_at, s.category_id, s.pictured, s.reference, \
-                    s.category_pl, s.category_en, s.title_pl, s.title_en, s.review_count, s.review_stars \
+                    s.category_pl, s.category_en, s.title_pl, s.title_en, s.review_count, s.review_stars, \
+                    s.external_ref \
                FROM (",
             variant_rows!(
                 "COALESCE(m.family_id, p.id)",
                 "m.axes",
                 "store.products p LEFT JOIN store.family_members m ON m.product_id = p.id",
-                "c.reference, c.name_pl AS category_pl, c.name_en AS category_en, pd.title_pl, pd.title_en, \
+                "c.reference, c.name_pl AS category_pl, c.name_en AS category_en, \
                  fr.review_count, fr.review_stars, ",
                 concat!(
                     "LEFT JOIN store.categories c ON c.id = pd.category_id \
@@ -193,6 +194,12 @@ impl<'r> Slim<'r> {
         let get = || -> Result<VariantRow, sqlx::Error> {
             Ok(VariantRow {
                 product_id: self.product.to_string(),
+                code: self.row.try_get(20)?,
+                title: self.title.to_string(),
+                titles: LocalText {
+                    pl: self.row.try_get(16)?,
+                    en: self.row.try_get(17)?,
+                },
                 axes: self.row.try_get(4)?,
                 price: self.price,
                 currency: self.currency.to_string(),
@@ -294,8 +301,8 @@ impl<'a, 'r> Family<'a, 'r> {
 
 /// The names of the family of a variant: the feed's and the ones shown.
 fn names<'r>(first: &Slim<'r>) -> impl Iterator<Item = &'r str> + use<'r> {
-    let feed = first.optional(20).or(Some(first.title));
-    [feed, first.optional(21), first.optional(22)].into_iter().flatten()
+    let feed = first.optional(21).or(Some(first.title));
+    [feed, first.optional(22), first.optional(23)].into_iter().flatten()
 }
 
 /// What a listing is asked: the question, the place its page starts behind and what else to answer.

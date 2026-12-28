@@ -1,11 +1,11 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CompanyOrder, CompanyOrderPage, CompanyPrice,
-    CompanyQuote, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl,
-    MediaListOutcome, Order, OrderPage, OrderProblems, Orders, PartialRefundAnswer, PartialRefunds, PaymentOption,
-    PriceListDecl, PriceLists, PriceRunAnswer, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage,
-    ProductView, ReceivedProduct, RefundPieces, StockLevel, Storefront,
+    AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, CodeMatch, CompanyOrder, CompanyOrderPage,
+    CompanyPrice, CompanyQuote, DeliveryMethod, FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment,
+    MediaDecl, MediaListOutcome, Order, OrderPage, OrderProblems, Orders, PartialRefundAnswer, PartialRefunds,
+    PaymentOption, PriceListDecl, PriceLists, PriceRunAnswer, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl,
+    ProductPage, ProductView, ReceivedProduct, RefundPieces, StockLevel, Storefront,
 };
 
 use crate::orders::CheckoutRequest;
@@ -39,6 +39,10 @@ impl Storefront for Service {
 
     async fn family_cards(&self, product_ids: Vec<String>) -> Result<Vec<AskedFamily>, Error> {
         Service::family_cards(self, product_ids).await
+    }
+
+    async fn products_by_code(&self, codes: Vec<String>) -> Result<Vec<CodeMatch>, Error> {
+        Service::products_by_code(self, codes).await
     }
 
     async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {

@@ -1,4 +1,4 @@
-//! The rows of the prices, the quote, the checkout and the orders of a company in the input policy, its cap case and the outage of
+//! The rows of the lookup by code and of the prices, the quote, the checkout and the orders of a company in the input policy, its cap case and the outage of
 //! `companies` (split from `policy.rs`, which only takes them).
 
 use std::sync::Arc;
@@ -24,7 +24,10 @@ const ORDERS_CURSOR: &str = "an opaque uuid cursor: store::catalog::decode_curso
 
 const COMPANY_ORDER: &str = "an opaque uuid: store::company_orders answers NotFound for any id store::catalog::is_uuid_text does not admit, before any statement; a well-formed id is only bound as a lookup parameter, never stored or echoed";
 
+const CODES: &str = "at most storeapi::MAX_ASKED_CODES per call: store::codes refuses a longer list as Invalid before any statement. A code that is empty, longer than storeapi::MAX_EXTERNAL_REF_BYTES or holds a NUL byte once trimmed is answered as one that nothing has, without a statement about it; the rest is bound only as a lookup parameter, and an answer carries the matched product row's own code and tells an asked one only by its position";
+
 const PRICES_CALL: &str = "store.companyPrices";
+const CODES_CALL: &str = "store.productsByCode";
 const QUOTE_CALL: &str = "store.quoteCompanyCart";
 const ORDERS_CALL: &str = "store.companyOrders";
 const ORDER_CALL: &str = "store.companyOrder";
@@ -52,6 +55,7 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key(ORDER_CALL, "order_id"), opaque(COMPANY_ORDER)),
         (key(PRICES_CALL, "company_id"), opaque(COMPANY)),
         (key(PRICES_CALL, "product_ids"), opaque(PRODUCTS)),
+        (key(CODES_CALL, "codes"), opaque(CODES)),
         (key(QUOTE_CALL, "code"), opaque(CODE)),
         (key(QUOTE_CALL, "company_id"), opaque(COMPANY)),
         (key(QUOTE_CALL, "delivery_method"), method),

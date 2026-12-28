@@ -7,9 +7,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use storeapi::{
-    AskedFamily, CartLine, CartQuote, CheckoutSession, CompanyOrder, CompanyOrderPage, CompanyPrice, CompanyQuote,
-    DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort, FamilyView, LocalText, Order, OrderPage, Orders,
-    PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
+    AskedFamily, CartLine, CartQuote, CheckoutSession, CodeMatch, CompanyOrder, CompanyOrderPage, CompanyPrice,
+    CompanyQuote, DeliveryMethod, FamilyCard, FamilyFilter, FamilyPage, FamilySort, FamilyView, LocalText, Order,
+    OrderPage, Orders, PaymentOption, ProductCheck, ProductPage, ProductView, ReceivedProduct, Storefront,
 };
 
 pub const LAMP: &str = "00000000-0000-4000-8000-0000000000a1";
@@ -112,6 +112,10 @@ impl Storefront for OneFamily {
     }
 
     async fn get_family(&self, _family_id: String) -> Result<FamilyView, Error> {
+        unreachable!("no list asks this")
+    }
+
+    async fn products_by_code(&self, _codes: Vec<String>) -> Result<Vec<CodeMatch>, Error> {
         unreachable!("no list asks this")
     }
 

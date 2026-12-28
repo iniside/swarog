@@ -12,6 +12,7 @@
 
 mod admin;
 mod capabilities;
+mod card_words;
 mod cart_rule;
 mod catalog;
 #[cfg_attr(
@@ -19,6 +20,7 @@ mod catalog;
     expect(dead_code, reason = "no caller outside the tests until the admin saves the setting")
 )]
 mod code_with_sets;
+mod codes;
 mod company_checkout;
 mod company_obstacle;
 mod company_orders;
@@ -509,6 +511,7 @@ impl Module for StoreModule {
             .sql(code_with_sets::CODE_WITH_SETS_FUNCTIONS_DDL)
             .sql(order_choices::ORDER_CHOICES_TABLES_DDL)
             .sql(order_choices::ORDER_CHOICES_FUNCTIONS_DDL)
+            .index(codes::CODE_INDEX, codes::CODE_INDEX_DDL)
             .index(
                 "store.payment_mismatches_order_idx",
                 "CREATE INDEX payment_mismatches_order_idx ON store.payment_mismatches (order_id)",

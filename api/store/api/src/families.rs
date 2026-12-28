@@ -202,18 +202,33 @@ pub struct FamilySetProduct {
     pub available: i64,
 }
 
-/// A product's value on one axis in a listing, without the labels.
+/// A product's value on one axis in a listing. The labels are absent when the feed gave none and where
+/// `CardVariant` leaves its `code` out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardAxis {
     pub axis: String,
     pub value: String,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub axis_label: LocalText,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub value_label: LocalText,
 }
 
 /// One product of a family in a listing. `price` is gross, in minor units of `currency`;
 /// `available` is 0 for a sold-out one, and `reduction` is that of its `ProductView`.
+///
+/// `code` is the product's `external_ref`, `title` and `titles` are the feed's for the product itself. They and
+/// the labels of `axes` are absent from an older store, and from the last cards of an answer in which all of
+/// them would be too much for one message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardVariant {
     pub product_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "LocalText::is_empty")]
+    pub titles: LocalText,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub axes: Vec<CardAxis>,
     pub price: i64,

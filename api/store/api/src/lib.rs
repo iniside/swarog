@@ -12,6 +12,7 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod cart;
+mod codes;
 mod company;
 mod company_orders;
 mod delivery;
@@ -25,6 +26,7 @@ mod quote;
 mod vat;
 
 pub use cart::*;
+pub use codes::*;
 pub use company::*;
 pub use company_orders::*;
 pub use delivery::*;
@@ -458,6 +460,15 @@ pub trait Storefront: Send + Sync {
     #[http(verb = "POST", path = "/store/families/cards", auth = "none", success = 200)]
     #[retry_safe]
     async fn family_cards(&self, product_ids: Vec<String>) -> Result<Vec<AskedFamily>, Error>;
+
+    /// The products on sale that have the codes a feeder gave them (`Product::external_ref`): one answer for
+    /// each asked code, in the order asked, a repeated one included. ASCII letters match in either case and
+    /// spaces around a code do not count. A code that no product can have, an empty or an over-long one, is
+    /// answered as one that nothing on sale has. More than `MAX_ASKED_CODES` codes are `Status::Invalid`. It is
+    /// never `Status::NotFound`: that is a process that does not know the call yet.
+    #[http(verb = "POST", path = "/store/products/by-code", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn products_by_code(&self, codes: Vec<String>) -> Result<Vec<CodeMatch>, Error>;
 
     /// The delivery methods that are switched on, in every currency, by currency, price and key; at
     /// most `MAX_DELIVERY_METHODS`. Empty when the shop has none.

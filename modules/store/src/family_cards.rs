@@ -11,9 +11,10 @@ use sqlx::postgres::PgRow;
 use sqlx::Row;
 use storeapi::{
     AskedFamily, CardAxis, CardImage, CardVariant, Category, FamilyCard, FamilyFilter, FamilyPage, FamilyRating,
-    FamilySort, PriceReduction, MAX_CARD_PRODUCTS,
+    FamilySort, LocalText, PriceReduction, MAX_CARD_PRODUCTS,
 };
 
+use crate::card_words::keep_what_fits;
 use crate::catalog::{decode_cursor, is_uuid_text, on_sale, resolve_limit};
 use crate::delivery::is_goods;
 use crate::family_reads::local;
@@ -54,7 +55,7 @@ macro_rules! variant_rows {
         concat!(
             "SELECT ",
             $family,
-            " AS id, p.id AS product_id, p.source, p.title, ",
+            " AS id, p.id AS product_id, p.source, p.external_ref, p.title, pd.title_pl, pd.title_en, ",
             $axes,
             "::text AS axes, o.price, o.currency, GREATEST(",
             bulk_available!(),
@@ -148,6 +149,14 @@ macro_rules! card_parts {
                SELECT s.id, min(s.source) AS source, min(s.title) AS title, ",
             per_variant!("product_id"),
             " AS product_ids, ",
+            per_variant!("external_ref"),
+            " AS codes, ",
+            per_variant!("title"),
+            " AS titles, ",
+            per_variant!("title_pl"),
+            " AS titles_pl, ",
+            per_variant!("title_en"),
+            " AS titles_en, ",
             per_variant!("axes"),
             " AS axes, ",
             per_variant!("price"),
@@ -190,8 +199,8 @@ macro_rules! card_select {
     ($more:literal) => {
         concat!(
             family_select!(
-                ", v.product_ids, v.axes, v.prices, v.currencies, v.available, v.vat_rates_bp, v.lowest_prices, \
-                 v.reduced_at, rated.review_count, rated.review_stars",
+                ", v.product_ids, v.codes, v.titles, v.titles_pl, v.titles_en, v.axes, v.prices, \
+                 v.currencies, v.available, v.vat_rates_bp, v.lowest_prices, v.reduced_at, rated.review_count, rated.review_stars",
                 $more
             ),
             "LEFT JOIN rated ON rated.id = k.id ORDER BY k.id"
@@ -248,13 +257,20 @@ const FOUND_SQL: &str = concat!(
     ")"
 );
 
-fn card_axes(json: Option<String>) -> Result<Vec<CardAxis>, Error> {
+pub(crate) fn card_axes(json: Option<String>) -> Result<Vec<CardAxis>, Error> {
     json.map_or(Ok(Vec::new()), |json| serde_json::from_str(&json).map_err(internal))
+}
+
+pub(crate) fn rate_bp(stored: Option<i32>) -> Result<Option<u32>, Error> {
+    stored.map(u32::try_from).transpose().map_err(internal)
 }
 
 /// What a listing reads of one variant.
 pub(crate) struct VariantRow {
     pub(crate) product_id: String,
+    pub(crate) code: String,
+    pub(crate) title: String,
+    pub(crate) titles: LocalText,
     pub(crate) axes: Option<String>,
     pub(crate) price: i64,
     pub(crate) currency: String,
@@ -268,11 +284,14 @@ impl VariantRow {
     pub(crate) fn into_variant(self) -> Result<CardVariant, Error> {
         Ok(CardVariant {
             product_id: self.product_id,
+            code: Some(self.code),
+            title: Some(self.title),
+            titles: self.titles,
             axes: card_axes(self.axes)?,
             price: self.price,
             currency: self.currency,
             available: self.available,
-            vat_rate_bp: self.vat_rate_bp.map(u32::try_from).transpose().map_err(internal)?,
+            vat_rate_bp: rate_bp(self.vat_rate_bp)?,
             reduction: match (self.lowest_price, self.reduced_at) {
                 (Some(lowest_price), Some(starts_at)) => Some(PriceReduction {
                     lowest_price,
@@ -286,6 +305,15 @@ impl VariantRow {
 }
 
 fn variants(row: &PgRow) -> Result<Vec<CardVariant>, Error> {
+    type Words = (Vec<String>, Vec<String>, Vec<Option<String>>, Vec<Option<String>>);
+    let words = || -> Result<Words, sqlx::Error> {
+        Ok((
+            row.try_get("codes")?,
+            row.try_get("titles")?,
+            row.try_get("titles_pl")?,
+            row.try_get("titles_en")?,
+        ))
+    };
     type Columns = (
         Vec<String>,
         Vec<Option<String>>,
@@ -309,17 +337,31 @@ fn variants(row: &PgRow) -> Result<Vec<CardVariant>, Error> {
         ))
     };
     let (ids, axes, prices, currencies, available, vat_rates, lowest_prices, reduced_at) = get().map_err(internal)?;
+    let (codes, titles, titles_pl, titles_en) = words().map_err(internal)?;
+    let words = codes.into_iter().zip(titles).zip(
+        titles_pl
+            .into_iter()
+            .zip(titles_en)
+            .map(|(pl, en)| LocalText { pl, en }),
+    );
     let columns = ids
         .into_iter()
+        .zip(words)
         .zip(axes)
         .zip(prices.into_iter().zip(currencies).zip(available))
         .zip(vat_rates.into_iter().zip(lowest_prices.into_iter().zip(reduced_at)));
     columns
         .map(
-            |(((product_id, axes), ((price, currency), available)), (vat_rate_bp, reduced))| {
+            |(
+                (((product_id, ((code, title), titles)), axes), ((price, currency), available)),
+                (vat_rate_bp, reduced),
+            )| {
                 let (lowest_price, reduced_at) = reduced;
                 let row = VariantRow {
                     product_id,
+                    code,
+                    title,
+                    titles,
                     axes,
                     price,
                     currency,
@@ -391,14 +433,15 @@ impl Service {
             .fetch_all(&self.pool)
             .await
             .map_err(internal)?;
-        rows.iter()
-            .map(|row| {
-                Ok(AskedFamily {
-                    product_ids: row.try_get("asked_ids").map_err(internal)?,
-                    card: listed_card(row)?,
-                })
+        let asked = rows.iter().map(|row| {
+            Ok(AskedFamily {
+                product_ids: row.try_get("asked_ids").map_err(internal)?,
+                card: listed_card(row)?,
             })
-            .collect()
+        });
+        let mut asked = asked.collect::<Result<Vec<_>, Error>>()?;
+        keep_what_fits(asked.iter_mut().map(|a| &mut a.card));
+        Ok(asked)
     }
 
     /// `Storefront::list_families`.
@@ -439,11 +482,12 @@ impl Service {
             .await
             .map_err(internal)?;
         let more = rows.len() as i64 > limit;
-        let items = rows
+        let mut items = rows
             .iter()
             .take(limit as usize)
             .map(listed_card)
             .collect::<Result<Vec<_>, _>>()?;
+        keep_what_fits(items.iter_mut());
         let next_cursor = match (more, items.last()) {
             (true, Some(last)) => last.id.clone(),
             _ => String::new(),
@@ -481,6 +525,7 @@ impl Service {
                     items.push(card(row, family.variants, family.rating)?);
                 }
             }
+            keep_what_fits(items.iter_mut());
         }
         Ok(FamilyPage {
             items,
