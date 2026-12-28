@@ -1,7 +1,7 @@
 use opsapi::{Error, Identity, Status};
 use storeapi::{
-    CartLine, CodeRefusal, CompanyObstacle, CompanyQuote, CompanyQuoteLine, VatBreakdown, VatOfRate,
-    CODE_NOT_FOR_COMPANY, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_VAT_UNKNOWN,
+    CartLine, CodeRefusal, CompanyObstacle, CompanyOrderLimit, CompanyQuote, CompanyQuoteLine, VatBreakdown, VatOfRate,
+    CODE_NOT_FOR_COMPANY, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_OVER_LIMIT, COMPANY_VAT_UNKNOWN,
 };
 
 use crate::company_prices::tests::{told, Kit, BUYER, COMPANY, OTHER};
@@ -52,6 +52,7 @@ fn obstacle(lines: &[u32], delivery: bool) -> Option<CompanyObstacle> {
         reason: COMPANY_VAT_UNKNOWN.into(),
         lines: lines.to_vec(),
         delivery,
+        limit: None,
     })
 }
 
@@ -166,6 +167,45 @@ async fn a_product_or_a_paid_delivery_without_a_rate_is_in_the_way() {
     assert!(free.vat.is_some());
     k.courier(Some(1), Some(0)).await;
     assert_eq!(k.quote(&[line(&pan, 1)], Some("courier")).await.obstacle, None);
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quote_over_the_limit_of_the_buyer_says_so_with_the_limit() {
+    let Some(k) = Kit::new().await else { return };
+    let pan = k.product("pan", 1_230, Some(2_300)).await;
+    let lid = k.product("lid", 500, None).await;
+    k.courier(None, Some(2_300)).await;
+    let one = [line(&pan, 1)];
+    let over = |amount: i64, currency: &str| {
+        Some(CompanyObstacle {
+            reason: COMPANY_OVER_LIMIT.into(),
+            lines: Vec::new(),
+            delivery: false,
+            limit: Some(CompanyOrderLimit {
+                amount,
+                currency: currency.into(),
+            }),
+        })
+    };
+    let free = k.quote(&one, Some("courier")).await;
+    let net = free.vat.as_ref().unwrap().net;
+    assert_eq!((net, &free.obstacle), (2_545, &None), "no limit");
+
+    k.companies.limit(Some((net, "PLN")));
+    assert_eq!(k.quote(&one, Some("courier")).await, free, "at the limit");
+    k.companies.limit(Some((net - 1, "PLN")));
+    let want = CompanyQuote {
+        obstacle: over(net - 1, "PLN"),
+        ..free
+    };
+    assert_eq!(k.quote(&one, Some("courier")).await, want, "the prices stay");
+    assert_eq!(k.quote(&one, None).await.obstacle, None, "only the delivery crosses it");
+    k.companies.limit(Some((1_000_000, "EUR")));
+    assert_eq!(k.quote(&one, None).await.obstacle, over(1_000_000, "EUR"));
+
+    let unrated = k.quote(&[line(&lid, 1)], None).await;
+    assert_eq!(unrated.obstacle, obstacle(&[0], false), "the rate is told first");
     k.close().await;
 }
 

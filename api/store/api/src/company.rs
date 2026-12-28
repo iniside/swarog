@@ -18,6 +18,10 @@ pub const COMPANY_NO_ANSWER: &str = "company_no_answer";
 /// Something of the cart has no known VAT rate, so a company cannot order it: the word of
 /// `CompanyObstacle::reason`, and that of a checkout refused with `Status::Conflict`.
 pub const COMPANY_VAT_UNKNOWN: &str = "company_vat_unknown";
+/// The order is over the limit of the buyer, or in another currency than it: the word of `CompanyObstacle::reason`, and
+/// that of a checkout refused with `Status::Conflict`, whose message goes on with the limit in minor units and its
+/// currency, as in `company_over_limit: 50000 PLN: ...`.
+pub const COMPANY_OVER_LIMIT: &str = "company_over_limit";
 /// Promo codes do not apply for a company: a `CodeRefusal::reason` whatever the code, and the word of a
 /// checkout refused with `Status::Conflict`.
 pub const CODE_NOT_FOR_COMPANY: &str = "code_not_for_company";
@@ -61,9 +65,18 @@ pub struct CompanyQuoteLine {
     pub net_total: Option<i64>,
 }
 
-/// Why the cart cannot be ordered for a company. `reason` is `COMPANY_VAT_UNKNOWN` or a word of a newer store.
-/// `lines` are the positions of the lines in the way, counted from 0 as they were asked, and `delivery` is
-/// true when the delivery is.
+/// The most the caller may spend on one order for the company: the net total with the delivery, in minor units of
+/// `currency` (ISO 4217).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanyOrderLimit {
+    pub amount: i64,
+    pub currency: String,
+}
+
+/// Why the cart cannot be ordered for a company. `reason` is `COMPANY_VAT_UNKNOWN`, `COMPANY_OVER_LIMIT` or a word of
+/// a newer store. With the first, `lines` are the positions of the lines in the way, counted from 0 as they were
+/// asked, and `delivery` is true when the delivery is. Only the second has a `limit`; it is told once every VAT rate
+/// is known, and without a chosen delivery method the delivery is not counted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanyObstacle {
     pub reason: String,
@@ -71,6 +84,8 @@ pub struct CompanyObstacle {
     pub lines: Vec<u32>,
     #[serde(default)]
     pub delivery: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<CompanyOrderLimit>,
 }
 
 /// What a cart costs a company now, every amount gross and in minor units of `currency` unless named net.

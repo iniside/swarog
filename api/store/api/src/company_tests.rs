@@ -26,6 +26,7 @@ fn what_is_not_known_is_absent_on_the_wire() {
             reason: COMPANY_VAT_UNKNOWN.into(),
             lines: vec![0],
             delivery: false,
+            limit: None,
         }),
         vat: None,
     };
@@ -37,6 +38,21 @@ fn what_is_not_known_is_absent_on_the_wire() {
     });
     assert_eq!(serde_json::to_value(&quote).unwrap(), wire);
     assert_eq!(serde_json::from_value::<CompanyQuote>(wire).unwrap(), quote);
+
+    let over = CompanyObstacle {
+        reason: COMPANY_OVER_LIMIT.into(),
+        lines: Vec::new(),
+        delivery: false,
+        limit: Some(CompanyOrderLimit {
+            amount: 50_000,
+            currency: "PLN".into(),
+        }),
+    };
+    let wire = json!({
+        "reason": "company_over_limit", "lines": [], "delivery": false, "limit": {"amount": 50_000, "currency": "PLN"},
+    });
+    assert_eq!(serde_json::to_value(&over).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<CompanyObstacle>(wire).unwrap(), over);
 
     let price = PriceBreak {
         least_quantity: 1,

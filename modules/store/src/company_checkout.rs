@@ -2,16 +2,17 @@
 
 use std::collections::HashMap;
 
+use companiesapi::Company;
 use opsapi::Error;
 use sqlx::PgConnection;
-use storeapi::COMPANY_VAT_UNKNOWN;
 
 use crate::cart_rule::{PricedCart, QuantityPrice};
+use crate::company_obstacle::judge;
 use crate::company_prices::{company_rows_join, quantity_prices};
 use crate::order_delivery::OrderDelivery;
 use crate::promo_rule::ListLine;
 use crate::service::{internal, Service};
-use crate::vat::{unrated, Taxed, Unrated};
+use crate::vat::Taxed;
 
 /// The rows of the company's price list for the products. `$3` is the currency the cart was read in, which an
 /// offer changed since may have left.
@@ -22,30 +23,14 @@ const LISTED_SQL: &str = concat!(
     "WHERE p.id = ANY ($1) AND o.currency = $3 AND c.prices IS NOT NULL"
 );
 
-/// Refuses as the `obstacle` of the quote does, with the same positions.
-fn vat_unknown(unrated: &Unrated) -> Error {
-    let lines: Vec<String> = unrated.lines.iter().map(usize::to_string).collect();
-    let mut named = Vec::new();
-    if !lines.is_empty() {
-        named.push(format!("the lines {} (counted from 0)", lines.join(", ")));
-    }
-    if unrated.delivery {
-        named.push("the delivery".to_owned());
-    }
-    Error::conflict(format!(
-        "{COMPANY_VAT_UNKNOWN}: no known VAT rate for {}",
-        named.join(" and ")
-    ))
-}
-
 impl Service {
     /// The cart and its delivery at the prices of the company, or why it cannot be ordered for one. `lines` are
-    /// at the public prices, `rates` their VAT rates.
+    /// at the public prices, `rates` their VAT rates; `company` carries the limit of the buyer.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn price_for_company_on(
         &self,
         conn: &mut PgConnection,
-        company_id: &str,
+        company: &Company,
         currency: &str,
         lines: &[ListLine<'_>],
         rates: &[Option<i32>],
@@ -55,7 +40,7 @@ impl Service {
         let ids: Vec<&str> = lines.iter().map(|l| l.product_id).collect();
         let rows: Vec<(String, Vec<i64>, Vec<i64>)> = sqlx::query_as(LISTED_SQL)
             .bind(&ids)
-            .bind(company_id)
+            .bind(&company.id)
             .bind(currency)
             .fetch_all(conn)
             .await
@@ -74,8 +59,9 @@ impl Service {
         let taxed: Vec<Taxed> = of_lines
             .map(|(rate, p)| (*rate, p.unit_price * p.pieces.quantity))
             .collect();
-        if let Some(unrated) = unrated(&taxed, delivery.map(|d| (d.vat_rate_bp, delivery_price))) {
-            return Err(vat_unknown(&unrated));
+        let taxed_delivery = delivery.map(|d| (d.vat_rate_bp, delivery_price));
+        if let (_, Some(obstacle)) = judge(company.order_limit.as_ref(), currency, &taxed, taxed_delivery) {
+            return Err(obstacle.into_error());
         }
         let cart = PricedCart {
             lines: priced.lines.into_iter().map(|pieces| vec![pieces]).collect(),

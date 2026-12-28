@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use companiesapi::{Company, CompanyAddress, CompanyDirectory, CompanyName, CompanyRole, FoundCompany};
+use companiesapi::{Company, CompanyAddress, CompanyDirectory, CompanyName, CompanyRole, FoundCompany, OrderLimit};
 use lifecycle::Context;
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
@@ -40,6 +40,17 @@ pub(crate) struct Companies {
     pub(crate) hangs: bool,
     /// Set once `BUYER` may not buy for `COMPANY` any more.
     pub(crate) removed: AtomicBool,
+    /// That of `BUYER`; `None` is also what a manager has, and what an older `companies` answers.
+    pub(crate) limit: Mutex<Option<OrderLimit>>,
+}
+
+impl Companies {
+    pub(crate) fn limit(&self, limit: Option<(i64, &str)>) {
+        *self.limit.lock().unwrap() = limit.map(|(amount, currency)| OrderLimit {
+            amount,
+            currency: currency.into(),
+        });
+    }
 }
 
 #[async_trait::async_trait]
@@ -52,7 +63,11 @@ impl CompanyDirectory for Companies {
             return Err(e);
         }
         let buys = user_id == BUYER && !self.removed.load(Ordering::SeqCst);
-        Ok((buys && company_id.eq_ignore_ascii_case(COMPANY)).then(bistro))
+        let order_limit = self.limit.lock().unwrap().clone();
+        Ok((buys && company_id.eq_ignore_ascii_case(COMPANY)).then(|| Company {
+            order_limit,
+            ..bistro()
+        }))
     }
 
     async fn company_by_number(&self, _: String) -> Result<Option<FoundCompany>, Error> {

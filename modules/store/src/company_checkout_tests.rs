@@ -4,7 +4,7 @@ use std::sync::Arc;
 use opsapi::{Error, Identity, Status};
 use storeapi::{
     CartLine, CompanyQuote, Order, CHECKOUT_KEY_USED, CHECKOUT_SHOWN_TOTAL_MISSING, CHECKOUT_TOTAL_CHANGED,
-    CODE_NOT_FOR_COMPANY, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_VAT_UNKNOWN,
+    CODE_NOT_FOR_COMPANY, COMPANY_NOT_ALLOWED, COMPANY_NO_ANSWER, COMPANY_OVER_LIMIT, COMPANY_VAT_UNKNOWN,
 };
 
 use crate::checkout_code_tests::{cart, conflict, over_edge, refused};
@@ -220,6 +220,49 @@ async fn a_refused_checkout_for_a_company_makes_no_order() {
         ..good
     };
     assert_eq!(k.press(&again).await.unwrap().total, 984 + PRICE);
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checkout_over_the_limit_the_buyer_has_now_is_refused() {
+    let Some((k, companies)) = setup().await else { return };
+    let pan = k.product("pan", 1_230, Some(2_300)).await;
+    let one = [line(&pan, 1)];
+    let shown = k.company_quote(&one).await;
+    let net = shown.vat.as_ref().unwrap().net;
+    let fresh = || k.for_company(&one, shown.total);
+
+    companies.limit(Some((net, CURRENCY)));
+    assert_eq!(k.company_quote(&one).await.obstacle, None);
+    let request = fresh();
+    let made = k.press(&request).await.unwrap();
+    assert_eq!(made.vat.as_ref().unwrap().net, net, "at the limit");
+
+    // Lowered after the quote.
+    companies.limit(Some((net - 1, CURRENCY)));
+    let lowered = fresh();
+    let e = k.press(&lowered).await.unwrap_err();
+    let start = format!("{COMPANY_OVER_LIMIT}: {} {CURRENCY}: ", net - 1);
+    assert!(e.msg.starts_with(&start), "{}", e.msg);
+    assert_eq!(refused(Err(e)), conflict(COMPANY_OVER_LIMIT));
+    assert_eq!(k.press(&request).await.unwrap(), made, "a repeat is not judged again");
+    assert_eq!(k.made().await, (1, 1), "nothing more was made or held");
+
+    companies.limit(Some((1_000_000, "EUR")));
+    assert_eq!(refused(k.press(&lowered).await), conflict(COMPANY_OVER_LIMIT));
+    let private = cart(&one, None, Some(&k.s.courier), shown.total);
+    assert_eq!(k.press(&private).await.unwrap().company, None, "no limit of a company");
+
+    // The products alone are under it, the delivery crosses it.
+    companies.limit(Some((1_000, CURRENCY)));
+    assert_eq!(refused(k.press(&lowered).await), conflict(COMPANY_OVER_LIMIT));
+
+    companies.limit(None);
+    assert_eq!(
+        k.press(&lowered).await.unwrap().total,
+        shown.total,
+        "the same key works"
+    );
     k.close().await;
 }
 

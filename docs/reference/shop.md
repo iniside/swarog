@@ -210,13 +210,16 @@ company's row. A list in another currency than the offers can be given and price
   `STORE_SMALLEST_PAYABLE`, the public prices count for the whole cart. The delivery is free from its amount at the prices that count.
 - **No product set and no code** applies; a code is in `refusal` as `code_not_for_company`.
 - **`obstacle`** with `company_vat_unknown` names the lines, and the delivery when it costs something, that have no known VAT rate: such
-  a cart cannot be ordered for a company.
+  a cart cannot be ordered for a company. With `company_over_limit` it carries the buyer's `limit` (`amount` in minor units, `currency`): the
+  net total of the VAT breakdown, with the delivery once a method is chosen, is above it, or the cart is in another currency. An unknown VAT
+  rate is told first. The checkout judges by the same `judge` (`modules/store/src/company_obstacle.rs`).
 - **Refusals** start with a word, as those of the checkout: `company_not_allowed` (403) alike for a stranger, a company that is off and
   one that does not exist, and `company_no_answer` (503) when `companies` gave no answer within 8 s. A quote without a company never asks it.
 - **The checkout.** `POST /store/checkout` with `company_id` prices the locked products by the same `price_company_cart`
   (`modules/store/src/company_checkout.rs`) and writes the order with its company in one transaction. It needs `shown_total`
   (400, `shown_total_missing`). A code is a 409 with `code_not_for_company`, a line or a paid delivery without a known VAT rate a 409 with
-  `company_vat_unknown`. A key that has its order answers it without asking `companies`, also after the buyer was removed; the
+  `company_vat_unknown`, an order over the limit the buyer has at that moment a 409 whose message starts with
+  `company_over_limit: <amount> <currency>: `. A key that has its order answers it without asking `companies`, also after the buyer was removed; the
   same key with another company, or once with and once without one, is a 409 (`key_used`). Otherwise `companies` is asked before the
   transaction opens, and `company_no_answer` then means that this request made no order: repeat it under the same key.
 - **The live shop** (`UILayout/shop/src/live/company.ts`, `UILayout/shop/src/live/companyPrices.ts`) sends the chosen company with the quote and the checkout. It keeps
@@ -238,7 +241,8 @@ A manager changes the others of their company (`modules/companies/src/manager.rs
   A company the caller is not in, one that is off and one that does not exist are one 404 without a word.
 - **The limit** is net and per order, and only a buyer has one: a change to another role deletes it. The person sees theirs in
   `GET /companies/memberships`, managers and accountants see it in the list of people, and `CompanyDirectory::company_for_buyer` answers it in
-  `Company::order_limit`, which no other answer fills. `store` does not check it yet.
+  `Company::order_limit`, which no other answer fills. `store` refuses an order over it (**The prices of a company**). Two orders under it are allowed, also
+  when their sum is above it.
 - Set limits only once every companies, store, admin and gateway process and the page run the version that knows them: an older
   `store` ignores a limit. Name the first manager or accountant only once every companies and admin process does.
 

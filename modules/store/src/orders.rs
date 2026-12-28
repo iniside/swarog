@@ -666,15 +666,7 @@ impl Service {
                 let rates: Vec<Option<i32>> = line_rows.iter().map(|r| r.8).collect();
                 let has_code = request.code.is_some();
                 let (priced, delivery_price) = self
-                    .price_for_company_on(
-                        conn,
-                        &company.id,
-                        currency,
-                        &listed,
-                        &rates,
-                        delivery.as_ref(),
-                        has_code,
-                    )
+                    .price_for_company_on(conn, company, currency, &listed, &rates, delivery.as_ref(), has_code)
                     .await?;
                 (priced, delivery_price, None)
             }

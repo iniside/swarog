@@ -575,7 +575,8 @@ pub trait Storefront: Send + Sync {
     /// company gets `Status::Forbidden` with `COMPANY_NOT_ALLOWED`, and `Status::Unavailable` with
     /// `COMPANY_NO_ANSWER` when that is not known now: this request made no order and may be repeated under its
     /// key. A code is `Status::Conflict` with `CODE_NOT_FOR_COMPANY`, and a line or a paid delivery without a
-    /// known VAT rate `Status::Conflict` with `COMPANY_VAT_UNKNOWN`; the quote names them in its `obstacle`.
+    /// known VAT rate `Status::Conflict` with `COMPANY_VAT_UNKNOWN`; the quote names them in its `obstacle`. So does it an
+    /// order over the limit the caller has now, which is `Status::Conflict` with `COMPANY_OVER_LIMIT`.
     /// An older store or gateway ignores the company and answers a private order, one without `Order::company`,
     /// so no company is made before every process knows this parameter.
     ///

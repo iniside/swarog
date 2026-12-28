@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 
 use opsapi::{Error, Identity};
-use storeapi::{CartLine, CodeRefusal, CompanyObstacle, CompanyQuote, CompanyQuoteLine, COMPANY_VAT_UNKNOWN};
+use storeapi::{CartLine, CodeRefusal, CompanyQuote, CompanyQuoteLine};
 
 use crate::cart_rule::QuantityPrice;
+use crate::company_obstacle::judge;
 use crate::quote::{check_asked, OnSale};
 use crate::service::Service;
-use crate::vat::{breakdown, net_of, net_of_delivery, unrated, Taxed};
+use crate::vat::{net_of, net_of_delivery, Taxed};
 
 impl Service {
     /// `Storefront::quote_company_cart`.
@@ -52,6 +53,8 @@ impl Service {
             .map(|(r, l)| (r.vat_rate_bp, l.total))
             .collect();
         let taxed_delivery = priced.delivery.map(|price| (cart.first.method_vat_rate_bp, price));
+        let limit = company.order_limit.as_ref();
+        let (vat, obstacle) = judge(limit, &cart.first.currency, &taxed, taxed_delivery);
         Ok(CompanyQuote {
             currency: cart.first.currency.clone(),
             products_total: priced.products_total,
@@ -62,12 +65,8 @@ impl Service {
                 reason: refusal.word().into(),
                 least: refusal.least(),
             }),
-            obstacle: unrated(&taxed, taxed_delivery).map(|unrated| CompanyObstacle {
-                reason: COMPANY_VAT_UNKNOWN.into(),
-                lines: unrated.lines.iter().map(|&at| cart.positions[at]).collect(),
-                delivery: unrated.delivery,
-            }),
-            vat: breakdown(taxed, taxed_delivery),
+            obstacle: obstacle.map(|obstacle| obstacle.told(&cart.positions)),
+            vat,
             lines,
             left_out: cart.left_out,
         })
