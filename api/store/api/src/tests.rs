@@ -9,6 +9,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
     [
         storefront_rpc::wire_ops(),
         catalog_feed_rpc::wire_ops(),
+        price_lists_rpc::wire_ops(),
         orders_rpc::wire_ops(),
         fulfillment_rpc::wire_ops(),
         partial_refunds_rpc::wire_ops(),
@@ -21,7 +22,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 }
 
 #[test]
-fn method_names_are_distinct_across_the_six_traits() {
+fn method_names_are_distinct_across_the_seven_traits() {
     // These methods are asserted here and left out of the count below.
     const UNCOUNTED: [&str; 8] = [
         "store.listFamilies",
@@ -43,6 +44,7 @@ fn method_names_are_distinct_across_the_six_traits() {
     let count: usize = [
         storefront_rpc::wire_ops().len() - UNCOUNTED.len(),
         catalog_feed_rpc::wire_ops().len(),
+        price_lists_rpc::wire_ops().len(),
         orders_rpc::wire_ops().len(),
         fulfillment_rpc::wire_ops().len(),
         partial_refunds_rpc::wire_ops().len(),
@@ -51,7 +53,7 @@ fn method_names_are_distinct_across_the_six_traits() {
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 20);
+    assert_eq!(count, 22);
 }
 
 #[test]
@@ -63,6 +65,8 @@ fn every_wire_only_method_is_retry_safe() {
         "store.retire",
         "store.uploadMedia",
         "store.replaceMedia",
+        "store.putPriceLists",
+        "store.finishPriceRun",
         "store.orderOwner",
         "store.findOrder",
         "store.receivedProducts",
@@ -83,6 +87,7 @@ fn every_wire_only_method_is_retry_safe() {
 #[test]
 fn wire_only_traits_have_no_routes() {
     assert!(catalog_feed_rpc::describe().ops.is_empty());
+    assert!(price_lists_rpc::describe().ops.is_empty());
     assert!(orders_rpc::describe().ops.is_empty());
     assert!(fulfillment_rpc::describe().ops.is_empty());
     assert!(partial_refunds_rpc::describe().ops.is_empty());
@@ -930,6 +935,7 @@ fn caps_are_positive() {
         MAX_PROVIDER_NAME_BYTES,
         MAX_CART_LINES,
         MAX_FEED_BATCH,
+        MAX_PRICE_LIST_NAME_BYTES,
         MAX_CURSOR_BYTES,
         MAX_PRODUCT_IMAGES,
         MAX_PRODUCT_MODELS,

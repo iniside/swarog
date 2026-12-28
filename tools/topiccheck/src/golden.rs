@@ -393,6 +393,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             storeapi::catalog_feed_rpc::describe().ops,
         ),
         (
+            "storeapi::price_lists_rpc",
+            storeapi::price_lists_rpc::route_bindings(),
+            storeapi::price_lists_rpc::wire_ops(),
+            storeapi::price_lists_rpc::body_shapes(),
+            storeapi::price_lists_rpc::describe().ops,
+        ),
+        (
             "storeapi::orders_rpc",
             storeapi::orders_rpc::route_bindings(),
             storeapi::orders_rpc::wire_ops(),

@@ -14,7 +14,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
-| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock` |
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds | none | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
@@ -181,6 +181,19 @@ level includes it. From Odoo the level is `floor(max(0, min(free_qty, virtual_av
 `out_of_stock`: the operator refunds it in the Orders admin page, or sets `STORE_AUTO_REFUND_AFTER` so the store
 requests the refund after that many hours on the `store-reconcile` schedule. That refund skips an order whose customer
 chose to wait (**What the customer chooses**).
+
+### Price lists
+
+A feeder gives the store its price lists for companies through the wire-only `PriceLists` (`modules/store/src/price_lists.rs`).
+Nothing feeds or reads them yet; the rest is in [the plan](../plans/2026-12-24-1930-company-prices-plan.md). A list has a source, a
+reference, a name and a currency; a row is a product, a least quantity and a gross price.
+
+- **A run** is any number of `put_price_lists` calls and one `finish_price_run`. The feeder numbers its runs upwards. The rows of a run
+  count only once it is finished, all at once; a run that breaks off changes nothing, and the next run deletes what it left.
+- **`closed`** answers a call of a run that a newer one has overtaken, and rows that come after their run was finished.
+- **A list no longer named** by the finished run is gone, so a run finished without any list takes them all away.
+- **A row for an unknown product** is left out and comes with a later run. Of two rows of one product and least quantity the lower price counts.
+- A reader takes `store.price_feeds.finished_run` and the rows of that run in one statement.
 
 ### Product families
 

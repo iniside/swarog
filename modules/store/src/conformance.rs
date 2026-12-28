@@ -7,7 +7,8 @@ use std::sync::Arc;
 use opsapi::{Identity, Status};
 use storeapi::{
     AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText, MediaDecl, Offer,
-    PartialRefundAnswer, PriceSource, ProductDecl, ProductGroup, ProductKind, ProductTexts, RefundRefusal, StockLevel,
+    PartialRefundAnswer, PriceListDecl, PriceRowDecl, PriceSource, ProductDecl, ProductGroup, ProductKind,
+    ProductTexts, RefundRefusal, StockLevel,
 };
 
 use crate::admin::{StoreAdmin, REFUND};
@@ -266,6 +267,37 @@ pub fn conformance_replace_media_field_rejected(field: &str, len: usize) -> bool
         other => panic!("no replace_media field {other:?}"),
     }
     rejected(|svc| async move { svc.replace_media(source, external_ref, vec![entry]).await })
+}
+
+/// Drives one text argument of `put_price_lists`, named by its path on the wire.
+#[doc(hidden)]
+pub fn conformance_put_price_lists_field_rejected(field: &str, len: usize) -> bool {
+    let mut source = FEED.to_owned();
+    let mut row = PriceRowDecl {
+        external_ref: "r".into(),
+        least_quantity: 1,
+        price: 100,
+    };
+    let mut list = PriceListDecl {
+        reference: "l".into(),
+        name: "n".into(),
+        currency: "PLN".into(),
+        rows: Vec::new(),
+    };
+    match field {
+        "source" => source = text(len),
+        "lists.reference" => list.reference = text(len),
+        "lists.name" => list.name = text(len),
+        "lists.rows.external_ref" => row.external_ref = text(len),
+        other => panic!("no put_price_lists field {other:?}"),
+    }
+    list.rows.push(row);
+    rejected(|svc| async move { svc.put_price_lists(source, 1, vec![list]).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_finish_price_run_source_rejected(len: usize) -> bool {
+    rejected(|svc| async move { svc.finish_price_run(text(len), 1).await })
 }
 
 #[doc(hidden)]

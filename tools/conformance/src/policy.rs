@@ -37,6 +37,8 @@ mod policy_store_families;
 mod policy_store_listing;
 #[path = "policy_store_media.rs"]
 mod policy_store_media;
+#[path = "policy_store_prices.rs"]
+mod policy_store_prices;
 #[path = "policy_store_quote.rs"]
 mod policy_store_quote;
 #[path = "policy_store_refunds.rs"]
@@ -955,6 +957,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_saved_views::input_policies());
     rows.extend(policy_store_families::input_policies());
     rows.extend(policy_store_listing::input_policies());
+    rows.extend(policy_store_prices::input_policies());
     rows.extend(policy_store_quote::input_policies());
     rows.extend(policy_store_media::input_policies());
     rows.extend(policy_store_refunds::input_policies());
@@ -5407,7 +5410,7 @@ fn store() -> Entry {
                         proves: &[],
                         probe: Arc::new(store::conformance::conformance_cp_invoke_input_rejected),
                     },
-                ], policy_store_families::cap_cases(), policy_store_listing::cap_cases(), policy_store_media::cap_cases(), policy_store_quote::cap_cases(), policy_store_refunds::cap_cases()].concat())),
+                ], policy_store_families::cap_cases(), policy_store_listing::cap_cases(), policy_store_media::cap_cases(), policy_store_prices::cap_cases(), policy_store_quote::cap_cases(), policy_store_refunds::cap_cases()].concat())),
             ),
             (
                 Convention::InfraOutage503,

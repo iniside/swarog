@@ -218,6 +218,20 @@ pub(crate) fn check_external_ref(external_ref: &str) -> Result<(), Error> {
     check_no_nul("external_ref", external_ref)
 }
 
+pub(crate) fn check_price(price: i64) -> Result<(), Error> {
+    if !(0..=MAX_PRICE).contains(&price) {
+        return Err(Error::invalid(format!("price must be 0..={MAX_PRICE}")));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_currency(currency: &str) -> Result<(), Error> {
+    if currency.len() != CURRENCY_CODE_BYTES || !currency.bytes().all(|c| c.is_ascii_uppercase()) {
+        return Err(Error::invalid("currency must be an ISO 4217 code such as PLN"));
+    }
+    Ok(())
+}
+
 pub(crate) fn check_decls(decls: &[ProductDecl]) -> Result<(), Error> {
     if decls.len() > MAX_FEED_BATCH {
         return Err(Error::invalid(format!("at most {MAX_FEED_BATCH} products per call")));
@@ -242,12 +256,8 @@ pub(crate) fn check_decls(decls: &[ProductDecl]) -> Result<(), Error> {
         check_no_nul("title", &d.title)?;
         check_no_nul("description", &d.description)?;
         let o = &d.offer;
-        if !(0..=MAX_PRICE).contains(&o.price) {
-            return Err(Error::invalid(format!("price must be 0..={MAX_PRICE}")));
-        }
-        if o.currency.len() != CURRENCY_CODE_BYTES || !o.currency.bytes().all(|c| c.is_ascii_uppercase()) {
-            return Err(Error::invalid("currency must be an ISO 4217 code such as PLN"));
-        }
+        check_price(o.price)?;
+        check_currency(&o.currency)?;
         for bound in [&o.available_from, &o.available_until].into_iter().flatten() {
             if !is_rfc3339(bound) {
                 return Err(Error::invalid(format!("{bound:?} is not an RFC 3339 timestamp")));

@@ -1,10 +1,10 @@
 //! `storeapi` — the store module's pure, transport-free capability contract. The edge glue
 //! lives in `storerpc`.
 //!
-//! All six traits share the `store` prefix, so their method names are globally distinct.
+//! All seven traits share the `store` prefix, so their method names are globally distinct.
 //!
-//! `CatalogFeed`, `Orders`, `Fulfillment`, `PartialRefunds` and `OrderProblems` are wire-only: no `#[http]`, no
-//! caller `Identity`, reachable only by a trusted caller in-process or over the internal edge.
+//! `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds` and `OrderProblems` are wire-only: no
+//! `#[http]`, no caller `Identity`, reachable only by a trusted caller in-process or over the internal edge.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -18,6 +18,7 @@ mod listing;
 mod media;
 mod order_problems;
 mod partial_refunds;
+mod price_lists;
 mod quote;
 mod vat;
 
@@ -28,6 +29,7 @@ pub use listing::*;
 pub use media::*;
 pub use order_problems::*;
 pub use partial_refunds::*;
+pub use price_lists::*;
 pub use quote::*;
 pub use vat::*;
 
@@ -333,7 +335,8 @@ pub const MAX_CART_LINES: usize = 50;
 pub const MAX_LINE_QUANTITY: i64 = 1_000;
 /// Largest price in minor units.
 pub const MAX_PRICE: i64 = 1_000_000_000;
-/// Most entries in one `upsert_products` or `set_stock` call (decls, levels, reflected orders).
+/// Most entries in one `upsert_products`, `set_stock` or `put_price_lists` call (decls, levels, reflected orders,
+/// price lists, their rows).
 pub const MAX_FEED_BATCH: usize = 500;
 /// Byte cap on the opaque paging cursor; a longer one is `Status::Invalid`.
 pub const MAX_CURSOR_BYTES: usize = 256;
@@ -675,6 +678,38 @@ pub trait CatalogFeed: Send + Sync {
         external_ref: String,
         media: Vec<MediaDecl>,
     ) -> Result<MediaListOutcome, Error>;
+}
+
+/// How a feeder gives the store its price lists, in runs of several calls. The feeder numbers its runs, each
+/// above the one before; the first call of a run begins it and closes every earlier one that is not finished.
+/// Until a run is finished the last finished one counts, whole. `source` is as in `CatalogFeed`; the error
+/// `Status::NotFound` only comes from a store that does not know the method.
+#[rpc(prefix = "store")]
+#[async_trait]
+pub trait PriceLists: Send + Sync {
+    /// Adds lists and rows to the run. A list with more rows than one call takes comes again in later calls of
+    /// the run, under the same currency; its last name counts. A row for a product the store does not know is
+    /// left out, and of two rows of one product and least quantity the lower price counts. A list keeps its
+    /// place in the run also with no rows.
+    ///
+    /// More than `MAX_FEED_BATCH` lists, or rows of all lists together, a list named twice in one call or with
+    /// another currency than earlier in the run, a run or a least quantity below 1, and a price outside
+    /// `0..=MAX_PRICE` are `Status::Invalid`, and the call adds nothing.
+    ///
+    /// Retry-safe because a replay adds the same rows, and one that comes after the run was finished is `Closed`.
+    #[retry_safe]
+    async fn put_price_lists(
+        &self,
+        source: String,
+        run: i64,
+        lists: Vec<PriceListDecl>,
+    ) -> Result<PriceRunAnswer, Error>;
+
+    /// Makes the run the one that counts, all at once: every list of the source it does not name is gone, all of
+    /// them when it names none. Retry-safe because finishing the run that counts again is `Accepted` and
+    /// changes nothing.
+    #[retry_safe]
+    async fn finish_price_run(&self, source: String, run: i64) -> Result<PriceRunAnswer, Error>;
 }
 
 /// Most products in one `received_products` call: a whole family fits.

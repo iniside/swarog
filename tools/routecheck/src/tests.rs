@@ -363,6 +363,8 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
         "store.upsertProducts",
         "store.setStock",
         "store.retire",
+        "store.putPriceLists",
+        "store.finishPriceRun",
         "store.orderOwner",
         "store.findOrder",
         "store.receivedProducts",

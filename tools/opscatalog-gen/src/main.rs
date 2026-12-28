@@ -277,6 +277,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             storeapi::catalog_feed_rpc::describe(),
         ),
         (
+            "storeapi::price_lists_rpc",
+            storeapi::price_lists_rpc::route_bindings(),
+            storeapi::price_lists_rpc::describe(),
+        ),
+        (
             "storeapi::orders_rpc",
             storeapi::orders_rpc::route_bindings(),
             storeapi::orders_rpc::describe(),

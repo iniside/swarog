@@ -3,7 +3,7 @@
 //! reservations with an expiry, orders with their lines and the paid transition, payment
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, the
-//! reconciliation worker, promo codes with the rule that prices a cart with one, product sets with theirs, and the customer's choice on an order with
+//! reconciliation worker, the price lists a feeder keeps for companies, promo codes with the rule that prices a cart with one, product sets with theirs, and the customer's choice on an order with
 //! a problem.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
@@ -49,6 +49,7 @@ mod partial_refund_worker;
 mod partial_refunds;
 mod payment_methods;
 mod payments;
+mod price_lists;
 mod prices;
 mod product_check;
 #[cfg_attr(
@@ -101,7 +102,7 @@ use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use promo_rule::SMALLEST_PAYABLE_ENV;
 use sealing::Kek;
-use storeapi::{CatalogFeed, Fulfillment, OrderProblems, Orders, PartialRefunds, Storefront};
+use storeapi::{CatalogFeed, Fulfillment, OrderProblems, Orders, PartialRefunds, PriceLists, Storefront};
 
 /// `offers_window_check` is matched by name in `catalog.rs` to answer `Status::Invalid`.
 const SCHEMA_DDL: &str = r#"
@@ -437,6 +438,8 @@ impl Module for StoreModule {
         ctx.registry()
             .provide::<dyn CatalogFeed>(storeapi::catalog_feed_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
+            .provide::<dyn PriceLists>(storeapi::price_lists_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
             .provide::<dyn Orders>(storeapi::orders_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
             .provide::<dyn Fulfillment>(storeapi::fulfillment_rpc::REGISTRY_KEY, svc.clone());
@@ -483,6 +486,8 @@ impl Module for StoreModule {
             .sql(media_lists::MEDIA_LIST_FUNCTIONS_DDL)
             .sql(prices::PRICE_TABLES_DDL)
             .sql(prices::PRICE_FUNCTIONS_DDL)
+            .sql(price_lists::PRICE_LIST_TABLES_DDL)
+            .sql(price_lists::PRICE_LIST_FUNCTIONS_DDL)
             .sql(ratings::REVIEW_TOTALS_DDL)
             .sql(promo_codes::PROMO_CODE_TABLES_DDL)
             .sql(promo_codes::PROMO_CODE_FUNCTIONS_DDL)
@@ -654,6 +659,7 @@ impl Module for StoreModule {
             edge::EdgeReg::new(move |server| {
                 storerpc::storefront_rpc::register_server(server, svc.clone());
                 storerpc::catalog_feed_rpc::register_server(server, svc.clone());
+                storerpc::price_lists_rpc::register_server(server, svc.clone());
                 storerpc::orders_rpc::register_server(server, svc.clone());
                 storerpc::fulfillment_rpc::register_server(server, svc.clone());
                 storerpc::partial_refunds_rpc::register_server(server, svc.clone());
@@ -665,6 +671,7 @@ impl Module for StoreModule {
             opsapi::DescribeManifest::concat([
                 storerpc::storefront_rpc::describe(),
                 storerpc::catalog_feed_rpc::describe(),
+                storerpc::price_lists_rpc::describe(),
                 storerpc::orders_rpc::describe(),
                 storerpc::fulfillment_rpc::describe(),
                 storerpc::partial_refunds_rpc::describe(),

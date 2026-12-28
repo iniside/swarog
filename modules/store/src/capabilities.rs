@@ -3,8 +3,9 @@ use opsapi::{Error, Identity};
 use storeapi::{
     AskedFamily, CartLine, CartQuote, CatalogFeed, CheckoutSession, DeliveryMethod, FamilyFilter, FamilyPage,
     FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage, OrderProblems, Orders,
-    PartialRefundAnswer, PartialRefunds, PaymentOption, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl,
-    ProductPage, ProductView, ReceivedProduct, RefundPieces, StockLevel, Storefront,
+    PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists, PriceRunAnswer, ProblemAnswer,
+    ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct, RefundPieces, StockLevel,
+    Storefront,
 };
 
 use crate::orders::CheckoutRequest;
@@ -134,6 +135,22 @@ impl CatalogFeed for Service {
         media: Vec<MediaDecl>,
     ) -> Result<MediaListOutcome, Error> {
         Service::replace_media(self, source, external_ref, media).await
+    }
+}
+
+#[async_trait]
+impl PriceLists for Service {
+    async fn put_price_lists(
+        &self,
+        source: String,
+        run: i64,
+        lists: Vec<PriceListDecl>,
+    ) -> Result<PriceRunAnswer, Error> {
+        Service::put_price_lists(self, source, run, lists).await
+    }
+
+    async fn finish_price_run(&self, source: String, run: i64) -> Result<PriceRunAnswer, Error> {
+        Service::finish_price_run(self, source, run).await
     }
 }
 
