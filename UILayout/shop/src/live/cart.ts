@@ -178,7 +178,8 @@ function place(lines: CartLine[], item: Omit<CartLine, 'quantity'>, quantity: nu
   const before = known?.quantity ?? 0;
   const next = Math.min(before + quantity, available, MAX_QUANTITY);
   if (next <= before) return { outcome: { kind: 'full', quantity: before } };
-  const line = { ...item, quantity: next };
+  // An item that does not say whether it has a picture keeps the line's.
+  const line = { image: known?.image, ...item, quantity: next };
   return {
     outcome: { kind: 'added', quantity: next, capped: next < before + quantity },
     lines: known ? lines.map((l) => (l === known ? line : l)) : [...lines, line],
@@ -208,6 +209,43 @@ export function addEach(products: { item: Omit<CartLine, 'quantity'>; available:
   }
   if (refused.length === 0) save(lines);
   return refused;
+}
+
+/** Why a quantity does not go in whole. `held` pieces are in already and `left` more would go in: what `stock`, or the most `pieces` of a line, still allows. */
+export type Unfit = Extract<Added, { kind: 'lines' | 'currency' | 'source' }> | { kind: 'stock' | 'pieces'; left: number; held: number };
+
+export interface Wanted {
+  item: Omit<CartLine, 'quantity'>;
+  quantity: number;
+  available: number;
+}
+
+/** `lines` with all of `quantity` more of a product, or why it does not go in whole. */
+export function fit(lines: CartLine[], { item, quantity, available }: Wanted): { lines: CartLine[] } | { unfit: Unfit } {
+  const placed = place(lines, item, quantity, available);
+  const { outcome } = placed;
+  if (outcome.kind === 'added' && !outcome.capped) return { lines: placed.lines! };
+  if (outcome.kind !== 'added' && outcome.kind !== 'full') return { unfit: outcome };
+  const held = lines.find((line) => line.productId === item.productId)?.quantity ?? 0;
+  return { unfit: { kind: available > MAX_QUANTITY ? 'pieces' : 'stock', left: Math.max(0, Math.min(available, MAX_QUANTITY) - held), held } };
+}
+
+/** Puts every product that goes in whole into the cart as it is now, and leaves the others out. Both answers are by product id. */
+export function addMany(products: Wanted[]): { added: string[]; refused: { productId: string; unfit: Unfit }[] } {
+  let lines = useCart.getState().lines;
+  const added: string[] = [];
+  const refused: { productId: string; unfit: Unfit }[] = [];
+  for (const wanted of products) {
+    const { productId } = wanted.item;
+    const fitted = fit(lines, wanted);
+    if ('unfit' in fitted) refused.push({ productId, unfit: fitted.unfit });
+    else {
+      lines = fitted.lines;
+      added.push(productId);
+    }
+  }
+  if (added.length > 0) save(lines);
+  return { added, refused };
 }
 
 export function setQuantity(productId: string, quantity: number) {

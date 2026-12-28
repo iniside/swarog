@@ -374,6 +374,73 @@ export async function familyCards(productIds: string[]): Promise<AskedFamily[]> 
   });
 }
 
+/** How many codes one `productsByCode` names, and the bytes of the longest one a product can have (`api/store`). */
+export const MAX_ASKED_CODES = 50;
+export const MAX_CODE_BYTES = 128;
+
+/** A product on sale found by the code its feeder gave it. */
+export interface CodeProduct {
+  productId: string;
+  source: string;
+  /** As the feeder wrote it. */
+  code: string;
+  familyId: string;
+  /** The family's. */
+  name: string;
+  names: LocalText;
+  /** The product's own. */
+  title: string;
+  titles: LocalText;
+  axes: LiveLabelledAxis[];
+  /** The public price, gross, in minor units of `currency`. */
+  price: number;
+  currency: string;
+  /** 0 is sold out. */
+  available: number;
+  /** Basis points; without it the product cannot be ordered for a company. */
+  vatRateBp?: number;
+}
+
+/** What a code fits; no products when nothing on sale has it. */
+export interface CodeMatch {
+  products: CodeProduct[];
+  /** Others fit too and are not told. */
+  more: boolean;
+}
+
+function toCodeProduct(value: unknown): CodeProduct {
+  const v = fields(value);
+  return {
+    productId: id(v.product_id),
+    source: id(v.source),
+    code: id(v.code),
+    familyId: id(v.family_id),
+    name: text(v.name),
+    names: localText(v.names),
+    title: text(v.title),
+    titles: localText(v.titles),
+    axes: list(v.axes).map(axis),
+    ...amounts(v.price, v.currency, v.available, v.vat_rate_bp),
+  };
+}
+
+/** What each of up to 50 codes fits, in the order asked. Undefined when the shop has no such call: an older server answers 404, a key without the operation 403. */
+export async function productsByCode(codes: string[]): Promise<CodeMatch[] | undefined> {
+  const { post } = await connect();
+  let body: unknown;
+  try {
+    body = await post('/store/products/by-code', { codes });
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return undefined;
+    throw error;
+  }
+  if (!Array.isArray(body) || body.length !== codes.length) throw malformed();
+  return body.map((item) => {
+    const match = fields(item);
+    return { products: list(match.products).map(toCodeProduct), more: match.more === true };
+  });
+}
+
 /** A product of a cart as it is now. */
 export interface ProductCheck {
   productId: string;
