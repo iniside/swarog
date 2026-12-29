@@ -1,5 +1,5 @@
-//! Changing the payment method of an unpaid order: the open session is closed at its provider before another one is
-//! opened, and only the provider's own word that it is expired replaces it.
+//! Replacing the session of an unpaid order, for another payment method or because it ended: it is closed at its provider
+//! before another one is opened, and only the provider's own word that it is expired replaces it.
 
 use opsapi::Error;
 use storeapi::{METHOD_CHANGE_NO_ANSWER, METHOD_CHANGE_PAID, METHOD_CHANGE_STILL_OPEN};
@@ -67,7 +67,7 @@ pub(crate) async fn ask_state(
 ) -> SessionState {
     if expire {
         if let Err(e) = provider.expire_checkout(session_id).await {
-            tracing::warn!(order_id, error = %e, "store: a checkout session was not expired for another method");
+            tracing::warn!(order_id, error = %e, "store: a checkout session to be replaced was not expired");
         }
     }
     let state = provider.session_state(order_id, session_id).await;

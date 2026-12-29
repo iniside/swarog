@@ -57,6 +57,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         vat: None,
         company: None,
         approval_id: None,
+        recurring: None,
     }
 }
 

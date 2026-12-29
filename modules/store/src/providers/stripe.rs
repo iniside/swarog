@@ -51,7 +51,7 @@ const PAGE_LIMIT: usize = 100;
 const MAX_PAGES: usize = 10;
 
 /// How far back the order's sessions are listed: Stripe keeps a session open at most 24 hours,
-/// and the store's own sessions live `CHECKOUT_TTL`.
+/// and the store asks for `SESSION_LIFE` at most.
 const SESSION_WINDOW_SECS: u64 = 25 * 3600;
 
 pub struct StripeProvider {

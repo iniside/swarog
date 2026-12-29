@@ -612,6 +612,7 @@ store.finishPriceRun	source	wire
 store.getFamily	family_id	external
 store.getMyOrder	order_id	external
 store.getProduct	product_id	external
+store.giveUpRecurringOrder	order_id	wire
 store.listFamilies	cursor	external
 store.listFamilies	filter.axes.axis	external
 store.listFamilies	filter.axes.values	external
@@ -626,6 +627,10 @@ store.myCompanyApproval	company_id	external
 store.myCompanyApprovals	company_id	external
 store.myCompanyApprovals	cursor	external
 store.myOrders	cursor	external
+store.openRecurringOrder	cart.delivery_method	wire
+store.openRecurringOrder	cart.product_id	wire
+store.openRecurringOrder	key	wire
+store.openRecurringOrder	user_id	wire
 store.orderOwner	order_id	wire
 store.productsByCode	codes	external
 store.putPriceLists	lists.currency	wire
@@ -643,6 +648,8 @@ store.quoteCompanyCart	delivery_method	external
 store.quoteCompanyCart	lines.product_id	external
 store.receivedProducts	product_ids	wire
 store.receivedProducts	user_id	wire
+store.recurringPrice	cart.delivery_method	wire
+store.recurringPrice	cart.product_id	wire
 store.replaceMedia	external_ref	wire
 store.replaceMedia	media.alt.en	wire
 store.replaceMedia	media.alt.pl	wire

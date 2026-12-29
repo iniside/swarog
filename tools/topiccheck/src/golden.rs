@@ -428,6 +428,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             storeapi::order_problems_rpc::describe().ops,
         ),
         (
+            "storeapi::recurring_orders_rpc",
+            storeapi::recurring_orders_rpc::route_bindings(),
+            storeapi::recurring_orders_rpc::wire_ops(),
+            storeapi::recurring_orders_rpc::body_shapes(),
+            storeapi::recurring_orders_rpc::describe().ops,
+        ),
+        (
             "shippingapi::shipments_rpc",
             shippingapi::shipments_rpc::route_bindings(),
             shippingapi::shipments_rpc::wire_ops(),

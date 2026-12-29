@@ -36,7 +36,7 @@ pub(crate) struct CartProduct {
     pub(crate) title: String,
     price: i64,
     currency: String,
-    on_sale: bool,
+    pub(crate) on_sale: bool,
     pub(crate) vat_rate_bp: Option<i32>,
 }
 

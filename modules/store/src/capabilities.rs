@@ -6,7 +6,8 @@ use storeapi::{
     FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage,
     OrderProblems, Orders, PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists,
     PriceRunAnswer, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct,
-    RefundPieces, StockLevel, Storefront, WaitingApprovals,
+    RecurringCart, RecurringGiveUp, RecurringOrderAnswer, RecurringOrders, RecurringPriceAnswer, RefundPieces,
+    StockLevel, Storefront, WaitingApprovals,
 };
 
 use crate::company_approvals::ApprovalRequest;
@@ -396,5 +397,26 @@ impl OrderProblems for Service {
         choice: ProblemChoice,
     ) -> Result<ProblemAnswer, Error> {
         Service::choose_on_problem(self, &user_id, &order_id, choice).await
+    }
+}
+
+#[async_trait]
+impl RecurringOrders for Service {
+    async fn recurring_price(&self, cart: RecurringCart) -> Result<RecurringPriceAnswer, Error> {
+        Service::recurring_price(self, cart).await
+    }
+
+    async fn open_recurring_order(
+        &self,
+        user_id: String,
+        key: String,
+        cart: RecurringCart,
+        most_total: i64,
+    ) -> Result<RecurringOrderAnswer, Error> {
+        Service::open_recurring_order(self, &user_id, &key, cart, most_total).await
+    }
+
+    async fn give_up_recurring_order(&self, order_id: String) -> Result<RecurringGiveUp, Error> {
+        Service::give_up_recurring_order(self, &order_id).await
     }
 }

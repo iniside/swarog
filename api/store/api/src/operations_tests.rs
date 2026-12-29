@@ -15,6 +15,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
         fulfillment_rpc::wire_ops(),
         partial_refunds_rpc::wire_ops(),
         order_problems_rpc::wire_ops(),
+        recurring_orders_rpc::wire_ops(),
     ]
     .into_iter()
     .flatten()
@@ -23,7 +24,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 }
 
 #[test]
-fn method_names_are_distinct_across_the_seven_traits() {
+fn method_names_are_distinct_across_the_eight_traits() {
     // These methods are asserted here and left out of the count below.
     const UNCOUNTED: [&str; 22] = [
         "store.listFamilies",
@@ -64,11 +65,12 @@ fn method_names_are_distinct_across_the_seven_traits() {
         fulfillment_rpc::wire_ops().len(),
         partial_refunds_rpc::wire_ops().len(),
         order_problems_rpc::wire_ops().len(),
+        recurring_orders_rpc::wire_ops().len(),
     ]
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 22);
+    assert_eq!(count, 25);
 }
 
 #[test]
@@ -91,6 +93,9 @@ fn every_wire_only_method_is_retry_safe() {
         "store.findPartialRefund",
         "store.findPartialRefundByKey",
         "store.chooseOnProblem",
+        "store.recurringPrice",
+        "store.openRecurringOrder",
+        "store.giveUpRecurringOrder",
     ] {
         assert_eq!(modes[method], RetryMode::OnceAfterReconnect, "{method}");
     }
@@ -107,6 +112,7 @@ fn wire_only_traits_have_no_routes() {
     assert!(fulfillment_rpc::describe().ops.is_empty());
     assert!(partial_refunds_rpc::describe().ops.is_empty());
     assert!(order_problems_rpc::describe().ops.is_empty());
+    assert!(recurring_orders_rpc::describe().ops.is_empty());
 }
 
 #[test]

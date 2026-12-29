@@ -15,6 +15,7 @@ use crate::method_change::{
 use crate::orders::{VerifiedPayment, CHECKOUT_TTL};
 use crate::payment_methods::Method;
 use crate::service::{caller, internal, Service};
+use crate::session_end::{MOVE_EXPIRY_SQL, SESSION_LIFE};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProviderError {
@@ -274,22 +275,8 @@ pub(crate) fn provider_error(e: ProviderError) -> Error {
 
 const BEGIN_ORDER_SQL: &str = "\
 SELECT user_id, state, currency, total, expires_at > now(), \
-       to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
        COALESCE((SELECT c.is_on FROM store.payment_method_choices c WHERE c.provider = $2), false) \
   FROM store.orders WHERE id = $1 FOR UPDATE";
-
-// The provider's idempotency key names the expiry in whole seconds. `$3` puts the session after a replaced one at
-// least a second later, and no press goes back: a repeated key would answer with the replaced session.
-const MOVE_EXPIRY_SQL: &str = "\
-WITH o AS ( \
-  UPDATE store.orders SET updated_at = now(), \
-         expires_at = GREATEST(now() + make_interval(secs => $2), expires_at + make_interval(secs => $3)) \
-   WHERE id = $1 RETURNING expires_at \
-), r AS ( \
-  UPDATE store.reservations SET expires_at = (SELECT expires_at FROM o) WHERE hold_id = $1 \
-) \
-SELECT extract(epoch FROM expires_at)::float8, \
-       to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM o";
 
 const RECORD_TAKEOVER_SQL: &str = "\
 INSERT INTO store.session_takeovers (order_id, provider, next_attempt_at) \
@@ -337,15 +324,18 @@ const TAKE_SESSION_SQL: &str = "\
 UPDATE store.payment_sessions SET provider = $2 WHERE order_id = $1 AND session_id IS NULL";
 
 /// The order's session, its method, the references of the mismatched payments the order got at that provider, and
-/// whether the session is marked as closing.
+/// whether the session is marked as closing, whether it ended, and its end.
 const HELD_SESSION_SQL: &str = "\
 SELECT s.provider, s.session_id, s.redirect_url, \
        (SELECT k.method FROM store.payment_session_methods k \
          WHERE k.order_id = s.order_id AND k.provider = s.provider AND k.session_id = s.session_id), \
        ARRAY(SELECT m.payment_ref FROM store.mismatched_payments($1) m WHERE m.provider = s.provider), \
        EXISTS (SELECT 1 FROM store.payment_session_closings c \
-                WHERE c.order_id = s.order_id AND c.provider = s.provider AND c.session_id = s.session_id) \
-  FROM store.payment_sessions s WHERE s.order_id = $1";
+                WHERE c.order_id = s.order_id AND c.provider = s.provider AND c.session_id = s.session_id), \
+       COALESCE(e.ends_at, o.expires_at) <= now(), \
+       to_char(COALESCE(e.ends_at, o.expires_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+  FROM store.payment_sessions s JOIN store.orders o ON o.id = s.order_id \
+  LEFT JOIN store.payment_session_ends e ON e.order_id = s.order_id WHERE s.order_id = $1";
 
 #[derive(sqlx::FromRow)]
 struct HeldRow(
@@ -355,6 +345,8 @@ struct HeldRow(
     Option<String>,
     Vec<String>,
     bool,
+    bool,
+    String,
 );
 
 /// What a begun payment finds under the order's lock.
@@ -367,9 +359,13 @@ enum Claim {
         session_id: String,
         mismatched: Vec<String>,
     },
-    /// The recorded session is marked as closing: its provider tells how it stands, after a request to expire it
-    /// when `expire` is set.
-    Closing { session_id: String, expire: bool },
+    /// The recorded session, at the provider `at`, is marked as closing: that provider tells how it stands, after a
+    /// request to expire it when `expire` is set.
+    Closing {
+        at: String,
+        session_id: String,
+        expire: bool,
+    },
     /// The order's session is to be opened now.
     Open {
         currency: String,
@@ -379,7 +375,7 @@ enum Claim {
     },
 }
 
-type BeginRow = (String, String, String, i64, bool, String, bool);
+type BeginRow = (String, String, String, i64, bool, bool);
 
 fn another_method() -> Error {
     Error::conflict("the order has a checkout open for another payment method")
@@ -444,8 +440,11 @@ impl Service {
                         after_expiry: false,
                     });
                 }
-                Claim::Closing { session_id, expire } => {
-                    let state = ask_state(chosen.as_ref(), &order_id, &session_id, expire).await;
+                Claim::Closing { at, session_id, expire } => {
+                    let state = match self.provider(&at) {
+                        Some(holder) => ask_state(holder.as_ref(), &order_id, &session_id, expire).await,
+                        None => SessionState::Unknown(format!("payment provider {at:?} is not registered")),
+                    };
                     asked = Some(Asked {
                         spent: asked.filter(|a| a.session_id == session_id).and_then(|a| a.spent),
                         session_id,
@@ -514,7 +513,7 @@ impl Service {
             .fetch_optional(&mut *tx)
             .await
             .map_err(internal)?;
-        let Some((owner, state, currency, total, open, expires_at, choice_on)) = row else {
+        let Some((owner, state, currency, total, open, choice_on)) = row else {
             return Err(Error::not_found("no such order"));
         };
         if owner != user {
@@ -538,7 +537,7 @@ impl Service {
             .map_err(internal)?;
         let mut spent = false;
         let mut closed = false;
-        if let Some(HeldRow(at, Some(session_id), _, of_held, mismatched, closing)) = &held {
+        if let Some(HeldRow(at, Some(session_id), _, of_held, mismatched, closing, ended, _)) = &held {
             let told = asked.filter(|a| a.session_id == *session_id);
             if !mismatched.is_empty() {
                 match told.and_then(|a| a.spent) {
@@ -552,34 +551,38 @@ impl Service {
                     }
                 }
             }
-            if !spent && at == provider {
-                let another = method.is_some_and(|m| of_held.as_deref() != Some(m.word()));
+            // An ended session is replaced at any provider, once its own one says that it is expired.
+            if !spent && (at == provider || *ended) {
+                let another = at == provider && method.is_some_and(|m| of_held.as_deref() != Some(m.word()));
+                let replace = another || *ended;
                 let state = told.and_then(|a| a.state.as_ref());
                 match state {
                     Some(SessionState::Expired) => closed = true,
                     Some(SessionState::Paid) => return Err(session_paid()),
                     Some(SessionState::Unknown(_)) => return Err(session_unknown()),
-                    Some(SessionState::Open) if another && told.is_some_and(|a| a.after_expiry) => {
+                    Some(SessionState::Open) if replace && told.is_some_and(|a| a.after_expiry) => {
                         return Err(session_still_open());
                     }
                     // A session recorded while this call asked about the one before it is another call's.
                     _ if another && asked.is_some() && told.is_none() => return Err(another_method()),
                     None if *closing => {
                         return Ok(Claim::Closing {
+                            at: at.clone(),
                             session_id: session_id.clone(),
                             expire: false,
                         });
                     }
-                    _ if another => {
+                    _ if replace => {
                         sqlx::query(MARK_CLOSING_SQL)
                             .bind(order_id)
-                            .bind(provider)
+                            .bind(at)
                             .bind(session_id)
                             .execute(&mut *tx)
                             .await
                             .map_err(internal)?;
                         tx.commit().await.map_err(internal)?;
                         return Ok(Claim::Closing {
+                            at: at.clone(),
                             session_id: session_id.clone(),
                             expire: true,
                         });
@@ -624,13 +627,13 @@ impl Service {
                         .map_err(internal)?;
                 }
             }
-            Some(HeldRow(_, Some(_), Some(redirect_url), of_held, ..)) => {
+            Some(HeldRow(_, Some(_), Some(redirect_url), of_held, .., ends_at)) => {
                 tx.commit().await.map_err(internal)?;
                 return Ok(Claim::Held(CheckoutSession {
                     order_id: order_id.to_owned(),
                     provider: provider.to_owned(),
                     redirect_url,
-                    expires_at,
+                    expires_at: ends_at,
                     method: of_held,
                 }));
             }
@@ -648,6 +651,7 @@ impl Service {
             .bind(order_id)
             .bind(CHECKOUT_TTL.as_secs_f64())
             .bind(if replaced { 1.0 } else { 0.0 })
+            .bind(SESSION_LIFE.as_secs_f64())
             .fetch_one(&mut *tx)
             .await
             .map_err(internal)?;

@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    LocalText, MismatchedPayment, OrderCompany, OrderDelivery, ProductKind, StockChoice, StockDecision, VatBreakdown,
+    LocalText, MismatchedPayment, OrderCompany, OrderDelivery, OrderRecurring, ProductKind, StockChoice, StockDecision,
+    VatBreakdown,
 };
 
 /// An order's state: `pending → paid → fulfilled`, `refunded`, `chargeback`, and
@@ -176,4 +177,7 @@ pub struct Order {
     /// and from an older store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_id: Option<String>,
+    /// Present for an order a subscription made; absent for any other and from an older store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurring: Option<OrderRecurring>,
 }

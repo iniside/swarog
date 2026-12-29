@@ -18,7 +18,7 @@ use crate::company_approval_fit::{self, misfit, Named, Priced};
 use crate::company_obstacle::Obstacle;
 use crate::delivery::check_key;
 use crate::order_company;
-use crate::order_delivery;
+use crate::order_delivery::{self, OrderDelivery};
 use crate::order_number;
 use crate::order_promo;
 use crate::order_read::{event_lines_on, load_order_on};
@@ -61,6 +61,19 @@ pub(crate) struct CheckoutRequest {
     pub(crate) company_id: Option<String>,
     /// The approval of the company it is made with.
     pub(crate) approval_id: Option<String>,
+}
+
+/// A priced order to be written.
+pub(crate) struct NewOrder<'a> {
+    pub(crate) user: &'a str,
+    pub(crate) key: &'a str,
+    pub(crate) lines: &'a [CartLine],
+    pub(crate) cart: &'a OrderableCart<'a>,
+    /// The pieces of each line.
+    pub(crate) priced: &'a [Vec<PaidPieces>],
+    /// With what the order pays for it.
+    pub(crate) delivery: Option<(&'a OrderDelivery, i64)>,
+    pub(crate) total: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,7 +191,7 @@ macro_rules! expire_cancelled_sessions {
     };
 }
 
-const CANCEL_ORDER_SQL: &str = concat!(
+pub(crate) const CANCEL_ORDER_SQL: &str = concat!(
     "WITH cancelled AS ( \
        UPDATE store.orders SET state = 'cancelled', cancelled_at = now(), updated_at = now() \
         WHERE id = $1 RETURNING id \
@@ -258,7 +271,7 @@ pub(crate) fn folded<'a>(lines: impl Iterator<Item = (&'a str, i64)>) -> Vec<(&'
 }
 
 /// Whether `order` is what the request asks for. A typed code that cannot be one is no order's code. A line
-/// the order has in parts at different prices is still the asked line.
+/// the order has in parts at different prices is still the asked line. An order of a subscription answers no checkout.
 fn answers(order: &Order, request: &CheckoutRequest) -> bool {
     let method = order.delivery.as_ref().map(|d| d.key.as_str());
     let same_code = match (&request.code, &order.code) {
@@ -277,6 +290,7 @@ fn answers(order: &Order, request: &CheckoutRequest) -> bool {
     same_code
         && same_company
         && same_approval
+        && order.recurring.is_none()
         && method == request.delivery_method.as_deref()
         && folded(made) == folded(asked)
 }
@@ -634,7 +648,7 @@ impl Service {
             return Ok(None);
         }
         let cart = OrderableCart::of(lines, &products)?;
-        let (source, currency, listed) = (cart.source, cart.currency, &cart.listed);
+        let (currency, listed) = (cart.currency, &cart.listed);
         let method = request.delivery_method.as_deref();
         let delivery = order_delivery::choose_on(conn, method, currency).await?;
         let sets;
@@ -691,12 +705,47 @@ impl Service {
         }
         let total = priced.products_total + delivery_price;
         check_shown(request.shown_total, total)?;
+        let new = NewOrder {
+            user,
+            key: &request.key,
+            lines,
+            cart: &cart,
+            priced: &priced.lines,
+            delivery: delivery.as_ref().map(|d| (d, delivery_price)),
+            total,
+        };
+        let Some((id, made)) = self.insert_order_on(conn, &new).await? else {
+            return Ok(None);
+        };
+        if let Some(company) = company {
+            order_company::store_on(conn, &id, company).await?;
+        }
+        if let Some(approval_id) = &request.approval_id {
+            company_approval_fit::tie_on(conn, &id, approval_id).await?;
+        }
+        if let Some(code) = &code {
+            let before: Vec<i64> = made.iter().map(|p| p.pieces.set_price).collect();
+            order_promo::store_on(conn, &id, code, priced.taken_off, &before).await?;
+        }
+        if !priced.sets.is_empty() {
+            order_sets::store_on(conn, &id, &priced.sets, &made).await?;
+        }
+        Ok(Some(id))
+    }
+
+    /// Writes a pending order with its number, stock hold, lines and delivery, and answers its id with the pieces of its
+    /// lines in their order. `None` when the person's key already has an order. The products are locked.
+    pub(crate) async fn insert_order_on<'a>(
+        &self,
+        conn: &mut PgConnection,
+        new: &NewOrder<'a>,
+    ) -> Result<Option<(String, Vec<&'a PaidPieces>)>, Error> {
         let id: Option<String> = sqlx::query_scalar(INSERT_ORDER_SQL)
-            .bind(user)
-            .bind(&request.key)
-            .bind(source)
-            .bind(currency)
-            .bind(total)
+            .bind(new.user)
+            .bind(new.key)
+            .bind(new.cart.source)
+            .bind(new.cart.currency)
+            .bind(new.total)
             .bind(CHECKOUT_TTL.as_secs_f64())
             .fetch_optional(&mut *conn)
             .await
@@ -705,8 +754,8 @@ impl Service {
             return Ok(None);
         };
         order_number::assign_on(conn, &id, order_number::random_number).await?;
-        self.reserve_on(conn, &id, lines, CHECKOUT_TTL).await?;
-        let of_lines = cart.rows.iter().zip(&priced.lines);
+        self.reserve_on(conn, &id, new.lines, CHECKOUT_TTL).await?;
+        let of_lines = new.cart.rows.iter().zip(new.priced);
         let (made_rows, made): (Vec<&CartProduct>, Vec<&PaidPieces>) = of_lines
             .flat_map(|(row, pieces)| pieces.iter().map(move |p| (*row, p)))
             .unzip();
@@ -723,22 +772,9 @@ impl Service {
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
-        if let Some(delivery) = &delivery {
-            order_delivery::store_on(conn, &id, delivery, delivery_price).await?;
+        if let Some((delivery, price)) = new.delivery {
+            order_delivery::store_on(conn, &id, delivery, price).await?;
         }
-        if let Some(company) = company {
-            order_company::store_on(conn, &id, company).await?;
-        }
-        if let Some(approval_id) = &request.approval_id {
-            company_approval_fit::tie_on(conn, &id, approval_id).await?;
-        }
-        if let Some(code) = &code {
-            let before: Vec<i64> = made.iter().map(|p| p.pieces.set_price).collect();
-            order_promo::store_on(conn, &id, code, priced.taken_off, &before).await?;
-        }
-        if !priced.sets.is_empty() {
-            order_sets::store_on(conn, &id, &priced.sets, &made).await?;
-        }
-        Ok(Some(id))
+        Ok(Some((id, made)))
     }
 }

@@ -4,7 +4,7 @@
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, the
 //! reconciliation worker, the price lists a feeder keeps for companies and what they make a cart cost, promo codes with the rule that prices a cart with one, product sets with theirs, and the customer's choice on an order with
-//! a problem.
+//! a problem, and the orders a subscription makes for a person.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
@@ -79,6 +79,7 @@ mod quote;
 mod ratings;
 mod received;
 mod reconcile;
+mod recurring;
 mod refund_problems;
 mod refunds;
 mod return_url;
@@ -87,6 +88,7 @@ mod rfc3339;
 mod search;
 mod secrets;
 mod service;
+mod session_end;
 mod set_rule;
 mod shop_texts;
 mod short_orders;
@@ -118,7 +120,9 @@ use companiesapi::CompanyDirectory;
 use lifecycle::{Context, Ddl, Module};
 use promo_rule::SMALLEST_PAYABLE_ENV;
 use sealing::Kek;
-use storeapi::{CatalogFeed, Fulfillment, OrderProblems, Orders, PartialRefunds, PriceLists, Storefront};
+use storeapi::{
+    CatalogFeed, Fulfillment, OrderProblems, Orders, PartialRefunds, PriceLists, RecurringOrders, Storefront,
+};
 
 /// `offers_window_check` is matched by name in `catalog.rs` to answer `Status::Invalid`.
 const SCHEMA_DDL: &str = r#"
@@ -462,7 +466,9 @@ impl Module for StoreModule {
         ctx.registry()
             .provide::<dyn PartialRefunds>(storeapi::partial_refunds_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn OrderProblems>(storeapi::order_problems_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn OrderProblems>(storeapi::order_problems_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn RecurringOrders>(storeapi::recurring_orders_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -495,6 +501,7 @@ impl Module for StoreModule {
             .sql(payment_methods::PAYMENT_METHOD_TABLES_DDL)
             .sql(payment_methods::PAYMENT_METHOD_FUNCTIONS_DDL)
             .sql(method_change::SESSION_CLOSINGS_DDL)
+            .sql(session_end::SESSION_ENDS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_TABLES_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_FUNCTIONS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)
@@ -521,6 +528,8 @@ impl Module for StoreModule {
             .sql(order_choices::ORDER_CHOICES_FUNCTIONS_DDL)
             .sql(company_approval_tables::APPROVAL_TABLES_DDL)
             .sql(company_approval_tables::APPROVAL_FUNCTIONS_DDL)
+            .sql(recurring::RECURRING_TABLES_DDL)
+            .sql(recurring::RECURRING_FUNCTIONS_DDL)
             .index(codes::CODE_INDEX, codes::CODE_INDEX_DDL)
             .index(
                 "store.payment_mismatches_order_idx",
@@ -732,7 +741,8 @@ impl Module for StoreModule {
                 storerpc::orders_rpc::register_server(server, svc.clone());
                 storerpc::fulfillment_rpc::register_server(server, svc.clone());
                 storerpc::partial_refunds_rpc::register_server(server, svc.clone());
-                storerpc::order_problems_rpc::register_server(server, svc);
+                storerpc::order_problems_rpc::register_server(server, svc.clone());
+                storerpc::recurring_orders_rpc::register_server(server, svc);
             }),
         );
         ctx.contribute(
@@ -745,6 +755,7 @@ impl Module for StoreModule {
                 storerpc::fulfillment_rpc::describe(),
                 storerpc::partial_refunds_rpc::describe(),
                 storerpc::order_problems_rpc::describe(),
+                storerpc::recurring_orders_rpc::describe(),
             ]),
         );
         Ok(())

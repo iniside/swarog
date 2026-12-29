@@ -6,8 +6,8 @@ use opsapi::{Error, Identity};
 use sqlx::types::Json;
 use sqlx::PgConnection;
 use storeapi::{
-    Attention, AttentionReason, LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderPage, OrderSet, OrderState,
-    ProductKind, StockChoice,
+    Attention, AttentionReason, LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderPage, OrderRecurring,
+    OrderSet, OrderState, ProductKind, StockChoice,
 };
 
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
@@ -42,7 +42,8 @@ const ORDERS_SQL: &str = concat!(
        co.company_id, co.name AS company_name, co.tax_number AS company_tax_number, co.line1 AS company_line1, \
        co.line2 AS company_line2, co.postal_code AS company_postal_code, co.city AS company_city, \
        co.country AS company_country, ao.approval_id, \
-       sc.choice AS stock_choice, sc.revision AS stock_choice_revision, ",
+       sc.choice AS stock_choice, sc.revision AS stock_choice_revision, \
+       rc.percent AS recurring_percent, rc.list_price AS recurring_list_price, ",
     ts!("sc.chosen_at"),
     " AS stock_chosen_at, \
        CASE WHEN o.state = 'paid' AND EXISTS (SELECT 1 FROM store.order_attention oa \
@@ -78,6 +79,7 @@ const ORDERS_SQL: &str = concat!(
        LEFT JOIN store.company_approval_orders ao ON ao.order_id = o.id \
        LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
        LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
+       LEFT JOIN store.recurring_orders rc ON rc.order_id = o.id \
        LEFT JOIN LATERAL ( \
          SELECT array_agg(m.amount ORDER BY m.received_at, m.provider, m.payment_ref) AS amounts, \
                 array_agg(m.currency ORDER BY m.received_at, m.provider, m.payment_ref) AS currencies, \
@@ -151,6 +153,8 @@ struct OrderRow {
     refunded_in_parts: Option<i64>,
     sets: Option<Json<Vec<OrderSet>>>,
     approval_id: Option<String>,
+    recurring_percent: Option<i32>,
+    recurring_list_price: Option<i64>,
     #[sqlx(flatten)]
     company: CompanyColumns,
 }
@@ -303,6 +307,11 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             percent: percent.into(),
             taken_off,
         });
+        let recurring = row.recurring_percent.zip(row.recurring_list_price);
+        let recurring = recurring.map(|(percent, list_price)| OrderRecurring {
+            percent: percent.into(),
+            list_price,
+        });
         let choice = row.stock_choice.zip(row.stock_chosen_at).zip(row.stock_choice_revision);
         let stock_choice = match choice {
             None => None,
@@ -352,6 +361,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             vat,
             company,
             approval_id: row.approval_id,
+            recurring,
         };
         orders.insert(id, order);
     }

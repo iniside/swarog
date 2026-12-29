@@ -45,6 +45,8 @@ mod policy_store_media;
 mod policy_store_prices;
 #[path = "policy_store_quote.rs"]
 mod policy_store_quote;
+#[path = "policy_store_recurring.rs"]
+mod policy_store_recurring;
 #[path = "policy_store_refunds.rs"]
 mod policy_store_refunds;
 #[path = "policy_subscriptions.rs"]
@@ -969,6 +971,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_store_company::input_policies());
     rows.extend(policy_store_quote::input_policies());
     rows.extend(policy_store_media::input_policies());
+    rows.extend(policy_store_recurring::input_policies());
     rows.extend(policy_store_refunds::input_policies());
     rows.extend(policy_subscriptions::input_policies());
     rows.extend(policy_wishes::input_policies());
@@ -5439,6 +5442,7 @@ fn store() -> Entry {
                         policy_store_media::cap_cases(),
                         policy_store_prices::cap_cases(),
                         policy_store_quote::cap_cases(),
+                        policy_store_recurring::cap_cases(),
                         policy_store_refunds::cap_cases(),
                     ]
                     .concat(),

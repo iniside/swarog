@@ -524,6 +524,10 @@ fn wire_types_round_trip() {
         vat: None,
         company: Some(OrderCompany::default()),
         approval_id: Some("a1".into()),
+        recurring: Some(OrderRecurring {
+            percent: 10,
+            list_price: 5_555,
+        }),
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),
@@ -595,11 +599,34 @@ fn an_order_of_an_older_store_reads_without_the_later_fields() {
     assert_eq!((&order.refunded_at, &order.charged_back_at), (&None, &None));
     assert_eq!((&order.code, order.sets.len()), (&None, 0));
     assert_eq!((&order.stock_choice, order.mismatched_payments.len()), (&None, 0));
-    assert_eq!(order.open_stock_choices, None);
+    assert_eq!((&order.open_stock_choices, &order.recurring), (&None, &None));
     assert_eq!(
         serde_json::to_value(order).unwrap(),
         wire,
         "an absent field is not sent"
+    );
+}
+
+#[test]
+fn an_older_reader_takes_the_order_of_a_subscription_as_any_order() {
+    /// The parts of `Order` that every release has.
+    #[derive(Deserialize)]
+    struct OlderOrder {
+        id: String,
+        state: OrderState,
+        total: i64,
+    }
+    let wire = json!({
+        "id": "o1", "user_id": "u1", "source": "erp", "state": "pending", "currency": "PLN", "total": 100,
+        "lines": [], "attention": [], "created_at": "2026-12-20T00:00:00Z",
+        "recurring": {"percent": 10, "list_price": 111},
+    });
+    let order: Order = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&order).unwrap(), wire);
+    let older: OlderOrder = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        (older.id.as_str(), older.state, older.total),
+        ("o1", OrderState::Pending, 100)
     );
 }
 

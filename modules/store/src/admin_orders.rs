@@ -161,8 +161,9 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
        dv.rate_bp AS delivery_rate, co.name AS company_name, co.tax_number AS company_number, \
        concat_ws(', ', NULLIF(co.line1, ''), NULLIF(co.line2, ''), \
                  NULLIF(concat_ws(' ', NULLIF(co.postal_code, ''), NULLIF(co.city, '')), ''), \
-                 NULLIF(co.country, '')) AS company_address \
+                 NULLIF(co.country, '')) AS company_address, rc.percent AS recurring_percent \
   FROM store.orders o \
+  LEFT JOIN store.recurring_orders rc ON rc.order_id = o.id \
   LEFT JOIN store.order_companies co ON co.order_id = o.id \
   LEFT JOIN store.order_delivery_vat_rates dv ON dv.order_id = o.id \
   LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
@@ -225,6 +226,8 @@ struct OrderRow {
     company_name: Option<String>,
     company_number: Option<String>,
     company_address: String,
+    /// The discount of an order a subscription made; any other has none.
+    recurring_percent: Option<i32>,
 }
 
 const MISMATCHES_SQL: &str = "\
@@ -644,6 +647,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         company_name,
         company_number,
         company_address,
+        recurring_percent,
     } = r;
     let mut total_cell = text(CellKind::Mono, money(total, &currency));
     total_cell
@@ -679,6 +683,9 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         total_cell.more.extend(lowered(set_lines, set_from, set_to));
         total_cell.more.extend(lowered(cut_lines, cut_from, cut_to));
     }
+    total_cell
+        .more
+        .extend(recurring_percent.map(|percent| text(CellKind::Text, format!("subscription -{percent}%"))));
     let taxed = line_rates.into_iter().zip(line_sums);
     let taxed_delivery: Option<Taxed> = delivery_price.map(|price| (delivery_rate, price));
     if let Some(vat) = breakdown(taxed, taxed_delivery) {

@@ -1,10 +1,10 @@
 //! `storeapi` — the store module's pure, transport-free capability contract. The edge glue
 //! lives in `storerpc`.
 //!
-//! All seven traits share the `store` prefix, so their method names are globally distinct.
+//! All eight traits share the `store` prefix, so their method names are globally distinct.
 //!
-//! `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds` and `OrderProblems` are wire-only: no
-//! `#[http]`, no caller `Identity`, reachable only by a trusted caller in-process or over the internal edge.
+//! `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` and `RecurringOrders` are
+//! wire-only: no `#[http]`, no caller `Identity`, reachable only by a trusted caller in-process or over the internal edge.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -26,6 +26,7 @@ mod partial_refunds;
 mod price_lists;
 mod product;
 mod quote;
+mod recurring;
 mod vat;
 
 pub use cart::*;
@@ -43,6 +44,7 @@ pub use partial_refunds::*;
 pub use price_lists::*;
 pub use product::*;
 pub use quote::*;
+pub use recurring::*;
 pub use vat::*;
 
 /// One requested cart line.
@@ -901,6 +903,40 @@ pub trait OrderProblems: Send + Sync {
         order_id: String,
         choice: ProblemChoice,
     ) -> Result<ProblemAnswer, Error>;
+}
+
+/// The orders of a subscription. The caller answers for the person's consent, and for the order getting an address.
+///
+/// Only an `Ok` is an answer. `Status::Invalid` is a request outside its limits and final; every other `Err` is
+/// unclear. An older store that does not know these methods answers `Status::NotFound`, so that status never means an
+/// unknown product or order.
+#[rpc(prefix = "store")]
+#[async_trait]
+pub trait RecurringOrders: Send + Sync {
+    /// What an order of `cart` would cost now. Nothing is held; the stock is not judged.
+    #[retry_safe]
+    async fn recurring_price(&self, cart: RecurringCart) -> Result<RecurringPriceAnswer, Error>;
+
+    /// Reserves the pieces and makes the pending order of the person `user_id`. No product set, promo code or company
+    /// lowers its price, and an order that would cost more than `most_total` is refused. It is held for 35 minutes, and
+    /// is otherwise as any order of the person, who can pay or cancel it.
+    ///
+    /// Retry-safe because the key is required: the same key with the same `cart` answers the same order, whatever became
+    /// of it and whatever `most_total` says now, so compare its `total`. With another `cart` it is `KeyUsed`. A refused
+    /// call keeps nothing under the key. The key is of the person and shared with `Storefront::start_checkout`.
+    #[retry_safe]
+    async fn open_recurring_order(
+        &self,
+        user_id: String,
+        key: String,
+        cart: RecurringCart,
+        most_total: i64,
+    ) -> Result<RecurringOrderAnswer, Error>;
+
+    /// Cancels the recurring order if it is still pending, frees its stock and has its open checkout closed. Retry-safe
+    /// because a repeat changes nothing and tells how the order stands now.
+    #[retry_safe]
+    async fn give_up_recurring_order(&self, order_id: String) -> Result<RecurringGiveUp, Error>;
 }
 
 #[cfg(test)]

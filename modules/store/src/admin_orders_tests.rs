@@ -8,6 +8,7 @@ use crate::admin::tests::{admin, mismatch, pending_order, query, table};
 use crate::checkout_code_tests::cart;
 use crate::order_company::tests::{bistro, keep};
 use crate::order_tests::{cleanup, fed_product, level, line, paid_order, user, wired, Wired};
+use crate::recurring::tests::{opened, wanted};
 use crate::tests::{unique, DB_LOCK};
 use crate::vat::tests::Kit;
 
@@ -159,5 +160,16 @@ async fn an_order_shows_the_company_it_is_for_and_its_vat() {
     let cells = listed(&a, &unrated.id, "pending", false).await.expect("listed").cells;
     assert_eq!(shown(&cells[1]), [unrated.user_id.as_str()], "a private order");
     assert_eq!(shown(&cells[5]), total[..2], "the courier had no rate");
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_of_a_subscription_says_so() {
+    let Some(k) = Kit::new().await else { return };
+    let a = admin(k.s.svc(), &k.pool, None);
+    let pan = k.product("pan", 1_000, None).await;
+    let made = opened(&k, &wanted(&k, &pan, 1, 10)).await;
+    let cells = listed(&a, &made.id, "pending", false).await.expect("listed").cells;
+    assert_eq!(shown(&cells[5]), ["28.00 XTS", "lines 9.00 XTS", "subscription -10%"]);
     k.close().await;
 }

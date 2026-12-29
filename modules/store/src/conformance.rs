@@ -9,7 +9,7 @@ use opsapi::{Error, Identity, Status};
 use storeapi::{
     ApprovalState, ApprovalVerdict, AxisFilter, AxisValue, CartLine, Category, CategoryKey, FamilyFilter, LocalText,
     MediaDecl, Offer, PartialRefundAnswer, PriceListDecl, PriceRowDecl, PriceSource, ProductDecl, ProductGroup,
-    ProductKind, ProductTexts, RefundRefusal, StockLevel,
+    ProductKind, ProductTexts, RecurringCart, RefundRefusal, StockLevel,
 };
 
 use crate::admin::{StoreAdmin, REFUND};
@@ -22,6 +22,8 @@ use crate::service::Service;
 
 #[doc(hidden)]
 pub use crate::fulfillment::MAX_FULFILLER_BYTES;
+#[doc(hidden)]
+pub use crate::recurring::MAX_PERSON_BYTES;
 
 /// The byte cap the provider applies to every `cp.invoke` input value.
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
@@ -547,4 +549,27 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
             })
             .await
     })
+}
+
+/// Drives one text of `open_recurring_order`, or the delivery method of `recurring_price` when `prices`.
+#[doc(hidden)]
+pub fn conformance_recurring_field_rejected(prices: bool, field: &str, len: usize) -> bool {
+    let (mut user, mut key) = (PROBE_USER.to_owned(), "k".to_owned());
+    let mut cart = RecurringCart {
+        product_id: PROBE_ID.into(),
+        quantity: 1,
+        discount_percent: 0,
+        delivery_method: "courier".into(),
+    };
+    match field {
+        "user_id" => user = text(len),
+        "key" => key = text(len),
+        "cart.delivery_method" => cart.delivery_method = text(len),
+        other => panic!("a recurring order has no field {other:?}"),
+    }
+    if prices {
+        rejected(|svc| async move { svc.recurring_price(cart).await })
+    } else {
+        rejected(|svc| async move { svc.open_recurring_order(&user, &key, cart, 1).await })
+    }
 }

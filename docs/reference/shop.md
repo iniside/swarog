@@ -15,7 +15,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
-| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds, the prices of a company | `companies` | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock`, `store.company_approval_changed` |
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds, the prices of a company | `companies` | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems`, `RecurringOrders` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock`, `store.company_approval_changed` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
@@ -61,8 +61,8 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
    product source and one currency. The optional `delivery_method` and `shown_total` are under **Delivery methods**, `code` under **A checkout with a promo code**. `PUT /shipping/orders/{id}/address` sets the delivery address and the optional `email` (**The order's email**); `shipping`
    checks the order belongs to the caller. The customer's saved addresses (`/shipping/addresses`, at most 10, one default) are a list
    of their own: an order keeps its copy. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
-   returns where to send the customer. `CHECKOUT_TTL` (35 min) is both the
-   reservation expiry and the provider session expiry.
+   returns where to send the customer. `CHECKOUT_TTL` (35 min) is the
+   end of the order and its reservations; a provider session ends with the order, or after 23 hours when that is earlier.
    An order answered by `/store/orders` carries `lines_total`, `total` (the amount due), `delivery` (key, both names,
    price, and `kind` unless it is a courier) when it was made with a method, `code` when it was made with a promo code, `sets` when the cart had product sets, `created_at`, and `payable_until` only while it can still be paid. `number` is
    8 random characters without look-alikes, unique, in `store.order_numbers` (`modules/store/src/order_number.rs`); an
@@ -801,6 +801,14 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   order is no longer `pending`, it queues that session for expiry in the same transaction and answers a 409.
 - An order carries `payable_until` only while it can be paid: a page needs no other call to know that. While a session is open at one
   provider, `begin_payment` at another one is still a 409.
+- **The end of a session** (`modules/store/src/session_end.rs`, table `store.payment_session_ends`). A provider session ends with its
+  order, or 23 hours after it was opened when that is earlier: Stripe keeps one for at most a day. An ordinary order ends after 35 minutes, so
+  only an order with more time sees the difference.
+  - A session that ended while its order is open is replaced at the next `begin_payment`, at any provider. It is closed as in
+    **Another method**: only its own provider's "expired" lets a new one be opened, and the 409s are the same.
+  - A payment that still arrives for a replaced session pays the order as any late payment does.
+  - A session without a row, one that an older `store` opened, ends with its order.
+  - **Upgrade every `store` process before orders get more time than 23 hours**: an older one gives out an ended session.
 - **After a mismatched payment** (`modules/store/src/payments.rs`). The order still has one recorded session. When the order got a mismatched
   payment at the session's provider, `begin_payment` first asks that provider how the session stands. A session that brought such a
   payment is spent, whether or not the money was asked back: the press opens a new one for the full amount, at any provider. Any other
@@ -813,6 +821,23 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
     mismatched payment would hide it.
   - **Upgrade every `store` process.** An older one still gives out the spent session, and its worker can end the expiry job of a new
     session without closing it: that session can then be paid until it expires, and the order comes back as `paid_after_cancel`.
+
+### Orders of a subscription
+
+`RecurringOrders` of `api/store` (wire-only, `modules/store/src/recurring.rs`) prices, opens and gives up an order of one product, 1 to
+1000 pieces, for a person who is not there. Nothing calls it yet and it charges nobody.
+
+- **The price** (`recurring_price`): the public price less a discount of 0 to 50 %, rounded per piece to the nearest unit with a half in the customer's
+  favour, and a delivery method to an address, free or not by the discounted products. No sets, codes or company prices. It answers
+  a definite refusal as an `Ok`: not on sale, no such delivery, or a total below the smallest that can be paid. It does not look at the stock.
+- **Opening** (`open_recurring_order`) computes the same price under the product's lock and makes a `pending` order with its stock held for 35 minutes. It
+  is refused above the total the caller names, without enough stock, and for a deleted account. One key makes one order per person: a repeat
+  answers it at the price it was made with, and a key of another cart or of a checkout is `KeyUsed`.
+- `store.recurring_orders` keeps the discount and the full price. The order then has `recurring` (`percent`, `list_price`), and the admin
+  Orders page writes "subscription -10%" under its total. Everything else is as for any order.
+- **More time.** An order the customer has to pay by hand gets three days from then, once, with its stock (`leave_to_hand_on`; no caller yet).
+- **Giving up** (`give_up_recurring_order`) cancels an open order. `Closing` means its provider session may still take a payment: ask
+  again until `GivenUp`. `Paid` means the order was paid, also when it was refunded since. An expiry job that is parked keeps the answer at `Closing`.
 
 ### Promo codes
 
