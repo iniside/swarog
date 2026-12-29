@@ -499,6 +499,7 @@ async fn a_payout_is_given_out(caller: Arc<dyn Caller>, pool: &sqlx::PgPool) {
     };
     assert_eq!((page.lines.len(), page.lines[0].net, page.next), (1, 5, None));
     assert_eq!(payouts.payout(CAT.to_owned()).await.unwrap(), None);
+    payouts.payout_looks().await.unwrap();
     // The store hands over a payment of its pretended checkout, and again as the answer was lost.
     let sale = Handed {
         kind: HandedKind::Payment,

@@ -465,11 +465,11 @@ impl PaymentProvider for StripeProvider {
         Ok(removed)
     }
 
-    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
+    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, NoPayouts> {
         self.payouts_listed(since, after).await
     }
 
-    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, ProviderError> {
+    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, NoPayouts> {
         self.payout_lines(payout_ref, after).await
     }
 

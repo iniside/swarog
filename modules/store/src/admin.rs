@@ -36,6 +36,8 @@ mod families;
 mod methods;
 #[path = "admin_orders.rs"]
 mod orders;
+#[path = "admin_payout_looks.rs"]
+mod payout_looks;
 #[path = "admin_payouts.rs"]
 mod payouts;
 #[path = "admin_price_lists.rs"]

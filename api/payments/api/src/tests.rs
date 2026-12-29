@@ -157,7 +157,7 @@ fn a_schedule_has_no_route_and_can_be_asked_for_again() {
     assert!(wire.iter().all(|op| op.retry_mode == RetryMode::OnceAfterReconnect));
 }
 
-/// No route leads to a payout. The two that only read can be asked again; making a pretended one is never repeated by itself, as the
+/// No route leads to a payout. Those that only read can be asked again; making a pretended one is never repeated by itself, as the
 /// repeat would say that nothing was made.
 #[test]
 fn a_payout_has_no_route_and_can_be_asked_for_again() {
@@ -173,6 +173,7 @@ fn a_payout_has_no_route_and_can_be_asked_for_again() {
         [
             ("payments.payout", again),
             ("payments.payoutLines", again),
+            ("payments.payoutLooks", again),
             ("payments.pretend", RetryMode::Never)
         ]
     );
@@ -193,6 +194,10 @@ fn a_payout_and_its_lines_are_read_with_words_this_process_does_not_know() {
         panic!("{answer}")
     };
     assert_eq!((page.lines[0].kind, page.next), (PayoutLineKind::Other, None));
+    let look = r#"{"provider":"stripe","failed":{"at":"2027-01-31T00:00:00Z","trouble":"later"}}"#;
+    let look: PayoutLook = serde_json::from_str(look).unwrap();
+    assert_eq!(look.failed.unwrap().trouble, PayoutTrouble::Other);
+    assert_eq!((look.ended_at, look.lines_failed), (None, None));
     let not_closed = serde_json::to_string(&PayoutLinesAnswer::NotClosed).unwrap();
     assert_eq!(not_closed, r#""not_closed""#);
 }

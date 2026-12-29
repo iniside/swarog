@@ -20,7 +20,7 @@ known, the pretended one and Stripe. A charge can be cancelled and, once it is p
 | `DELETE /payments/methods/{id}`, signed in | 204: the method is out of use at once. Again is no error; one of somebody else is a 404 | `payments.removeMethod` |
 | No route, for another module: `paymentsapi::SavedMethods` | the method of an id with owner, provider, `state` (`active`, `expired`, `removed`), brand and last four digits; `None` when there never was one | `payments.savedMethod` |
 | No route, for another module: `paymentsapi::Pages` | a payment on the provider's page without a saved card, see **Payment pages** | `payments.openPage`, `payments.pageByKey`, `payments.closePage` |
-| No route, for another module: `paymentsapi::Payouts` | a payout by its id, and its lines page by page, see **Payouts**; and a pretended payout made on request | `payments.payout`, `payments.payoutLines`, `payments.pretend` |
+| No route, for another module: `paymentsapi::Payouts` | a payout by its id, and its lines page by page, and how the last looks for payouts went, see **Payouts**; and a pretended payout made on request | `payments.payout`, `payments.payoutLines`, `payments.payoutLooks`, `payments.pretend` |
 
 Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route. Charges and schedules have no route:
 see **Charging** and **Schedules**. `store` makes charges for the orders of subscriptions ([shop.md](shop.md)).
@@ -103,8 +103,8 @@ the one of the shop. The endpoint sends `checkout.session.completed`, `checkout.
 `payout.reconciliation_completed`, `payout.failed` and `payout.canceled`. **Without the rights
 or the events for refunds and disputes** at Stripe, refunds wait with a 403 as their last error, or what happens there is seen only with "Look up at
 the provider". For payouts the key reads payouts, the balance, charges (refunds are part of that right) and disputes: `payout_read`, `balance_read`, `charge_read` and
-`dispute_read` in `keys/permissions-reference`. Without the first no payout is found by the sweep and only the log says so; without the others one stays in `reading` with
-`no_answer` and the 403. Without the events a payout, and its failure, is seen within a day by the sweep. An endpoint and a key that are there already need these added by hand.
+`dispute_read` in `keys/permissions-reference`. Without the first no payout is found by the sweep; without the others one stays in `reading` with
+`no_answer` and the 403. The page Payouts of `store` says both, with what to do. Without the events a payout, and its failure, is seen within a day by the sweep. An endpoint and a key that are there already need these added by hand.
 The account comes from `GET /v1/account`, the mode from the beginning of the key.
 Every request names the version `2024-10-28.acacia`, but the one that opens a payment page `2024-11-20.acacia`, the first with `adaptive_pricing`; between
 the two Stripe only added things. The list of what is in a payout names `2026-01-28.clover`, the first in which `balance_type` tells the balance of a reserve; no breaking change of the
@@ -196,7 +196,7 @@ money of a dispute and the day of a payout, are read. The endpoint has an API ve
   - **Amounts.** `amount`, `fee` and `net` are in the currency of the payout, after an exchange. The amount and currency of the payment, refund or dispute itself come from that object and are never negative. The
     fee of a dispute is the `fee` of its line.
   - **Size.** A line comes with its whole payment, so a page has 50 and a payout at most 50 000 lines. A longer one is not cut: it stays in `reading` with `no_end`. A page over 1 MiB, or one with a
-    payment left out for a missing right, is `no_answer`. A `description` can name a person and is never kept.
+    payment left out for a missing right, is `no_answer`. That holds for an `other` too, when the bare id is one of a charge, refund or dispute. A `description` can name a person and is never kept.
   - **After a failed payout** its money goes back to the balance. As we understand the documentation, a later payout carries it as one sum (`payout_failure` or `payout_cancel`), an `other` without a
     payment, and does not list the payments again. So the orders of the failed payout stay among those in no payout ([shop.md](shop.md)), although their money came with the later one.
 - **A page that is refused** after its customer was made is told as refused only when that customer is deleted again.
@@ -243,7 +243,8 @@ money of a dispute and the day of a payout, are read. The endpoint has an API ve
 26. That `payout.reconciliation_completed` comes for every payout of the schedule, a negative one included, and what `reconciliation_status` says of one that failed.
 27. Whether the list of a payout has the payout itself, and with `source` as its object. A sum that does not add up would show it.
 28. Whether the other side of a reserve (`reserve_hold`, `reserve_release`) is in the list, and that its `balance_type` is `risk_reserved`.
-29. What a later payout lists after a failed one: one sum, as is assumed, or the payments again. Then their orders are not missing any more.
+29. What a later payout lists after a failed one: one sum, as is assumed, or the payments again. Then their orders are not missing any more. Stripe's itemized report of failed payouts
+    (`reports/report-types/payout-reconciliation`) has a `retried_payout_id`, "the subsequent payout that retries the transactions from the failed payout", which may mean the second. The code handles both.
 30. In which payout the release of a minimum balance is listed. In the one with its hold the sum would not add up.
 31. The categories and `source` of a BLIK payment, its refund, a refund that failed, a dispute lost and won, and in which line the fee for answering a dispute is.
 32. How big and how slow a page of 50 lines is.
@@ -499,6 +500,10 @@ module are assumed to be on one account of the provider: only payouts of the acc
 - **Another account.** A payout does not keep the provider's account from being changed, as nothing of ours is under way with it. It waits
   with `no_key` and is read on when a key of its account is entered again.
 
+- **A look that fails.** `payout_looks` keeps per account when the list was last read to its end, and when and why the last look, or the last page of
+  lines, failed: `key_refused` (401), `no_right` (403, or a line without its payment), `no_answer` or `other`; never a text of the provider. A look that works clears its failure; one of
+  the lines counts while a payout waits for them. A look without an answer is tried again after ten minutes, one whose list has no end after a day. `Payouts::payout_looks` tells it for the providers
+  that are armed now, and the page Payouts of `store` shows it in plain words. An older process answers `NotFound`, and the page then says nothing.
 - **For another module** (`paymentsapi::Payouts`, `modules/payments/src/payout_lookup.rs`): `payout` tells how one stands, with `reason` and
   `detail`; `payout_lines` gives at most 200 lines a call, in a lasting order, and `next` to go on with. Without a `closed_at` it answers
   `not_closed`, also for a payout that failed before it had closed. An error, a `NotFound` of an older process included, is no answer.
@@ -522,6 +527,6 @@ admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `refunds`, `disputes`, `charge_returns` (`modules/payments/src/refunds_schema.rs`), `pages` (`modules/payments/src/pages_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `payouts`, `payout_lines` (`modules/payments/src/payouts_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `refunds`, `disputes`, `charge_returns` (`modules/payments/src/refunds_schema.rs`), `pages` (`modules/payments/src/pages_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `payouts`, `payout_lines`, `payout_looks` (`modules/payments/src/payouts_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

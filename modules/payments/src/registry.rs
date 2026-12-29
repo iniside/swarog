@@ -138,6 +138,15 @@ impl Registry {
         Ok(stored.and_then(|stored| Registry::arm(kind, &stored)))
     }
 
+    /// Every provider that is armed now.
+    pub(crate) async fn all_armed(&self) -> Result<Vec<Armed>, Error> {
+        let mut armed = Vec::new();
+        for kind in &self.kinds {
+            armed.extend(self.armed(kind.name()).await?);
+        }
+        Ok(armed)
+    }
+
     /// The provider something was kept under, for that account and mode only: under a key of another account or mode
     /// it would be looked for in the wrong place and not found.
     pub(crate) async fn of(&self, provider: &str, account: &ProviderAccount) -> Result<Armed, Error> {

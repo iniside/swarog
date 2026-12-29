@@ -9,7 +9,7 @@ use lifecycle::{Context, Module, ProcessWiring};
 use opsapi::Error;
 use paymentsapi::{
     CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, Handed, NewCharge, Payout, PayoutCharge, PayoutLine,
-    PayoutLineKind, PayoutLinePage, PayoutLinesAnswer, PayoutState, Payouts, RefundAnswer,
+    PayoutLineKind, PayoutLinePage, PayoutLinesAnswer, PayoutLook, PayoutState, Payouts, RefundAnswer,
 };
 use storeapi::{RecurringCharge, RecurringOrders};
 
@@ -100,6 +100,10 @@ impl Payouts for Till {
             lines: vec![line],
             next: None,
         }))
+    }
+
+    async fn payout_looks(&self) -> Result<Vec<PayoutLook>, Error> {
+        unreachable!("nobody opens the page here")
     }
 
     async fn pretend(&self, _: Vec<Handed>, _: bool) -> Result<Vec<String>, Error> {

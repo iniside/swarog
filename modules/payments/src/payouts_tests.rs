@@ -3,12 +3,14 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
+use paymentsapi::{PayoutLook, Payouts as _};
 use testdb::test_pool;
 use tokio::sync::Notify;
 
 use super::*;
 use crate::border::{PayoutLine, PayoutLineKind, PayoutList, WebhookEvent, WebhookFact};
 use crate::facts::{keep, Facts, Taking};
+use crate::payout_lookup::PayoutLookup;
 use crate::registry::tests::{account, kek, set, Acquirer, KEK_A};
 use crate::secrets::{save_secrets, Saved};
 use crate::test_support::{bus, migrated, unique};
@@ -25,7 +27,7 @@ pub(crate) struct Book {
     /// The page the last one names as the next, so that there is no end.
     round: Mutex<Option<usize>>,
     /// Given instead of the next pages, also of the list.
-    errors: Mutex<VecDeque<ProviderError>>,
+    errors: Mutex<VecDeque<NoPayouts>>,
     /// The places that were asked for.
     asked: Mutex<Vec<usize>>,
     /// Has the next page tell `arrived` and wait for `answer`.
@@ -48,7 +50,7 @@ impl Book {
         next.map(|next| next.to_string())
     }
 
-    pub(crate) fn list(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
+    pub(crate) fn list(&self, since: i64, after: Option<&str>) -> Result<PayoutList, NoPayouts> {
         let (listed, at) = (self.listed.lock().unwrap(), place(after));
         self.looked.lock().unwrap().push((since, at));
         if let Some(error) = self.errors.lock().unwrap().pop_front() {
@@ -60,7 +62,7 @@ impl Book {
         })
     }
 
-    pub(crate) async fn page(&self, _payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, ProviderError> {
+    pub(crate) async fn page(&self, _payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, NoPayouts> {
         let at = place(after);
         self.asked.lock().unwrap().push(at);
         if let Some(error) = self.errors.lock().unwrap().pop_front() {
@@ -408,8 +410,8 @@ async fn reading_goes_on_after_the_page_that_is_in() {
 
     let second = process(&pool, w.name, &w.book).await;
     let errors = [
-        ProviderError::Unclear("lost".into()),
-        ProviderError::Refused("no such place".into()),
+        ProviderError::Unclear("lost".into()).into(),
+        ProviderError::Refused("no such place".into()).into(),
     ];
     w.book.errors.lock().unwrap().extend(errors);
     for (failures, place, reading) in [(1, Some("1"), 1), (0, None, 2)] {
@@ -498,7 +500,7 @@ async fn a_payout_closes_only_when_its_lines_add_up() {
         .errors
         .lock()
         .unwrap()
-        .push_back(ProviderError::NotSent("away".into()));
+        .push_back(ProviderError::NotSent("away".into()).into());
     assert_eq!(w.read().await, 1);
     w.is("reading", Some("not_adding_up")).await;
     w.later().await;
@@ -637,8 +639,8 @@ async fn every_change_is_told_and_a_try_that_changes_nothing_is_not() {
     assert!(!w.tell(&ready(546)).await);
     news(&[reading]).await;
 
-    let lost = || ProviderError::Unclear("lost".into());
-    let refused = || ProviderError::Refused("no such place".into());
+    let lost = || NoPayouts::from(ProviderError::Unclear("lost".into()));
+    let refused = || NoPayouts::from(ProviderError::Refused("no such place".into()));
     for error in [lost(), lost(), refused(), refused()] {
         w.book.errors.lock().unwrap().push_back(error);
         assert_eq!(w.read().await, 1);
@@ -709,6 +711,81 @@ async fn a_change_that_cannot_be_told_is_not_made() {
     assert_eq!(w.events().await, ["reading"]);
 }
 
+fn no_right() -> NoPayouts {
+    NoPayouts {
+        trouble: PayoutTrouble::NoRight,
+        error: ProviderError::NotSent("HTTP 403".into()),
+    }
+}
+
+/// What another module is told of the looks.
+async fn told_looks(payouts: &Payouts) -> Vec<PayoutLook> {
+    let registry = payouts.registry.clone();
+    PayoutLookup { registry }.payout_looks().await.unwrap()
+}
+
+/// Told by any process, until a look works. A key of another account has nothing to do with it.
+#[tokio::test]
+async fn a_look_that_failed_is_told_until_one_works() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, two_pages()).await;
+    *w.book.listed.lock().unwrap() = vec![Vec::new()];
+    assert_eq!(told_looks(&w.payouts).await, []);
+    w.book.errors.lock().unwrap().push_back(no_right());
+    w.payouts.sweep(&mut Looks::new()).await.unwrap();
+    let second = process(&pool, w.name, &w.book).await;
+    let looks = told_looks(&second).await;
+    let [look] = &looks[..] else { panic!("{looks:?}") };
+    assert_eq!(
+        (look.provider.as_str(), &look.ended_at, &look.lines_failed),
+        (w.name, &None, &None)
+    );
+    let failed = look.failed.as_ref().unwrap();
+    assert_eq!(failed.trouble, paymentsapi::PayoutTrouble::NoRight);
+    assert!(failed.at.ends_with('Z'), "{}", failed.at);
+
+    assert_eq!(w.save_key("b", Some(1)).await, Saved::Done);
+    assert_eq!(told_looks(&second).await, []);
+    assert_eq!(w.save_key("a", Some(2)).await, Saved::Done);
+    assert_eq!(told_looks(&second).await, looks);
+
+    second.sweep(&mut Looks::new()).await.unwrap();
+    let looks = told_looks(&w.payouts).await;
+    assert!(looks[0].ended_at.is_some() && looks[0].failed.is_none(), "{looks:?}");
+    let refused = ProviderError::Refused("no such place".into()).into();
+    w.book.errors.lock().unwrap().push_back(refused);
+    w.payouts.sweep(&mut Looks::new()).await.unwrap();
+    let look = told_looks(&w.payouts).await.remove(0);
+    assert_eq!(look.failed.unwrap().trouble, paymentsapi::PayoutTrouble::Other);
+    assert!(look.ended_at.is_some(), "it still tells when a look last worked");
+}
+
+#[tokio::test]
+async fn lines_that_may_not_be_read_are_told_while_a_payout_waits_for_them() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, two_pages()).await;
+    w.tell(&ready(545)).await;
+    let lines_failed = async || {
+        let look = told_looks(&w.payouts).await.into_iter().next();
+        look.and_then(|look| look.lines_failed).map(|failed| failed.trouble)
+    };
+    let no_right_told = Some(paymentsapi::PayoutTrouble::NoRight);
+    w.book.errors.lock().unwrap().push_back(no_right());
+    w.read().await;
+    assert_eq!(lines_failed().await, no_right_told);
+    w.later().await;
+    w.read().await;
+    w.is("closed", None).await;
+    assert_eq!(lines_failed().await, None);
+
+    w.tell(&payout("po2", 545, PayoutState::Ready)).await;
+    w.book.errors.lock().unwrap().push_back(no_right());
+    w.read().await;
+    assert_eq!(lines_failed().await, no_right_told);
+    w.tell(&payout("po2", 545, PayoutState::Failed)).await;
+    assert_eq!(lines_failed().await, None, "nobody reads it any more");
+}
+
 /// The pages of the list that were asked for since the last call.
 fn looked(w: &World) -> Vec<usize> {
     let looked = std::mem::take(&mut *w.book.looked.lock().unwrap());
@@ -730,7 +807,7 @@ async fn the_daily_look_goes_on_at_its_place_and_starts_with_a_new_account() {
         looked(&w)
     };
     assert_eq!(look(&mut looks).await, (0..LIST_BATCH).collect::<Vec<_>>());
-    let lost = ProviderError::Unclear("lost".into());
+    let lost = ProviderError::Unclear("lost".into()).into();
     w.book.errors.lock().unwrap().push_back(lost);
     assert_eq!(look(&mut looks).await, [LIST_BATCH]);
     assert_eq!(look(&mut looks).await, [0; 0], "it waits after a failure");

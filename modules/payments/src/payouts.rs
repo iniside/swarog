@@ -16,7 +16,9 @@ use sqlx::{PgConnection, PgPool};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::border::{HeldPayout, Mode, PayoutPage, PayoutState, ProviderAccount, ProviderError};
+use crate::border::{
+    HeldPayout, Mode, NoPayouts, PayoutPage, PayoutState, PayoutTrouble, ProviderAccount, ProviderError,
+};
 use crate::registry::{internal, Armed, Registry};
 
 const TICK: Duration = Duration::from_secs(30);
@@ -209,6 +211,19 @@ UPDATE payments.payouts p \
     held!()
 );
 
+const LOOKED_SQL: &str = "\
+INSERT INTO payments.payout_looks AS k (provider, account, mode, ended_at) VALUES ($1, $2, $3, now()) \
+ON CONFLICT ON CONSTRAINT payout_looks_pkey DO UPDATE SET ended_at = now(), failed_at = NULL, trouble = NULL";
+
+const LOOK_FAILED_SQL: &str = "\
+INSERT INTO payments.payout_looks AS k (provider, account, mode, failed_at, trouble) VALUES ($1, $2, $3, now(), $4) \
+ON CONFLICT ON CONSTRAINT payout_looks_pkey DO UPDATE SET failed_at = now(), trouble = excluded.trouble";
+
+const LINES_FAILED_SQL: &str = "\
+INSERT INTO payments.payout_looks AS k (provider, account, mode, lines_failed_at, lines_trouble) \
+VALUES ($1, $2, $3, now(), $4) \
+ON CONFLICT ON CONSTRAINT payout_looks_pkey DO UPDATE SET lines_failed_at = now(), lines_trouble = excluded.lines_trouble";
+
 /// How a payout stands after a statement.
 #[derive(sqlx::FromRow)]
 struct Stands {
@@ -279,7 +294,7 @@ struct Claimed {
 /// Why a page was not taken, in words for the operator.
 enum NoPage {
     /// The same place can be asked for again.
-    NoAnswer(String),
+    NoAnswer(PayoutTrouble, String),
     /// The provider does not take the place.
     Refused(String),
     /// The pages go on without an end.
@@ -289,23 +304,30 @@ enum NoPage {
 impl NoPage {
     fn why(&self) -> &str {
         match self {
-            NoPage::NoAnswer(why) | NoPage::Refused(why) | NoPage::NoEnd(why) => why,
+            NoPage::NoAnswer(_, why) | NoPage::Refused(why) | NoPage::NoEnd(why) => why,
+        }
+    }
+
+    fn trouble(&self) -> PayoutTrouble {
+        match self {
+            NoPage::NoAnswer(trouble, _) => *trouble,
+            NoPage::Refused(_) | NoPage::NoEnd(_) => PayoutTrouble::Other,
         }
     }
 }
 
-impl From<ProviderError> for NoPage {
-    fn from(e: ProviderError) -> NoPage {
-        match e {
-            ProviderError::Refused(_) => NoPage::Refused(format!("{e:?}")),
-            _ => NoPage::NoAnswer(format!("{e:?}")),
+impl From<NoPayouts> for NoPage {
+    fn from(NoPayouts { trouble, error }: NoPayouts) -> NoPage {
+        match error {
+            ProviderError::Refused(_) => NoPage::Refused(format!("{error:?}")),
+            _ => NoPage::NoAnswer(trouble, format!("{error:?}")),
         }
     }
 }
 
 impl From<Error> for NoPage {
     fn from(e: Error) -> NoPage {
-        NoPage::NoAnswer(e.msg)
+        NoPage::NoAnswer(PayoutTrouble::Other, e.msg)
     }
 }
 
@@ -326,10 +348,10 @@ struct ListPlace {
 /// The looks by the name of the provider.
 pub(crate) type Looks = HashMap<&'static str, Look>;
 
-async fn in_time<T>(asked: impl std::future::Future<Output = Result<T, ProviderError>>) -> Result<T, ProviderError> {
+async fn in_time<T>(asked: impl std::future::Future<Output = Result<T, NoPayouts>>) -> Result<T, NoPayouts> {
     tokio::time::timeout(ASK_LIMIT, asked)
         .await
-        .unwrap_or_else(|_| Err(ProviderError::Unclear("no answer in time".to_owned())))
+        .unwrap_or_else(|_| Err(ProviderError::Unclear("no answer in time".to_owned()).into()))
 }
 
 pub(crate) struct Payouts {
@@ -342,19 +364,11 @@ impl Payouts {
         &self.registry.pool
     }
 
-    async fn armed(&self) -> Result<Vec<Armed>, Error> {
-        let mut armed = Vec::new();
-        for kind in &self.registry.kinds {
-            armed.extend(self.registry.armed(kind.name()).await?);
-        }
-        Ok(armed)
-    }
-
     /// Reads the pages that are due, `max` at most; how many were asked for.
     pub(crate) async fn read_due(&self, max: usize) -> Result<usize, Error> {
         for asked in 0..max {
             // Anew for every page, as a changed key counts at once.
-            let armed = self.armed().await?;
+            let armed = self.registry.all_armed().await?;
             let Some(claimed) = self.claim(&armed).await? else {
                 return Ok(asked);
             };
@@ -362,12 +376,12 @@ impl Payouts {
                 let (provider, payout, why) = (&claimed.provider, &claimed.id, no_page.why());
                 tracing::warn!(provider, payout, error = %why, "payments: a page of a payout was not read; trying again");
                 let failed = match &no_page {
-                    NoPage::NoAnswer(_) => sqlx::query_as(NO_ANSWER_SQL),
+                    NoPage::NoAnswer(..) => sqlx::query_as(NO_ANSWER_SQL),
                     NoPage::Refused(_) | NoPage::NoEnd(_) => sqlx::query_as(START_AGAIN_SQL),
                 };
                 let failed = failed.bind(&claimed.id).bind(claimed.claims).bind(why);
                 let failed = match &no_page {
-                    NoPage::NoAnswer(_) => failed,
+                    NoPage::NoAnswer(..) => failed,
                     NoPage::Refused(_) => failed.bind("no_answer"),
                     NoPage::NoEnd(_) => failed.bind("no_end"),
                 };
@@ -375,6 +389,16 @@ impl Payouts {
                 let stands: Option<Stands> = failed.fetch_optional(&mut *tx).await.map_err(internal)?;
                 if let Some(stands) = stands {
                     tell(&mut tx, &self.bus, stands).await?;
+                    if !matches!(no_page, NoPage::NoEnd(_)) {
+                        sqlx::query(LINES_FAILED_SQL)
+                            .bind(&claimed.provider)
+                            .bind(&claimed.account)
+                            .bind(&claimed.mode)
+                            .bind(no_page.trouble().word())
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(internal)?;
+                    }
                 }
                 tx.commit().await.map_err(internal)?;
             }
@@ -420,7 +444,7 @@ impl Payouts {
         let armed = armed
             .iter()
             .find(of)
-            .ok_or_else(|| NoPage::NoAnswer("no key of its account".into()))?;
+            .ok_or_else(|| NoPage::NoAnswer(PayoutTrouble::Other, "no key of its account".into()))?;
         let place = claimed.place.as_deref();
         let page = in_time(armed.provider.payout_page(&claimed.payout_ref, place)).await?;
         if page.next.is_some() && page.next == claimed.place {
@@ -504,7 +528,7 @@ impl Payouts {
     /// Looks through the payouts of the last days for one no webhook told of, once a day, and at once for an account
     /// that is not in `looks`. A long list goes on in the next pass, and one without an answer later at its place.
     pub(crate) async fn sweep(&self, looks: &mut Looks) -> Result<(), Error> {
-        let armed = self.armed().await?;
+        let armed = self.registry.all_armed().await?;
         looks.retain(|name, look| armed.iter().any(|a| a.name == *name && a.account == look.account));
         for armed in &armed {
             let look = looks.entry(armed.name).or_insert_with(|| Look {
@@ -528,16 +552,36 @@ impl Payouts {
                 let (provider, why) = (armed.name, no_page.why());
                 tracing::warn!(provider, error = %why, "payments: the payouts of a provider were not listed to the end");
             }
-            let (keeps, pause) = match listed {
+            let (keeps, pause) = match &listed {
                 Ok(true) => (false, SWEEP_EVERY),
                 Ok(false) => (true, Duration::ZERO),
-                Err(NoPage::NoAnswer(_)) => (true, SWEEP_AGAIN),
+                Err(NoPage::NoAnswer(..)) => (true, SWEEP_AGAIN),
                 Err(NoPage::Refused(_)) => (false, SWEEP_AGAIN),
                 Err(NoPage::NoEnd(_)) => (false, SWEEP_EVERY),
             };
             look.place = keeps.then_some(place);
             look.due = Instant::now() + pause;
+            self.keep_look(armed, &listed).await?;
         }
+        Ok(())
+    }
+
+    /// Writes down how a look went, for the operator. One that goes on in the next pass has not ended.
+    async fn keep_look(&self, armed: &Armed, listed: &Result<bool, NoPage>) -> Result<(), Error> {
+        let query = match listed {
+            Ok(false) => return Ok(()),
+            Ok(true) => sqlx::query(LOOKED_SQL),
+            Err(_) => sqlx::query(LOOK_FAILED_SQL),
+        };
+        let query = query
+            .bind(armed.name)
+            .bind(&armed.account.id)
+            .bind(armed.account.mode.word());
+        let query = match listed {
+            Err(no_page) => query.bind(no_page.trouble().word()),
+            Ok(_) => query,
+        };
+        query.execute(self.pool()).await.map_err(internal)?;
         Ok(())
     }
 

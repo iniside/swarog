@@ -6,7 +6,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use opsapi::Status;
 use paymentsapi::{
-    ChargeState, Handed, PayoutCharge, PayoutLine, PayoutLineKind as Kind, PayoutReason, PayoutState, RefundState,
+    ChargeState, Handed, PayoutCharge, PayoutLine, PayoutLineKind as Kind, PayoutLook, PayoutReason, PayoutState,
+    RefundState,
 };
 use storeapi::{Order, OrderState};
 use storeevents::RefundReason;
@@ -31,6 +32,7 @@ pub(crate) struct Till {
     pub(crate) fails: Mutex<Option<Error>>,
     /// No call ever returns.
     hangs: AtomicBool,
+    pub(crate) looks: Mutex<Vec<PayoutLook>>,
     /// What each press handed over, and whether it wanted the line that fits nothing.
     pub(crate) pressed: Mutex<Vec<(Vec<Handed>, bool)>>,
 }
@@ -65,6 +67,10 @@ impl Till {
         change(&mut self.held.lock().unwrap().get_mut(id).unwrap().0);
     }
 
+    pub(crate) fn hangs(&self) {
+        self.hangs.store(true, Ordering::SeqCst);
+    }
+
     fn asked(&self) -> Vec<Option<i64>> {
         self.asked.lock().unwrap().clone()
     }
@@ -94,6 +100,11 @@ impl Payouts for Till {
             lines: lines[from..to].to_vec(),
             next: (to < lines.len()).then_some(to as i64),
         }))
+    }
+
+    async fn payout_looks(&self) -> Result<Vec<PayoutLook>, Error> {
+        self.here().await?;
+        Ok(self.looks.lock().unwrap().clone())
     }
 
     /// Pays each payment and refund out once, as `payments` does.
@@ -638,7 +649,7 @@ async fn a_payments_that_hangs_holds_up_no_refund_and_no_charge() {
     d.w.svc().request_refund(&refunded.id).await.unwrap();
     d.w.bank.ends(&charged.id, ChargeState::Succeeded);
     d.w.event(&charged, "store").await;
-    d.till.hangs.store(true, Ordering::SeqCst);
+    d.till.hangs();
     d.heard("p").await;
 
     let (stop, stopped) = tokio::sync::watch::channel(false);

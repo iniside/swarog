@@ -1316,7 +1316,8 @@ or raises an attention row when the picking is already done. A refund that fails
 - **The page Payouts** (section Shop, `modules/store/src/admin_payouts.rs`; a viewer reads, an operator presses) lists the payouts with net, fees,
   differences and the state in plain words. One payout has its sums and its lines, each with a link to its order and with what does not fit and what to do
   about it; both can show only differences. Sums of two currencies are never added. The number in the menu is the differences of the last 60 days
-  and the orders in no payout. "Check again" makes the walks due now.
+  and the orders in no payout. "Check again" makes the walks due now. Above the list, and above an empty page, it says when the last look for payouts at a provider failed, why, and what to
+  do (`modules/store/src/admin_payout_looks.rs`); it asks `payments` for that on every opening, for a second at most, and shows its copy also without an answer.
 - **A provider that pays out once a month** makes most orders look missing between two payouts, as 14 days are fewer than its month. That is no fault, and
   the page says so; nothing is to be done unless an order stays after the next payout.
 - **A pretended payout** (`modules/store/src/pretended_payout.rs`). Where the store's own pretended provider is registered, the page has a button that hands the payments and

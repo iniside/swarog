@@ -147,10 +147,10 @@ impl PaymentProvider for Teller {
     async fn remove_customer(&self, _: &str) -> Result<(), ProviderError> {
         unreachable!()
     }
-    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
+    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, NoPayouts> {
         self.book.list(since, after)
     }
-    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, ProviderError> {
+    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, NoPayouts> {
         self.book.page(payout_ref, after).await
     }
     fn read_webhook(&self, headers: &[(String, String)], body: &[u8]) -> Result<Option<WebhookEvent>, ProviderError> {

@@ -606,13 +606,19 @@ impl StoreAdmin {
 
     pub(super) async fn payouts(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let differing = only_differences(req)?;
-        let mut rows = self.payouts_read(None, req.cursor.as_deref(), differing).await?;
+        let (rows, banner) = tokio::join!(
+            self.payouts_read(None, req.cursor.as_deref(), differing),
+            self.payout_looks_banner()
+        );
+        let mut rows = rows?;
         if rows.is_empty() && req.cursor.is_none() && !differing {
-            return Ok(PanelBody::new(Primitive::Empty {
+            let mut body = PanelBody::new(Primitive::Empty {
                 title: "No payout yet".to_string(),
                 detail: "A payout comes here by itself once the payment provider says that its contents are final."
                     .to_string(),
-            }));
+            });
+            body.banner = banner;
+            return Ok(body);
         }
         let next = paged(&mut rows, |p| p.id.clone());
         let columns = vec![
@@ -632,6 +638,7 @@ impl StoreAdmin {
             ..listed(columns, rows, next, None, Noun::new("payout", "payouts"))
         };
         let mut body = PanelBody::new(Primitive::DataTable(table));
+        body.banner = banner;
         body.meta = Some(self.last_check().await?);
         body.foot = Some(LIST_NOTE.to_string());
         Ok(body)

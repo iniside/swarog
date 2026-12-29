@@ -68,14 +68,28 @@ fn is_line(moved: &Value, payout_ref: &str) -> bool {
     paid_out && !itself
 }
 
-fn line_of(moved: &Value) -> Result<PayoutLine, ProviderError> {
+/// Whether `id`, all that came of a source, names a charge, refund or dispute, which all have a payment.
+fn has_payment(id: &str) -> bool {
+    ["ch_", "py_", "re_", "pyr_", "dp_", "du_"]
+        .iter()
+        .any(|kind| id.starts_with(kind))
+}
+
+fn line_of(moved: &Value) -> Result<PayoutLine, NoPayouts> {
     let source = &moved["source"];
     let kind = kind_of(moved);
     // Closed without its payment, the line would never find its order.
-    if source.is_string() && !matches!(kind, PayoutLineKind::Fee | PayoutLineKind::Other) {
-        return Err(unread(
-            "a line came without its payment, refund or dispute; the key has to read charges and disputes",
-        ));
+    let bare = source.as_str().is_some_and(|id| match kind {
+        PayoutLineKind::Fee => false,
+        PayoutLineKind::Other => has_payment(id),
+        _ => true,
+    });
+    if bare {
+        let why = "a line came without its payment, refund or dispute; the key has to read charges and disputes";
+        return Err(NoPayouts {
+            trouble: PayoutTrouble::NoRight,
+            error: unread(why),
+        });
     }
     let object = str_at(source, "object").filter(|object| matches!(*object, "charge" | "refund" | "dispute"));
     let of = object.map(|_| source);
@@ -99,11 +113,11 @@ fn line_of(moved: &Value) -> Result<PayoutLine, ProviderError> {
             made_at: moved["created"].as_i64()?,
         })
     };
-    read().ok_or_else(|| unread("a line of a payout that cannot be read"))
+    read().ok_or_else(|| unread("a line of a payout that cannot be read").into())
 }
 
 impl StripeProvider {
-    pub(super) async fn payouts_listed(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
+    pub(super) async fn payouts_listed(&self, since: i64, after: Option<&str>) -> Result<PayoutList, NoPayouts> {
         let since = since.to_string();
         let of = ("created[gte]", since.as_str());
         let (listed, next) = self.client.page("v1/payouts", of, after.map(str::to_owned)).await?;
@@ -111,11 +125,7 @@ impl StripeProvider {
         Ok(PayoutList { payouts, next })
     }
 
-    pub(super) async fn payout_lines(
-        &self,
-        payout_ref: &str,
-        after: Option<&str>,
-    ) -> Result<PayoutPage, ProviderError> {
+    pub(super) async fn payout_lines(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, NoPayouts> {
         let of = vec![
             ("payout", payout_ref.to_owned()),
             ("expand[]", "data.source".to_owned()),

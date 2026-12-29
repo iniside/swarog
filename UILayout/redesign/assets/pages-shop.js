@@ -233,7 +233,7 @@ render: () => {
   const list = S.payouts.filter(p => !P.payShow || payoutDiffs(p));
   const t = panel({ c: pg("store", "DataTable"), flush: true, title: "Payouts", meta: "last checked again 2026-12-20 03:10 UTC",
     tools: `<button class="btn sm" onclick="UI.toast('The differences of the last 60 days and the paid orders are checked again')">${icon("refresh")} Check again</button>`,
-    body: table({ filters: [onlyDiffs()],
+    body: (S.payoutLook ? `<div style="padding:12px 14px 0"><div class="banner ${S.payoutLook.tone}">${icon("alert")} ${esc(S.payoutLook.text)}</div></div>` : "") + table({ filters: [onlyDiffs()],
       cols: [{ label: "Arrives" }, { label: "Provider" }, { label: "To the bank", num: true }, { label: "Fees", num: true }, { label: "Differences", num: true }, { label: "State", wrap: true }],
       rows: list.map(p => [`<a href="store-payouts.html?p=${p.id}">${p.arrives}</a>`, mono(p.provider), sumCell(payoutNet(p), p.currency), lineSum(p, payoutFees(p)),
         payoutDiffs(p) ? badge(String(payoutDiffs(p)), "err") : "0", payoutState(p)]), page: "1 / 1" })

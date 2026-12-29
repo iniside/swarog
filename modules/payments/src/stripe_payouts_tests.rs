@@ -77,18 +77,23 @@ async fn the_payouts_of_the_last_days_are_listed_page_by_page() {
         [asked_for.to_owned(), format!("{asked_for}&starting_after=po_1")]
     );
 
-    for (reply, expected) in [
-        (whole(&[payout(json!({ "automatic": null }))]), "unclear"),
-        (whole(&[payout(json!({ "amount": null }))]), "unclear"),
-        (ok(list(json!([]), json!(null))), "unclear"),
-        (error(403, "invalid_request_error", ""), "not sent"),
-        (invalid(), "refused"),
-        (Reply::status(500), "unclear"),
-        (lost(), "unclear"),
+    use PayoutTrouble::{KeyRefused, NoAnswer, NoRight, Other};
+    for (reply, expected, trouble) in [
+        (whole(&[payout(json!({ "automatic": null }))]), "unclear", NoAnswer),
+        (whole(&[payout(json!({ "amount": null }))]), "unclear", NoAnswer),
+        (ok(list(json!([]), json!(null))), "unclear", NoAnswer),
+        (error(401, "invalid_request_error", ""), "not sent", KeyRefused),
+        (error(403, "invalid_request_error", ""), "not sent", NoRight),
+        (error(429, "invalid_request_error", "rate_limit"), "not sent", NoAnswer),
+        (invalid(), "refused", Other),
+        (Reply::status(500), "unclear", NoAnswer),
+        (lost(), "unclear", NoAnswer),
     ] {
         let told = format!("{reply:?}");
         rx.reply(reply);
-        assert_eq!(class(p.list_payouts(0, None).await), expected, "{told}");
+        let none = p.list_payouts(0, None).await.unwrap_err();
+        assert_eq!(none.trouble, trouble, "{told}");
+        assert_eq!(class::<()>(Err(none.error)), expected, "{told}");
     }
 }
 
@@ -318,20 +323,36 @@ async fn a_page_of_lines_that_cannot_be_read_whole_is_no_answer() {
         );
         whole(&[with(line, change)])
     };
+    let unlinked = |source: &str| {
+        let change =
+            json!({"type": "payment_failure_refund", "reporting_category": "charge_failure", "source": source});
+        charge(change)
+    };
+    rx.reply(unlinked("tr_1"));
+    let transfer = p.payout_page("po_1", None).await.unwrap().lines.remove(0);
+    assert_eq!((transfer.kind, transfer.payment_ref), (PayoutLineKind::Other, None));
     for (what, reply, expected) in [
-        ("without its payment", charge(json!({"source": "ch_1"})), "unclear"),
+        ("without its payment", charge(json!({"source": "ch_1"})), "no right"),
+        ("of another kind and without its payment", unlinked("py_1"), "no right"),
         ("no net", charge(json!({ "net": null })), "unclear"),
         ("no fee", charge(json!({ "fee": null })), "unclear"),
         ("no id", charge(json!({"id": ""})), "unclear"),
         ("no word on more", ok(list(json!([]), json!(null))), "unclear"),
-        ("no right", error(403, "invalid_request_error", ""), "not sent"),
+        ("no right", error(403, "invalid_request_error", ""), "no right"),
         ("limit", error(429, "invalid_request_error", "rate_limit"), "not sent"),
         ("no such payout or place", missing(), "refused"),
         ("outage", Reply::status(500), "unclear"),
         ("lost", lost(), "unclear"),
     ] {
         rx.reply(reply);
-        assert_eq!(class(p.payout_page("po_1", None).await), expected, "{what}");
+        let none = p.payout_page("po_1", None).await.unwrap_err();
+        let told = class::<()>(Err(none.error));
+        let told = if none.trouble == PayoutTrouble::NoRight {
+            "no right"
+        } else {
+            told
+        };
+        assert_eq!(told, expected, "{what}");
     }
 }
 

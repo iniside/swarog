@@ -22,7 +22,7 @@
 //! - `pages`: payments on the provider's page that become charges, described in `pages_schema`.
 //! - `refunds`, `disputes`, `charge_returns`: the money of charges that goes back, described in `refunds_schema`.
 //! - `schedules`: the dates other modules are told of, described in `schedules_schema`.
-//! - `payouts`, `payout_lines`: what the provider has paid out, described in `payouts_schema`.
+//! - `payouts`, `payout_lines`, `payout_looks`: what the provider has paid out, described in `payouts_schema`.
 //! - `removal_tries`: how often a provider was asked to remove something, described in `methods_schema`.
 //! - `given_up_removals`: the removals an operator ended without the provider, described in `given_up`.
 //! - `fake_*`: what the pretended provider knows, described in `fake_schema`. Nothing of the module reads them.

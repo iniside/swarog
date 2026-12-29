@@ -12,7 +12,7 @@ use reqwest::{Certificate, Method, Url};
 use serde_json::Value;
 use stripewire::{form, str_at, surely_refused};
 
-use crate::border::ProviderError;
+use crate::border::{NoPayouts, PayoutTrouble, ProviderError};
 
 /// The version every request but two ([`PAY_PAGE_VERSION`], [`PAYOUT_LINES_VERSION`]) names, so a change of the account's own version changes nothing here. A later one needs its
 /// changes read first: the newest name the kinds of payment of a page in another parameter.
@@ -82,6 +82,18 @@ impl From<Failed> for ProviderError {
     }
 }
 
+impl From<Failed> for NoPayouts {
+    fn from(failed: Failed) -> NoPayouts {
+        let told = NoPayouts::from(failed.error);
+        let trouble = match failed.status {
+            401 => PayoutTrouble::KeyRefused,
+            403 => PayoutTrouble::NoRight,
+            _ => told.trouble,
+        };
+        NoPayouts { trouble, ..told }
+    }
+}
+
 pub(crate) struct Client {
     pub(crate) endpoint: Endpoint,
     pub(crate) key: String,
@@ -134,7 +146,7 @@ impl Client {
         path: &str,
         of: (&str, &str),
         after: Option<String>,
-    ) -> Result<(Vec<Value>, Option<String>), ProviderError> {
+    ) -> Result<(Vec<Value>, Option<String>), Failed> {
         let of = vec![(of.0, of.1.to_owned())];
         self.page_in(API_VERSION, path, of, PAGE_LIMIT, after).await
     }
@@ -147,8 +159,13 @@ impl Client {
         mut params: Vec<(&str, String)>,
         limit: usize,
         after: Option<String>,
-    ) -> Result<(Vec<Value>, Option<String>), ProviderError> {
-        let unread = |why: &str| ProviderError::Unclear(format!("stripe GET {path}: {why}"));
+    ) -> Result<(Vec<Value>, Option<String>), Failed> {
+        let unread = |why: &str| Failed {
+            status: 0,
+            missing: false,
+            payment: None,
+            error: ProviderError::Unclear(format!("stripe GET {path}: {why}")),
+        };
         params.push(("limit", limit.to_string()));
         params.extend(after.map(|id| ("starting_after", id)));
         let mut page = self.call(Method::GET, path, &params, None, version).await?;

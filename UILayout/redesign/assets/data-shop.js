@@ -69,6 +69,8 @@ DATA.shop = (() => {
   { what: "Payment", order: "o-7610", amount: 62000, fee: -930, ref: "pay_fk_1a07", at: "2026-12-05 22:48" },
 ] },
   ];
+  // payments.payout_looks: the last look for payouts at a provider, when it failed. null when it worked.
+  const payoutLook = { tone: "err", text: "The last look for payouts at stripe failed on 2026-12-20 17:40 UTC: the key may not read payouts. At the provider, give the restricted key the rights to read payouts, the balance, charges and disputes, or enter a key that has them on Economy → Charging providers. It is tried again by itself every ten minutes. The last look that worked ended on 2026-12-19 17:30 UTC. Until a look works, payouts can be missing here, and \"Paid, but in no payout\" can miss orders." };
   // store.payout_missing: paid more than 14 days ago and in no payout.
   const missingPayouts = [{ order: "o-7610", provider: "fake", total: 62000, currency: CUR, paid: "2026-12-05 22:48", days: 15, why: "its payout failed" }];
   // subscriptions.subscriptions with their periods, orders, mails and operator_changes. attention: [reason, since, detail].
@@ -126,5 +128,5 @@ fakeOrders: [
 ],
   };
   const money = (n, c) => (n / 100).toFixed(2) + " " + c;
-  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, missingPayouts, subscriptions, shipments, fulfilJobs, erp, money };
+  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, payoutLook, missingPayouts, subscriptions, shipments, fulfilJobs, erp, money };
 })();

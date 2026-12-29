@@ -137,6 +137,43 @@ pub enum PayoutLinesAnswer {
     NoSuchPayout,
 }
 
+/// Why the payouts of a provider, or their lines, could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PayoutTrouble {
+    /// The provider does not take the key.
+    KeyRefused,
+    /// The key is good, but lacks the right to read this.
+    NoRight,
+    /// The provider gave no answer, or none that can be used.
+    NoAnswer,
+    /// Anything else, a trouble this process does not know included.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedLook {
+    /// RFC 3339 in UTC.
+    pub at: String,
+    pub trouble: PayoutTrouble,
+}
+
+/// How the last looks at the payouts of a provider went, for the account its key is of. Each is tried again without an end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayoutLook {
+    pub provider: String,
+    /// When the list of its payouts was last read to the end, RFC 3339 in UTC; `None` when it never was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    /// The last look at the list, when it failed: payouts can be missing here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<FailedLook>,
+    /// The last question for the lines of a payout that had no answer, while a payout still waits for its lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines_failed: Option<FailedLook>,
+}
+
 /// The most payments and refunds one call of [`Payouts::pretend`] takes.
 pub const MAX_HANDED: usize = 200;
 /// The most bytes of a reference in [`Handed`].
@@ -180,6 +217,10 @@ pub trait Payouts: Send + Sync {
     #[retry_safe]
     async fn payout_lines(&self, payout_id: String, after: Option<i64>, limit: u32)
         -> Result<PayoutLinesAnswer, Error>;
+
+    /// How the last looks at the payouts went, one for each provider that is armed and was looked at.
+    #[retry_safe]
+    async fn payout_looks(&self) -> Result<Vec<PayoutLook>, Error>;
 
     /// Makes pretended payouts, one per currency, of what is handed over and of the pretended payments of `payments` itself,
     /// and gives their references: none when nothing is left to pay out. What an earlier payout has is left out, so a repeat

@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use opsapi::Error;
-use paymentsapi::{Handed, Payout, PayoutLine, PayoutLinePage, PayoutLinesAnswer, Payouts, MAX_PAYOUT_LINES};
+use paymentsapi::{
+    Handed, Payout, PayoutLine, PayoutLinePage, PayoutLinesAnswer, PayoutLook, Payouts, MAX_PAYOUT_LINES,
+};
 use serde::Deserialize;
 
 use crate::fake_payouts;
@@ -53,6 +55,25 @@ SELECT p.closed_at IS NOT NULL, coalesce(given.lines, '[]')::text \
                 WHERE payout_id = p.id AND seq > $2 ORDER BY seq LIMIT $3) l \
        ) given ON p.closed_at IS NOT NULL \
  WHERE p.id = $1"
+);
+
+/// The looks at the accounts `$1`, `$2`, `$3`.
+const LOOKS_SQL: &str = concat!(
+    "\
+SELECT coalesce(jsonb_agg(jsonb_build_object( \
+         'provider', k.provider, 'ended_at', ",
+    utc!("k.ended_at"),
+    ", 'failed', CASE WHEN k.failed_at IS NOT NULL THEN jsonb_build_object('trouble', k.trouble, 'at', ",
+    utc!("k.failed_at"),
+    ") END, 'lines_failed', CASE WHEN k.lines_failed_at IS NOT NULL AND EXISTS ( \
+         SELECT 1 FROM payments.payouts p \
+          WHERE (p.provider, p.account, p.mode) = (k.provider, k.account, k.mode) AND p.state = 'reading' \
+            AND (p.failures > 0 OR p.reason = 'no_answer')) \
+         THEN jsonb_build_object('trouble', k.lines_trouble, 'at', ",
+    utc!("k.lines_failed_at"),
+    ") END) ORDER BY k.provider), '[]')::text \
+  FROM payments.payout_looks k \
+ WHERE (k.provider, k.account, k.mode) IN (SELECT * FROM unnest($1::text[], $2::text[], $3::text[]))"
 );
 
 #[derive(Deserialize)]
@@ -110,6 +131,24 @@ impl Payouts for PayoutLookup {
             next: rows.last().filter(|_| more).map(|row| row.seq),
             lines: rows.into_iter().map(|row| row.line).collect(),
         }))
+    }
+
+    async fn payout_looks(&self) -> Result<Vec<PayoutLook>, Error> {
+        let armed = self.registry.all_armed().await?;
+        if armed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let providers: Vec<&str> = armed.iter().map(|a| a.name).collect();
+        let accounts: Vec<&str> = armed.iter().map(|a| a.account.id.as_str()).collect();
+        let modes: Vec<&str> = armed.iter().map(|a| a.account.mode.word()).collect();
+        let looks: String = sqlx::query_scalar(LOOKS_SQL)
+            .bind(providers)
+            .bind(accounts)
+            .bind(modes)
+            .fetch_one(&self.registry.pool)
+            .await
+            .map_err(internal)?;
+        serde_json::from_str(&looks).map_err(internal)
     }
 
     async fn pretend(&self, handed: Vec<Handed>, stray: bool) -> Result<Vec<String>, Error> {

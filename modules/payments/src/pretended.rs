@@ -474,12 +474,12 @@ impl PaymentProvider for Pretended {
             .await
     }
 
-    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
-        self.payouts_since(since, after).await
+    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, NoPayouts> {
+        Ok(self.payouts_since(since, after).await?)
     }
 
-    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, ProviderError> {
-        self.lines_of(payout_ref, after).await
+    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, NoPayouts> {
+        Ok(self.lines_of(payout_ref, after).await?)
     }
 
     fn offers_pages(&self) -> bool {

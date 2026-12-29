@@ -53,6 +53,47 @@ pub enum ProviderError {
     Stuck(String),
 }
 
+/// Why the payouts of an account, or what is in one, cannot be read, as far as the operator can do something about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayoutTrouble {
+    /// The provider does not take the key at all.
+    KeyRefused,
+    /// The key is good, but may not read this.
+    NoRight,
+    /// No answer, or none that can be used.
+    NoAnswer,
+    Other,
+}
+
+impl PayoutTrouble {
+    /// As it is stored and told.
+    pub fn word(self) -> &'static str {
+        match self {
+            PayoutTrouble::KeyRefused => "key_refused",
+            PayoutTrouble::NoRight => "no_right",
+            PayoutTrouble::NoAnswer => "no_answer",
+            PayoutTrouble::Other => "other",
+        }
+    }
+}
+
+/// Why a page of payouts, or of what is in one, was not given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoPayouts {
+    pub trouble: PayoutTrouble,
+    pub error: ProviderError,
+}
+
+impl From<ProviderError> for NoPayouts {
+    fn from(error: ProviderError) -> NoPayouts {
+        let trouble = match error {
+            ProviderError::Refused(_) => PayoutTrouble::Other,
+            ProviderError::NotSent(_) | ProviderError::Unclear(_) | ProviderError::Stuck(_) => PayoutTrouble::NoAnswer,
+        };
+        NoPayouts { trouble, error }
+    }
+}
+
 /// A person who saves a method.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavingRequest {
@@ -411,17 +452,15 @@ pub trait PaymentProvider: Send + Sync {
 
     /// A page of the payouts made at `since` (seconds since 1970) or later, in any state. `after` is `next` of the
     /// page before. A provider whose payouts cannot be read here lists none.
-    async fn list_payouts(&self, _since: i64, _after: Option<&str>) -> Result<PayoutList, ProviderError> {
+    async fn list_payouts(&self, _since: i64, _after: Option<&str>) -> Result<PayoutList, NoPayouts> {
         Ok(PayoutList::default())
     }
 
     /// A page of the lines of a payout that is `Ready`; `after` is `next` of the page before. Only what moved the
     /// balance payments are paid out from is a line, so not the other side of a reserve, and the transaction of the
     /// payout itself is none. The nets of all lines add up to the net of the payout. `Refused` also when `after` is not taken.
-    async fn payout_page(&self, _payout_ref: &str, _after: Option<&str>) -> Result<PayoutPage, ProviderError> {
-        Err(ProviderError::Unclear(
-            "payouts of this provider cannot be read yet".into(),
-        ))
+    async fn payout_page(&self, _payout_ref: &str, _after: Option<&str>) -> Result<PayoutPage, NoPayouts> {
+        Err(ProviderError::Unclear("payouts of this provider cannot be read yet".into()).into())
     }
 
     /// Whether it has pages for a payment without a saved method. One that has none is never asked for the three below.

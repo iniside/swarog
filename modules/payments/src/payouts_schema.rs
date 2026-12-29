@@ -19,6 +19,10 @@
 //!   the others. So **the lines of a payout with a `closed_at` are exactly what the provider listed**, never change again
 //!   and stay when it fails later. Without a `closed_at` they are half read or left from an earlier reading, and are
 //!   given to nobody.
+//! - `payout_looks`: how the looks at the payouts of an account went, one row per provider, account and mode. `ended_at` is
+//!   when the list was last read to its end, which clears `failed_at` and its `trouble`, a word. `lines_failed_at` and
+//!   `lines_trouble` tell of the last page of lines that was not given. They stay, and count only while a payout in
+//!   `reading` waits for such a page. No text of the provider is kept here.
 //! - Lines are written only under the lock of their payout, by the holder of its latest claim, while it is in `reading`.
 //!
 //! A payout keeps no account from being changed, so `secrets::OPEN_ELSEWHERE_SQL` does not ask here and a writer does
@@ -74,6 +78,18 @@ CREATE TABLE IF NOT EXISTS payments.payout_lines (
 	made_at       timestamptz NOT NULL,
 	CONSTRAINT payout_lines_pkey PRIMARY KEY (payout_id, line_ref),
 	CONSTRAINT payout_lines_seq_key UNIQUE (payout_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS payments.payout_looks (
+	provider        text        NOT NULL,
+	account         text        NOT NULL,
+	mode            text        NOT NULL,
+	ended_at        timestamptz,
+	failed_at       timestamptz,
+	trouble         text,
+	lines_failed_at timestamptz,
+	lines_trouble   text,
+	CONSTRAINT payout_looks_pkey PRIMARY KEY (provider, account, mode)
 );
 "#;
 
