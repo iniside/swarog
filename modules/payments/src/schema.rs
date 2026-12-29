@@ -14,9 +14,12 @@
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`payments.lock_user`). A
 //!   writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
+//! - `fake_*`: what the pretended provider knows, described in `fake_schema`. Nothing of the module reads them.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
+
+use crate::fake_schema;
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS payments;
@@ -58,5 +61,5 @@ $$;
 "#;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
-    Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL)
+    fake_schema::with_tables(Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL))
 }

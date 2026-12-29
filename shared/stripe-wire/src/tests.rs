@@ -2,8 +2,8 @@ use ring::hmac;
 use serde_json::json;
 
 use super::{
-    error_text, form, metadata_at, retryable, surely_refused, verify_signature, CHARGE_MARK, MAX_ERROR_CHARS,
-    REFUND_MARK,
+    error_text, form, metadata_at, retryable, signature, surely_refused, verify_signature, CHARGE_MARK,
+    MAX_ERROR_CHARS, REFUND_MARK,
 };
 
 const SECRET: &str = "whsec_test_secret";
@@ -25,6 +25,11 @@ fn the_recorded_vector_verifies() {
         verify_signature(&key(SECRET), &header(), VECTOR_BODY.as_bytes(), VECTOR_T + 10),
         Ok(())
     );
+}
+
+#[test]
+fn a_sender_signs_the_recorded_vector() {
+    assert_eq!(signature(&key(SECRET), VECTOR_BODY.as_bytes(), VECTOR_T), header());
 }
 
 #[test]

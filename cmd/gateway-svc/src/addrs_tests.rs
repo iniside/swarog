@@ -59,6 +59,7 @@ const FLEET: &[(&str, &str)] = &[
     ("ACCOUNTS_HTTP_ADDR", "127.0.0.1:8084"),
     ("LOREHUB_HTTP_ADDR", "127.0.0.1:8101"),
     ("STORE_HTTP_ADDR", "127.0.0.1:8105"),
+    ("PAYMENTS_HTTP_ADDR", "127.0.0.1:8112"),
 ];
 
 fn addr(env_key: &str) -> String {
@@ -140,6 +141,7 @@ impl FakeAgent {
             (("accounts", AddrKind::Http), Ok(vec![addr("ACCOUNTS_HTTP_ADDR")])),
             (("lorehub", AddrKind::Http), Ok(vec![addr("LOREHUB_HTTP_ADDR")])),
             (("store", AddrKind::Http), Ok(vec![addr("STORE_HTTP_ADDR")])),
+            (("payments", AddrKind::Http), Ok(vec![addr("PAYMENTS_HTTP_ADDR")])),
         ];
         Self {
             answers,
@@ -298,6 +300,7 @@ async fn standalone_unset_env_is_todays_defaults() {
             ("/store/webhooks".to_string(), String::new()),
             ("/store/pay".to_string(), String::new()),
             ("/store/media".to_string(), String::new()),
+            ("/payments/pretended".to_string(), String::new()),
         ],
         "an unset origin stays BLANK — the proxy table drops the route and it 404s",
     );
@@ -400,6 +403,7 @@ async fn managed_resolves_the_same_pairs_as_env() {
             ("accounts", AddrKind::Http),
             ("lorehub", AddrKind::Http),
             ("store", AddrKind::Http),
+            ("payments", AddrKind::Http),
         ],
     );
 }
@@ -455,6 +459,7 @@ async fn the_accounts_origin_serves_every_browser_prefix() {
         ("/store/webhooks".to_string(), "127.0.0.1:8105".to_string()),
         ("/store/pay".to_string(), "127.0.0.1:8105".to_string()),
         ("/store/media".to_string(), "127.0.0.1:8105".to_string()),
+        ("/payments/pretended".to_string(), "127.0.0.1:8112".to_string()),
     ];
     let agent = FakeAgent::healthy();
     let from_agent = resolve_managed(&agent).await.unwrap();
@@ -531,7 +536,7 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
         .collect();
     assert_eq!(from_agent, resolve_env(&env_without_admin).await);
 
-    // The OTHER seven are untouched: a fatal-vs-blank decision is per address,
+    // The others are untouched: a fatal-vs-blank decision is per address,
     // never a whole-boot switch.
     assert_eq!(
         from_agent.to_wiring().peer_set_or("characters", &["unset"]),
@@ -546,6 +551,7 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
             ("/store/webhooks".to_string(), "127.0.0.1:8105".to_string()),
             ("/store/pay".to_string(), "127.0.0.1:8105".to_string()),
             ("/store/media".to_string(), "127.0.0.1:8105".to_string()),
+            ("/payments/pretended".to_string(), "127.0.0.1:8112".to_string()),
         ],
     );
 }

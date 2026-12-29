@@ -6,8 +6,8 @@ key and a method, and `payments` knows no order, product or subscription. The pl
 here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
-armed. The admin page takes the secrets of the providers. The only one this version knows is the pretended one, which
-it cannot use yet, so nothing is ever armed and nothing can be saved or charged.
+armed. The admin page takes the secrets of the providers. The only one this version knows is the pretended one. It can
+be armed, and nothing asks it for a saving or a charge yet.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -38,6 +38,32 @@ under the old account cannot be used until a key of it is entered again; the pag
 and the page says why.
 
 **The pretended provider** (`fake`) takes no money, and its panel, its name in the choice and the messages say so.
+`modules/payments/src/pretended.rs` is the whole border on tables of its own (`payments.fake_*`), so an answer lost there is
+lost for the module too and only a lookup finds it.
+
+- **Its page**, `/payments/pretended/{saving}`, says in Polish or English that it pretends, asks for no card number and has a
+  button per card, one for a refused saving and one to give up. Each sends the person to the return address the saving was
+  started with and nowhere else. The page is open for a day.
+- **Its cards** behave in one way later:
+
+| Last four | A charge |
+|---|---|
+| 0001 | is paid |
+| 0002 | is declined for lack of funds; until it is cancelled it could still be paid |
+| 0003 | needs the customer |
+| 0004 | is paid and the answer is lost; a repeat under the same key is answered. A refund or a cancellation of the payment loses its answer too |
+| 0005 | never arrives, however often it is sent |
+| 0006 | is undecided for half a minute, cannot be cancelled then, and is paid; the next lookup, cancellation or reading of the webhooks settles it |
+
+- **A key** (saving, charge, refund) gets the same answer for 24 hours, a refusal included, and is refused with other contents.
+  After that it is forgotten and a repeat makes a second payment, as at Stripe.
+- **Refunds** are made at once, never over what is left, and are refused while a dispute is open. A lost dispute takes its part.
+- **A removed customer** takes the saved cards and open pages along. Payments stay and can be refunded.
+- **Webhooks**: every change is written to `payments.fake_events` with it and is signed as `t=<secs>,v1=<hex>` in the header
+  `pretended-signature`, HMAC-SHA256 over `<secs>.<body>` with the webhook secret. Nobody sends or receives them yet. No
+  webhook tells that a page expired or that a removed customer ended it.
+
+Disputes, refunds made at the provider and payments paid later are moves of the tests (`pretended_outside.rs`).
 
 ## Settings
 
@@ -45,6 +71,7 @@ and the page says why.
 |---|---|---|
 | `PAYMENTS_SECRETS_KEK` | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `payments.secrets`. Unset, the module starts, logs a warning and no provider can be armed. A blank or malformed value fails startup. A changed value strands the stored secrets. |
 | `PAYMENTS_EDGE_ADDR` | `127.0.0.1:9029` | Split only: where gateway-svc and admin-svc reach `payments-svc`. |
+| `PAYMENTS_HTTP_ADDR` | none | Split only: the HTTP origin of `payments-svc`, where gateway-svc sends `/payments/pretended`. Blank, the page is a 404. |
 
 The fleets of `tools/processctl` run `payments-svc` with HTTP on 8112 and its edge on 9029. It dials no other process; gateway-svc and
 admin-svc dial it.
@@ -52,6 +79,6 @@ admin-svc dial it.
 ## Data
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
-sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last, and
-`purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
+sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last, `fake_*`
+(what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

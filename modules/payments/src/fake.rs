@@ -1,11 +1,13 @@
-//! The place of the pretended provider among the providers. It cannot be connected in this version.
+//! The place of the pretended provider among the providers; `pretended` is the provider itself.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use sqlx::PgPool;
 
 use crate::border::{Mode, PaymentProvider, ProviderAccount};
+use crate::pretended::Pretended;
 use crate::registry::{Kind, NoAccount, SecretField};
 use crate::secrets::SealedSet;
 
@@ -15,7 +17,9 @@ pub(crate) const WEBHOOK_SECRET: &str = "webhook_secret";
 
 const MIN_SECRET_BYTES: usize = 16;
 
-pub(crate) struct Fake;
+pub(crate) struct Fake {
+    pub(crate) pool: PgPool,
+}
 
 #[async_trait]
 impl Kind for Fake {
@@ -52,7 +56,8 @@ impl Kind for Fake {
         })
     }
 
-    fn connect(&self, _set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
-        None
+    fn connect(&self, set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
+        let secret = set.secrets.get(WEBHOOK_SECRET)?;
+        Some(Arc::new(Pretended::new(self.pool.clone(), secret)))
     }
 }

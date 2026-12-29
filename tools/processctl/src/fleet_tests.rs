@@ -642,6 +642,20 @@ fn split_gateway_grpc_origin_is_lorehub_svc_http_port() {
     }
 }
 
+/// The page of the pretended payment provider is served by payments-svc's own HTTP port in every flavor.
+#[test]
+fn split_gateway_sends_the_pretended_page_to_payments_svc_http_port() {
+    for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
+        let fleet = game_backend_fleet(&inputs(), flavor);
+        let port = fleet.service("payments-svc").unwrap().http_port;
+        assert_eq!(
+            fleet.service("gateway-svc").unwrap().env.get("PAYMENTS_HTTP_ADDR"),
+            Some(&format!("127.0.0.1:{port}")),
+            "{flavor:?}"
+        );
+    }
+}
+
 /// gateway-svc reaches lorehub's user ops at lorehub-svc's own edge port in every flavor, so a
 /// dropped or moved `LOREHUB_EDGE_ADDR` goes red here rather than as a gateway-svc that dials
 /// nothing (or another svc) in a split proof.

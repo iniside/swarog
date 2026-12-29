@@ -2,7 +2,7 @@
 //! and calls no module of a product.
 //!
 //! A provider is reached through one border (`border`). `registry` knows the providers of this build and which of
-//! them can be used; the pretended one has only its place there, so none is ever armed. The secrets of a provider
+//! them can be used. The only one is pretended (`pretended`), with a page of its own. The secrets of a provider
 //! are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. `user.deleted` marks the account (`purge`). The tables, and the rules each writer of
 //! them keeps, are described in `schema`.
@@ -12,6 +12,9 @@ pub mod border;
 #[doc(hidden)]
 pub mod conformance;
 mod fake;
+mod fake_page;
+mod fake_schema;
+mod pretended;
 mod purge;
 mod registry;
 mod schema;
@@ -101,6 +104,7 @@ impl Module for PaymentsModule {
                 })
             },
         );
+        ctx.mount(fake_page::router(self.registry().pool.clone()));
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::PaymentsAdmin::new(self.registry()));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         let svc = Arc::new(Service {

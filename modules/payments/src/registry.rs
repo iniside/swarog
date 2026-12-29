@@ -80,9 +80,9 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> Error {
 impl Registry {
     pub(crate) fn built_in(pool: PgPool, kek: Option<Kek>) -> Registry {
         Registry {
+            kinds: vec![Arc::new(Fake { pool: pool.clone() })],
             pool,
             kek,
-            kinds: vec![Arc::new(Fake)],
             current_setting: CURRENT_PROVIDER.to_owned(),
             open_elsewhere: OPEN_ELSEWHERE_SQL,
         }

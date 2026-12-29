@@ -4964,6 +4964,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "asyncevents",
+ "axum",
  "bus",
  "controlplane",
  "edge",
@@ -4971,12 +4972,15 @@ dependencies = [
  "opsapi",
  "paymentsapi",
  "paymentsrpc",
+ "ring",
  "sealing",
  "serde",
  "serde_json",
  "sqlx",
+ "stripewire",
  "testdb",
  "tokio",
+ "tower",
  "tracing",
 ]
 

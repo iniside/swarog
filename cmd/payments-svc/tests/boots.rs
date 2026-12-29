@@ -150,11 +150,8 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         assert_eq!(status, ProviderStatus { armed: false });
         enter_a_secret(caller, key.is_some()).await;
         let status = providers.provider_status().await.unwrap();
-        assert_eq!(
-            status,
-            ProviderStatus { armed: false },
-            "the pretended one cannot be used yet"
-        );
+        assert_eq!(status, ProviderStatus { armed: key.is_some() });
+        a_card_is_saved_on_the_page(&pool, http_port).await;
         let log = svc.log_text();
         assert_eq!(log.contains(NO_KEY), key.is_none(), "{log}");
         assert!(!log.contains(KEY) && !log.contains(SECRET));
@@ -185,7 +182,8 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The page of the providers as the portal in admin-svc uses it: a secret is stored only when there is a key.
+/// The page of the providers as the portal in admin-svc uses it: a secret is stored, and the provider chosen, only when
+/// there is a key.
 async fn enter_a_secret(caller: Arc<dyn Caller>, stored: bool) {
     let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
     let manifest = portal.manifests().await.expect("the control-plane face").remove(0);
@@ -202,8 +200,17 @@ async fn enter_a_secret(caller: Arc<dyn Caller>, stored: bool) {
         items: Vec::new(),
         request_id: None,
     };
-    match portal.invoke(call).await {
-        Ok(outcome) => assert!(stored && matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}"),
+    match portal.invoke(call.clone()).await {
+        Ok(outcome) => {
+            assert!(stored && matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}");
+            let choice = InvokeCall {
+                action: manifest.actions[0].id.clone(),
+                input: [("provider".to_string(), "fake (pretended, takes no money)".to_string())].into(),
+                ..call
+            };
+            let outcome = portal.invoke(choice).await.expect("an armed provider is chosen");
+            assert!(matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}");
+        }
         Err(e) => assert!(!stored && e.status == Status::Unavailable, "{e:?}"),
     }
     let query = PanelQuery {
@@ -222,6 +229,29 @@ async fn enter_a_secret(caller: Arc<dyn Caller>, stored: bool) {
     let warning = body.banner.expect("a pretended provider says so").text;
     assert!(warning.contains("no money moves"), "{warning}");
     assert_eq!(body.meta.is_some_and(|m| m.contains("by ann")), stored);
+}
+
+/// The process serves the page of the pretended provider at the path gateway-svc forwards.
+async fn a_card_is_saved_on_the_page(pool: &sqlx::PgPool, http_port: u16) {
+    let saving: String = sqlx::query_scalar(
+        "SELECT payments.fake_start_saving(gen_random_uuid()::text, NULL, 'https://shop.test/back', 'en') #>> '{ok,ref}'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let url = format!("http://127.0.0.1:{http_port}/payments/pretended/{saving}");
+    let page = http.get(&url).send().await.unwrap().text().await.unwrap();
+    assert!(page.contains("only pretends"), "{page}");
+    let press = http
+        .post(&url)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("choice=good");
+    let answer = press.send().await.unwrap();
+    assert_eq!(answer.headers()["location"], "https://shop.test/back");
 }
 
 /// Logs the deletion of an account, as accounts does.

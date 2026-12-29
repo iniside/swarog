@@ -341,6 +341,15 @@ const ADDR_SPECS: &[AddrSpec] = &[
         },
         env_default: "",
     },
+    // The page of the pretended provider of payments.
+    AddrSpec {
+        env_key: "PAYMENTS_HTTP_ADDR",
+        provider: "payments",
+        class: AddrClass::Passthrough {
+            prefixes: &["/payments/pretended"],
+        },
+        env_default: "",
+    },
 ];
 
 /// The decided source of the addresses. Two variants, no third: there is

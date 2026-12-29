@@ -32,6 +32,20 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The header [`verify_signature`] accepts for `raw_body`, for a sender that signs as Stripe does.
+pub fn signature(key: &hmac::Key, raw_body: &[u8], at: u64) -> String {
+    let tag = hmac::sign(key, &signed_bytes(at, raw_body));
+    let hex: String = tag.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    format!("t={at},v1={hex}")
+}
+
+fn signed_bytes(at: u64, raw_body: &[u8]) -> Vec<u8> {
+    let mut signed = at.to_string().into_bytes();
+    signed.push(b'.');
+    signed.extend_from_slice(raw_body);
+    signed
+}
+
 /// Checks `header` (`t=<secs>,v1=<hex>[,v1=...]`) over `<t>.<raw body>` with `key`: one `v1` must
 /// match and `t` must lie within the tolerance of `now`.
 pub fn verify_signature(key: &hmac::Key, header: &str, raw_body: &[u8], now: u64) -> Result<(), BadSignature> {
@@ -48,9 +62,7 @@ pub fn verify_signature(key: &hmac::Key, header: &str, raw_body: &[u8], now: u64
     if tags.is_empty() || now.abs_diff(at) > SIGNATURE_TOLERANCE_SECS {
         return Err(BadSignature);
     }
-    let mut signed = at.to_string().into_bytes();
-    signed.push(b'.');
-    signed.extend_from_slice(raw_body);
+    let signed = signed_bytes(at, raw_body);
     if tags.iter().any(|tag| hmac::verify(key, &signed, tag).is_ok()) {
         Ok(())
     } else {

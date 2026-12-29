@@ -47,7 +47,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 | `companies-svc` | `ACCOUNTS_EDGE_ADDR` | `cmd/companies-svc/src/main.rs` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
 | `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `COMPANIES_EDGE_ADDR`, `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) | the shop's admin pages; `cmd/admin-svc/src/main.rs` |
-| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`), `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`), `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`); `STORE_HTTP_ADDR` | `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
+| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`), `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`), `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`); `STORE_HTTP_ADDR`, `PAYMENTS_HTTP_ADDR` | `PAYMENTS_HTTP_ADDR` is the origin of `/payments/pretended` ([payments.md](payments.md)); `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
 
 The provider's webhook therefore reaches `store-svc` through gateway-svc, and `STORE_HTTP_ADDR` must name store-svc's
 HTTP address. The fleets of `tools/processctl` run store-svc's HTTP on 8105.

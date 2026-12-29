@@ -1030,6 +1030,7 @@ pub fn game_backend_fleet_with_environment(
     // lorehub-svc's HTTP origin, reached as the gateway's gRPC passthrough for Lore's `user_url`.
     gateway_env.insert("LOREHUB_HTTP_ADDR".into(), "127.0.0.1:8101".into());
     gateway_env.insert("STORE_HTTP_ADDR".into(), "127.0.0.1:8105".into());
+    gateway_env.insert("PAYMENTS_HTTP_ADDR".into(), "127.0.0.1:8112".into());
     let mut gateway = ServiceSpec {
         name: "gateway-svc",
         executable_package: "gateway-svc",

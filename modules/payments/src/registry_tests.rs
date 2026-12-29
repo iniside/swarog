@@ -207,8 +207,9 @@ async fn what_was_kept_under_an_account_is_never_asked_for_under_another_account
 }
 
 #[tokio::test]
-async fn the_pretended_provider_of_this_version_knows_its_account_and_cannot_be_used() {
-    let fake = Fake;
+async fn the_pretended_provider_knows_its_account_and_is_connected_with_its_secret() {
+    let Some(pool) = test_pool().await else { return };
+    let fake = Fake { pool };
     let secrets = |value: &str| BTreeMap::from([(crate::fake::WEBHOOK_SECRET.to_owned(), value.to_owned())]);
     assert!(fake.pretended());
     assert!(matches!(
@@ -218,5 +219,8 @@ async fn the_pretended_provider_of_this_version_knows_its_account_and_cannot_be_
     let secrets = secrets("sixteen-letters!");
     let account = fake.account_of(&secrets).await.unwrap();
     assert_eq!(account, self::account("pretended", Mode::Test));
-    assert!(fake.connect(&SealedSet { account, secrets }).is_none());
+    let mut set = SealedSet { account, secrets };
+    assert!(fake.connect(&set).is_some());
+    set.secrets.clear();
+    assert!(fake.connect(&set).is_none());
 }
