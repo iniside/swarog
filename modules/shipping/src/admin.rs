@@ -1,6 +1,7 @@
 //! The shipping control-plane provider: the Shop section's Shipping page, with shipments by
 //! status, "Mark shipped" with a tracking number, "Mark delivered" and the fulfil jobs that
-//! need attention, its Returns page and the page of one return.
+//! need attention, the page of one shipment and the parcels that need attention, its Returns page and the page of one
+//! return.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -26,12 +27,18 @@ mod return_page;
 mod return_refund;
 #[path = "admin_returns.rs"]
 mod returns;
+#[path = "admin_shipment_page.rs"]
+mod shipment_page;
 use return_open::{open_action, order_ref, OPEN_RETURN};
 use return_page::{
     return_kind, return_page, RETURN_FACTS, RETURN_HEADER, RETURN_HISTORY, RETURN_LINES, RETURN_MOVES, RETURN_NOTE,
 };
 use return_refund::{REFUND_RETURN, RETURN_REFUNDS};
 use returns::{move_named, queue_action, return_actions, returns_page, returns_queue, RETURNS, RETURNS_PAGE};
+use shipment_page::{
+    parcels_list, shipment_kind, shipment_page, shipment_ref, PARCELS, SHIPMENT_EVENTS, SHIPMENT_FACTS,
+    SHIPMENT_HEADER, SHIPMENT_PARCEL, SHIPMENT_RECORDS,
+};
 
 pub(crate) const MODULE: &str = "shipping";
 const SECTION: &str = "shop";
@@ -242,7 +249,9 @@ fn delivered_confirm(order_id: &str) -> ConfirmSpec {
     }
 }
 
-pub(crate) fn manifest() -> Manifest {
+/// Without a carrier the Shipping page has no list of parcels.
+pub(crate) fn manifest(carrier_set: bool) -> Manifest {
+    let list = carrier_set.then(parcels_list);
     Manifest {
         module: MODULE.to_string(),
         sections: vec![NavSection {
@@ -277,12 +286,19 @@ pub(crate) fn manifest() -> Manifest {
                 subtitle: "Shipments of paid orders: mark shipped with a tracking number, then delivered.".to_string(),
                 head_actions: Vec::new(),
                 tiles: vec![TILES.to_string()],
-                layout: Layout::Stack(vec![SHIPMENTS.to_string(), JOBS.to_string()]),
+                layout: Layout::Stack(
+                    [SHIPMENTS]
+                        .into_iter()
+                        .chain(list.is_some().then_some(PARCELS))
+                        .chain([JOBS])
+                        .map(str::to_string)
+                        .collect(),
+                ),
                 params: Vec::new(),
             },
             returns_page(),
         ],
-        entity_kinds: vec![return_kind()],
+        entity_kinds: vec![shipment_kind(), return_kind()],
         contributions: vec![
             contribution(TILES, 0, "Shipments"),
             contribution(SHIPMENTS, 10, "Shipments"),
@@ -290,6 +306,8 @@ pub(crate) fn manifest() -> Manifest {
             returns_queue(),
         ]
         .into_iter()
+        .chain(list)
+        .chain(shipment_page())
         .chain(return_page())
         .collect(),
         actions: vec![
@@ -334,7 +352,8 @@ const SHIPMENTS_SQL: &str = "\
 SELECT s.order_id, s.user_id, s.status, s.tracking, \
        EXISTS (SELECT 1 FROM shipping.purged_users p WHERE p.user_id = s.user_id), \
        a.recipient, a.city, a.country, \
-       to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), l.name || ' (' || l.code || ')' \
+       to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), l.name || ' (' || l.code || ')', \
+       EXISTS (SELECT 1 FROM shipping.parcels p WHERE p.order_id = s.order_id AND p.replaced_at IS NULL) \
   FROM shipping.shipments s LEFT JOIN shipping.addresses a ON a.order_id = s.order_id \
   LEFT JOIN shipping.order_lockers l ON l.order_id = s.order_id \
  WHERE s.status = $1 \
@@ -356,6 +375,7 @@ type ShipmentRow = (
     Option<String>,
     String,
     Option<String>,
+    bool,
 );
 
 const JOBS_SQL: &str = "\
@@ -385,9 +405,14 @@ fn tile(label: &str, value: i64, delta: &str) -> KpiTile {
     }
 }
 
-fn shipment_item(r: ShipmentRow) -> QueueItem {
-    let (order_id, user_id, status, tracking, purged, recipient, city, country, updated, locker) = r;
-    let ship_to = match (purged, recipient) {
+fn ship_to(
+    purged: bool,
+    recipient: Option<String>,
+    city: Option<String>,
+    country: Option<String>,
+    locker: Option<String>,
+) -> Cell {
+    match (purged, recipient) {
         (true, _) => toned(CellKind::Badge, "address purged", Some(Tone::Err)),
         (false, Some(recipient)) => Cell {
             more: locker
@@ -398,7 +423,12 @@ fn shipment_item(r: ShipmentRow) -> QueueItem {
             ..text(CellKind::Text, recipient)
         },
         (false, None) => dash(),
-    };
+    }
+}
+
+fn shipment_item(r: ShipmentRow, carrier_set: bool) -> QueueItem {
+    let (order_id, user_id, status, tracking, purged, recipient, city, country, updated, locker, has_parcel) = r;
+    let page = (carrier_set || has_parcel).then(|| Link::Entity(shipment_ref(&order_id)));
     let actions = match status.as_str() {
         "awaiting" if !purged => vec![MARK_SHIPPED.to_string()],
         "shipped" => vec![MARK_DELIVERED.to_string()],
@@ -423,13 +453,16 @@ fn shipment_item(r: ShipmentRow) -> QueueItem {
                 })),
                 ..text(CellKind::User, user_id)
             },
-            toned(CellKind::Badge, status.clone(), status_tone(&status)),
+            Cell {
+                link: page,
+                ..toned(CellKind::Badge, status.clone(), status_tone(&status))
+            },
             if tracking.is_empty() {
                 dash()
             } else {
                 text(CellKind::Mono, tracking)
             },
-            ship_to,
+            ship_to(purged, recipient, city, country, locker),
             text(CellKind::Time, updated),
         ],
     }
@@ -501,7 +534,10 @@ impl ShippingAdmin {
                 })
                 .collect(),
             selected: tab.to_string(),
-            items: rows.into_iter().map(shipment_item).collect(),
+            items: rows
+                .into_iter()
+                .map(|r| shipment_item(r, self.svc.carrier.name().is_some()))
+                .collect(),
             item_label: "Order".to_string(),
             item_noun: Noun::new("shipment", "shipments"),
             columns: vec![
@@ -634,14 +670,20 @@ impl ShippingAdmin {
 #[async_trait]
 impl Provider for ShippingAdmin {
     fn manifest(&self) -> Manifest {
-        manifest()
+        manifest(self.svc.carrier.name().is_some())
     }
 
     async fn panel(&self, req: PanelQuery) -> Result<PanelBody, Error> {
         match req.contribution.as_str() {
             TILES => self.tiles().await,
             SHIPMENTS => self.shipments(&req).await,
+            PARCELS => self.parcels_attention().await,
             JOBS => self.jobs().await,
+            SHIPMENT_HEADER => self.shipment_header(&req).await,
+            SHIPMENT_FACTS => self.shipment_facts(&req).await,
+            SHIPMENT_PARCEL => self.shipment_parcel(&req).await,
+            SHIPMENT_EVENTS => self.shipment_events(&req).await,
+            SHIPMENT_RECORDS => self.shipment_records(&req).await,
             RETURNS => self.returns(&req).await,
             RETURN_HEADER => self.return_header(&req).await,
             RETURN_FACTS => self.return_facts(&req).await,

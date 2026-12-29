@@ -91,7 +91,7 @@ async fn a_shipment_to_a_locker_names_it_with_its_code() {
 
 #[test]
 fn every_invoked_action_needs_more_than_viewer() {
-    let m = manifest();
+    let m = manifest(true);
     assert!(!m.actions.is_empty());
     for a in &m.actions {
         assert!(a.min_role > Role::Viewer, "{} is open to viewers", a.id);

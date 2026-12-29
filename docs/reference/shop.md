@@ -952,6 +952,12 @@ order gets one.
   `carrier` in `shipping.status_records`: one mail, one notice, one report to `store`, whoever was first. The days for a return count from then. A parcel sent
   back, one that is somebody else's and one of a wholly refunded order deliver nothing. A process of an older version stores a delivery without
   recording it; each process records such ones at its start and every 10 minutes.
+- **The operator** opens the page of a shipment (the `shipment` entity kind, `modules/shipping/src/admin_shipment_page.rs`) from the status in its row on Shop →
+  Shipping: the parcel with our state, the last answer and the error since, every event with the carrier's own word, and who recorded each status. The events of a
+  number that was corrected are not shown, and nothing of the parcel once the account is deleted. "Parcels needing attention" on Shop → Shipping lists
+  the parcels that went back, were given up or are not believed; one leaves it when the order is delivered or wholly refunded, the number is
+  corrected, `shipping.parcels.seen_at` is set or the account is deleted. While no carrier is set there is no list, and only an order that has a parcel from before
+  opens its page.
 
 `fake` is a pretended carrier, "Test Express" (`modules/shipping/src/carrier_fake.rs`), and logs a warning at start. **It marks real orders as delivered**, so it is
 for trying the shop out only. It takes any number and keeps the way of each parcel in `shipping.fake_carrier_parcels`:

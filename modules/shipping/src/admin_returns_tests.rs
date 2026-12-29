@@ -260,7 +260,7 @@ async fn of_two_operators_at_once_one_decides() {
 #[test]
 fn the_page_declares_the_actions_of_the_queue() {
     let of = |point: ActionPoint| -> Vec<ActionDecl> {
-        let actions = manifest().actions.into_iter();
+        let actions = manifest(true).actions.into_iter();
         actions.filter(|a| a.point == point).collect()
     };
     let queue = of(ActionPoint::QueueRow(RETURNS.into()));

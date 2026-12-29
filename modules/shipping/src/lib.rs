@@ -306,6 +306,12 @@ impl Module for ShippingModule {
                 "CREATE INDEX parcels_due_idx ON shipping.parcels (next_ask_at) WHERE next_ask_at IS NOT NULL",
             )
             .index(
+                "shipping.parcels_attention_idx",
+                "CREATE INDEX parcels_attention_idx ON shipping.parcels (order_id) \
+                  WHERE replaced_at IS NULL AND seen_at IS NULL \
+                    AND (state = 'returned' OR gave_up_at IS NOT NULL OR doubted_at IS NOT NULL)",
+            )
+            .index(
                 "shipping.purged_users_pending_idx",
                 "CREATE INDEX purged_users_pending_idx ON shipping.purged_users (user_id) WHERE swept_at IS NULL",
             )
