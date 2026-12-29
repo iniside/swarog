@@ -171,7 +171,7 @@ export const accountApi: AccountApi = {
         product_id: input.product_id,
         quantity: 1,
         interval_months: input.interval_months,
-        next_at: now + 3 * 24 * 60 * 60 * 1000,
+        next_at: now,
         unit_price: Math.round((found.variant.price * (100 - SUBSCRIPTION_DISCOUNT)) / 100),
         state: 'active',
         started_at: now,

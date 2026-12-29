@@ -36,6 +36,8 @@ export const orderText = {
     refundedBody: 'The money for this order was returned to you.',
     chargeback: 'The payment was taken back',
     chargebackBody: 'Your bank or card issuer took the money for this order back.',
+    charging: 'We are charging your card',
+    chargingBody: 'This order is a delivery of your subscription, paid with your saved card. You do not have to do anything.',
     expired: 'Not paid in time',
     expiredBody: 'The time to pay ran out, so the products are no longer held. Your cart was not changed.',
     cancelled: 'Cancelled',
@@ -127,6 +129,8 @@ export const orderText = {
     refundedBody: 'Pieniądze za to zamówienie wróciły do Ciebie.',
     chargeback: 'Płatność została cofnięta',
     chargebackBody: 'Twój bank lub wydawca karty cofnął płatność za to zamówienie.',
+    charging: 'Obciążamy Twoją kartę',
+    chargingBody: 'To zamówienie jest dostawą z Twojej subskrypcji, opłacaną zapisaną kartą. Nie musisz nic robić.',
     expired: 'Nieopłacone w terminie',
     expiredBody: 'Czas na zapłatę minął, więc produkty nie są już zarezerwowane. Koszyk się nie zmienił.',
     cancelled: 'Anulowane',
@@ -186,8 +190,9 @@ export const orderText = {
 };
 
 /** An order's state in a few words, for the list and the order page. `late`: it can no longer be paid and a payment may still arrive. */
-export function stateName(x: (typeof orderText)['en'], order: Pick<LiveOrder, 'state' | 'payable' | 'refunding'>, late: boolean): string {
+export function stateName(x: (typeof orderText)['en'], order: Pick<LiveOrder, 'state' | 'payable' | 'refunding' | 'charging'>, late: boolean): string {
   if (order.refunding) return x.refunding;
+  if (order.charging) return x.charging;
   if (late || (order.state === 'pending' && order.payable)) return x.unconfirmed;
   return order.state === 'pending' ? x.expired : x[order.state];
 }

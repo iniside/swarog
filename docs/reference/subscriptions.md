@@ -7,8 +7,8 @@ is [2026-12-29-0405-shop-subscriptions-plan.md](../plans/2026-12-29-0405-shop-su
 **What works now.** The operator says which products can be subscribed to, on the page **Shop > Subscription offers** of
 the admin. A subscription can be started and changed, its periods come to paid orders, and the person is told of them by mail.
 A delivery that cannot be made waits, is passed over after a week and never charged. The operator sees all of them, with what
-needs attention, on **Shop > Subscriptions**. The pages of the shop do not offer
-subscriptions yet.
+needs attention, on **Shop > Subscriptions**. A customer manages theirs on `/account/subscriptions` of the shop (**The customer's page**). The pages
+of the products do not offer subscriptions yet.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -18,6 +18,7 @@ subscriptions yet.
 | `POST /subscriptions`, signed in, with `idempotency_key` and `subscription` | 201 with the subscription, see **Starting** | `subscriptions.startSubscription` |
 | `GET /subscriptions/mine`, signed in | The person's subscriptions as they manage them, those that have not ended first, at most 100 | `subscriptions.mySubscriptions` |
 | `POST /subscriptions/mine/{id}/change`, with `seen_version` and `change` | A new quantity, rhythm, delivery method, address, payment method or day of the next delivery | `subscriptions.changeSubscription` |
+| `POST /subscriptions/mine/{id}/price`, with `quantity` and `delivery_method` | What a delivery would cost with them, at the discount of the start, whatever became of the offer. Nothing changes | `subscriptions.keptPrice` |
 | `POST /subscriptions/mine/{id}/skip`, with `number` and `skip` | Skips the open or the next delivery, or takes that back until its day | `subscriptions.skipDelivery` |
 | `POST /subscriptions/mine/{id}/pause`, `/resume`, `/end` | Stops it, has it go on, ends it. `resume` takes one the person ended up again within 30 days | `subscriptions.pauseSubscription`, `resumeSubscription`, `endSubscription` |
 
@@ -46,16 +47,17 @@ subscription, a customer or an order. The page of one shows its deliveries, its 
 tab **Subscriptions**. A viewer reads. `store` and `payments` are asked once per panel for half a second; without an answer the page says so
 and stands.
 
-What needs attention (`subscriptions.needs_attention`), each until it is over:
+What needs attention (`subscriptions.what_needs_attention`), each until it is over:
 
 | Reason | When |
 |---|---|
 | `starting` | `payments` has not confirmed a start for 10 minutes |
 | `clock` | `payments` has not taken the last change in 6 tries, which is about ten minutes |
 | an obstacle | an active subscription or its open delivery has one (**What is in the way**, and those of a failed charge) |
-| `step_failed` | the last step of the open delivery failed |
+| `overdue` | the day of the next delivery of an active subscription has passed and its period was not opened |
+| `step_failed` | the steps of the open delivery have failed for more than an hour (`failing_steps` keeps since when) |
 | `order_stands` | an order has waited for its charge for more than a day |
-| `mail_waits` | a mail does not go for an hour, with an error |
+| `mail_waits` | a mail does not go for an hour, with an error or because nobody took it, as without `SUBSCRIPTIONS_SHOP_BASE_URL`; the list says then that it is not set |
 | `paused_charge_failed`, `paused_not_delivered` | the shop paused it in the last 30 days |
 
 - **Pause, resume, end** are for an operator, for a customer who asks by phone. Each is the change the customer would make
@@ -66,6 +68,22 @@ What needs attention (`subscriptions.needs_attention`), each until it is over:
 - A reason has to be given. It is kept in `operator_changes` with the operator and is emptied with the account. The portal keeps it in its
   audit log too.
 - A deleted account is said in words; its subscriptions can be read and not changed.
+
+## The customer's page
+
+`/account/subscriptions` (`UILayout/shop/src/live/account/SubscriptionsPage.tsx`, state in `src/live/subscriptions.ts`, words in
+`src/i18n/subscriptions.ts`). The mails link to it. The menu shows it to somebody who has a subscription, and to all while a card provider is armed.
+
+- A new quantity or delivery method is confirmed under its new total (`keptPrice`); without that total it cannot be. `told_total` is shown
+  only while `told_total_holds`: after such a change it is of the old contents.
+- The next try is shown only while `open.told`: after a change `open.next_try` is the present moment. Its day is `next_try_day`, and
+  that of `take_up_until` is `take_up_until_day`, both in the zone of the deliveries as in the mails. The page makes no day from a moment.
+- `nearest_day` is the soonest day the next delivery can be moved to. A resume offers it beside the day of the rhythm, which can be
+  half a year away. That is two calls, `resume` and `change`; when only the second is refused the page says so.
+- While a card is charged only a pause and an end are offered. An order the customer has to pay (`open.order_to_pay`) is linked.
+- Of two tabs the second learns that the subscription changed and sees it as it is. After a lost answer the same press again is no
+  second change.
+- A guest is told to create an account. With an older service or a key without the calls there is no entry and no page.
 
 ## Starting
 

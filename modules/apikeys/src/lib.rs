@@ -171,6 +171,8 @@ accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
 accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\
 payments.providerStatus,payments.savingConsent,payments.startSaving,payments.saving,\
 payments.myMethods,payments.removeMethod,\
+subscriptions.listOffers,subscriptions.mySubscriptions,subscriptions.changeSubscription,subscriptions.keptPrice,\
+subscriptions.skipDelivery,subscriptions.pauseSubscription,subscriptions.resumeSubscription,subscriptions.endSubscription,\
 loyalty.myPoints,loyalty.myHistory,loyalty.orderPoints,\
 shipping.myAddresses,shipping.addAddress,shipping.updateAddress,shipping.deleteAddress,shipping.setAddress,\
 shipping.searchLockers,shipping.getMyShipment,\

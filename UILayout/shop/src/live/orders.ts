@@ -7,7 +7,7 @@ import { Refused, send } from './account/api';
 import type { Ask } from './account/api';
 import type { LocalText } from './catalog';
 import { connect } from './client';
-import { vatOf } from './quote';
+import { present, vatOf } from './quote';
 import type { SetSaving } from './quote';
 import type { Page } from './useOrderPages';
 
@@ -30,6 +30,8 @@ export interface LiveOrder {
   total: number;
   /** It can still be paid. A pending order past its time cannot. */
   payable: boolean;
+  /** An order of a subscription whose saved card is being charged: the customer neither pays it nor is late. */
+  charging?: boolean;
   /** As the server wrote it; set while the order can still be paid. */
   payableUntil?: string;
   /** How long it could still be paid when the server answered, counted on the server's clock. */
@@ -158,6 +160,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     currency,
     total: total as number,
     payable,
+    ...(known === 'pending' && !payable && present(body.recurring) && { charging: true }),
     ...(payable && { payableUntil: until }),
     ...(Number.isFinite(left) && { timeLeft: left }),
     lines,

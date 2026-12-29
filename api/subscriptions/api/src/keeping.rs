@@ -5,7 +5,7 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
-use crate::Subscription;
+use crate::{DeliveryPrice, Subscription};
 
 /// For how many days an ended subscription can be taken up again.
 pub const TAKE_UP_DAYS: i64 = 30;
@@ -80,6 +80,12 @@ pub struct KeptSubscription {
     /// Until when an ended one can be taken up again; absent when it cannot be.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub take_up_until: Option<String>,
+    /// The days of `take_up_until` and of the `next_try` of `open` in the zone of the deliveries, as the mails name them.
+    /// An older process does not say them, and a reader then shows no day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_up_until_day: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_try_day: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<OpenDelivery>,
     /// The number of the delivery of `next_delivery`, and whether it is to be skipped.
@@ -95,6 +101,14 @@ pub struct KeptSubscription {
     pub skipped: i64,
     /// The next delivery in each of `RHYTHM_MONTHS`; empty for an ended one.
     pub rhythm_days: Vec<RhythmDay>,
+    /// Whether `Subscription::told_total` is of the quantity and the delivery method as they are now. A reader shows the
+    /// total only then; an older process does not say.
+    #[serde(default)]
+    pub told_total_holds: bool,
+    /// The soonest day the next delivery can be moved to, of an ended one once it is taken up again; absent from an older
+    /// process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nearest_day: Option<String>,
 }
 
 /// What is to be different. A field left out stays; at least one is named.
@@ -117,8 +131,8 @@ pub struct SubscriptionChange {
     pub next_day: Option<String>,
 }
 
-/// How the caller manages their subscriptions. Every call but the list answers the subscription as it stands then, and can
-/// be repeated: what already holds is no change and no refusal.
+/// How the caller manages their subscriptions. Every call but the list and the price answers the subscription as it stands then,
+/// and can be repeated: what already holds is no change and no refusal.
 #[rpc(prefix = "subscriptions")]
 #[async_trait]
 pub trait Keeping: Send + Sync {
@@ -144,6 +158,25 @@ pub trait Keeping: Send + Sync {
         seen_version: i64,
         change: SubscriptionChange,
     ) -> Result<KeptSubscription, Error>;
+
+    /// What a delivery of `quantity` pieces by `delivery_method` would cost now, at the discount agreed to at the start: what a
+    /// person is shown before they change one of the two. Nothing is held and nothing changes. The refusals are
+    /// [`NO_SUCH_SUBSCRIPTION`], `NOT_OFFERED`, `NO_DELIVERY` and `TOTAL_TOO_SMALL`.
+    #[http(
+        verb = "POST",
+        path = "/subscriptions/mine/{id}/price",
+        auth = "user",
+        success = 200,
+        path_args(subscription_id = "id")
+    )]
+    #[retry_safe]
+    async fn kept_price(
+        &self,
+        identity: Identity,
+        subscription_id: String,
+        quantity: i64,
+        delivery_method: String,
+    ) -> Result<DeliveryPrice, Error>;
 
     /// Skips a delivery, the open one or the next, or takes that back until its day.
     #[http(

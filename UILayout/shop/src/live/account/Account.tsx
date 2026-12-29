@@ -21,6 +21,8 @@ import { orderText } from '../orderText';
 import { PAYMENT_METHODS_PAGE, usePaymentMethods, wantPaymentMethods } from '../paymentMethods';
 import { peopleText } from '../peopleText';
 import { priceTableText } from '../priceTableText';
+import { SUBSCRIPTIONS_PAGE, useSubscriptions, wantSubscriptions } from '../subscriptions';
+import { subscriptionText } from '../../i18n/subscriptions';
 import { useMailLink } from './mailLink';
 import { pagesText } from './pagesText';
 import { loadProfile } from './profile';
@@ -64,16 +66,21 @@ function Pages() {
   const { armed, methods = [] } = usePaymentMethods();
   const points = useText(loyaltyText);
   const { standing } = usePoints();
+  const subscriptions = useText(subscriptionText);
+  const { items: subscribed } = useSubscriptions();
   const { token: invited } = useMailLink('invitation');
   const { pathname } = useLocation();
   // A failed read is tried again on the next page.
   useEffect(wantMemberships, [pathname]);
   useEffect(wantPaymentMethods, [pathname]);
   useEffect(wantPoints, [pathname]);
+  useEffect(wantSubscriptions, [pathname]);
   const path = pathname.replace(/\/$/, '');
   const items = [
     { id: '/account', label: text.overview },
     { id: '/account/orders', label: orders.mine },
+    // With no card provider nobody can have one; what somebody has is always there.
+    ...(subscribed && (armed || subscribed.length > 0) ? [{ id: SUBSCRIPTIONS_PAGE, label: subscriptions.title }] : []),
     ...(standing ? [{ id: POINTS_PAGE, label: points.title }] : []),
     ...(companies.length > 0 ? [{ id: '/account/company', label: people.company }] : []),
     ...(mayOrder ? [{ id: '/account/company/bulk', label: bulk.title }, { id: '/account/company/prices', label: priceTable.title }, { id: REQUESTS_PAGE, label: requests.title }] : []),

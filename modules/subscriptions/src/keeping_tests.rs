@@ -70,7 +70,7 @@ impl Shop {
     }
 }
 
-fn refused(answer: Result<KeptSubscription, Error>, word: &str) {
+fn refused<T: std::fmt::Debug>(answer: Result<T, Error>, word: &str) {
     let refused = answer.unwrap_err();
     let status = if word == NO_SUCH_SUBSCRIPTION {
         Status::NotFound
@@ -190,6 +190,112 @@ async fn a_change_that_cannot_hold_has_its_word_and_changes_nothing() {
             .await;
         refused(shop.change(&seen, rhythm(3)).await, STILL_STARTING);
         refused(shop.svc.end_subscription(ann(), id).await, STILL_STARTING);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_price_is_told_at_the_discount_of_the_start_and_changes_nothing() {
+    on_own_database(async |pool| {
+        let shop = Shop::new(pool, true).await;
+        let seen = shop.delivered().await;
+        let price = async |user: &str, quantity: i64, method: &str| {
+            let id = seen.subscription.id.clone();
+            let asked = shop.svc.kept_price(Identity::user(user), id, quantity, method.into());
+            asked.await
+        };
+        shop.run("UPDATE subscriptions.offers SET discount_percent = 25, active = false")
+            .await;
+        *shop.person.price.lock().unwrap() = Ok(crate::fake_person::price(4500));
+        let told = price(ANN, 3, "courier").await.unwrap();
+        assert_eq!(
+            (told.total, told.discount_percent),
+            (4500, 10),
+            "not the offer's of today"
+        );
+        let asked = shop.person.carts.lock().unwrap().last().unwrap().clone();
+        assert_eq!((asked.discount_percent, asked.quantity), (10, 3));
+        shop.svc
+            .pause_subscription(ann(), seen.subscription.id.clone())
+            .await
+            .unwrap();
+        assert_eq!(price(ANN, 3, "courier").await.unwrap(), told, "a paused one too");
+
+        refused(price("bob", 3, "courier").await, NO_SUCH_SUBSCRIPTION);
+        refused(price(ANN, 3, "No Such").await, NO_DELIVERY);
+        assert_eq!(price(ANN, 0, "courier").await.unwrap_err().status, Status::Invalid);
+        *shop.person.price.lock().unwrap() = Err(Status::Unavailable);
+        assert_eq!(price(ANN, 3, "courier").await.unwrap_err().status, Status::Unavailable);
+        assert_eq!(shop.list().await[0].subscription.quantity, seen.subscription.quantity);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_told_total_holds_until_a_change_and_the_nearest_day_is_one_that_is_taken() {
+    on_own_database(async |pool| {
+        let shop = Shop::new(pool, true).await;
+        let seen = shop.delivered().await;
+        assert_eq!(seen.nearest_day, Some(shop.day(3).await));
+        shop.open(2, 5).await;
+        let told = shop.list().await.remove(0);
+        assert!(told.told_total_holds);
+        assert_eq!(told.nearest_day, Some(shop.day(6).await), "after the open delivery");
+        refused(shop.change(&told, day(&shop.day(5).await)).await, DAY_NOT_POSSIBLE);
+        let moved = shop.change(&told, day(&shop.day(6).await)).await.unwrap();
+        assert_eq!(moved.subscription.next_delivery, moved.nearest_day);
+        assert!(moved.told_total_holds, "the open delivery costs what was told");
+
+        let changed = shop.change(&moved, quantity(3)).await.unwrap();
+        assert!(!changed.told_total_holds, "the answer of the change says so already");
+        assert_eq!(shop.list().await.remove(0), changed);
+
+        let id = || seen.subscription.id.clone();
+        let paused = shop.svc.pause_subscription(ann(), id()).await.unwrap();
+        assert_eq!(
+            paused.nearest_day,
+            Some(shop.day(3).await),
+            "nothing of the open one was delivered"
+        );
+        let ended = shop.svc.end_subscription(ann(), id()).await.unwrap();
+        assert_eq!(ended.nearest_day, paused.nearest_day);
+        let resumed = shop.svc.resume_subscription(ann(), id()).await.unwrap();
+        let soon = shop.change(&resumed, day(&shop.day(3).await)).await.unwrap();
+        assert_eq!(soon.subscription.next_delivery, ended.nearest_day);
+    })
+    .await;
+}
+
+/// Just after midnight in Warsaw the date in UTC is still the one before.
+#[tokio::test]
+async fn the_days_of_the_next_try_and_of_taking_up_are_of_the_zone_of_the_deliveries() {
+    on_own_database(async |pool| {
+        let shop = Shop::new(pool, true).await;
+        let id = shop.delivered().await.subscription.id;
+        shop.open(2, 3).await;
+        let midnight = |days: i64| format!("(({TODAY} + {days})::timestamp + interval '1 minute') AT TIME ZONE 'Europe/Warsaw'");
+        shop.run(format!(
+            "UPDATE subscriptions.periods SET obstacle = 'charge_declined', obstacle_since = now(), next_at = {} WHERE number = 2",
+            midnight(2)
+        ))
+        .await;
+        let declined = shop.list().await.remove(0);
+        let next_try = declined.open.unwrap().next_try.unwrap();
+        assert!(next_try.starts_with(&shop.day(1).await), "{next_try}");
+        assert_eq!(declined.next_try_day, Some(shop.day(2).await));
+        assert_eq!(declined.take_up_until_day, None);
+
+        shop.svc.end_subscription(ann(), id).await.unwrap();
+        shop.run(format!(
+            "UPDATE subscriptions.subscriptions SET state_since = {} - interval '30 days'",
+            midnight(5)
+        ))
+        .await;
+        let ended = shop.list().await.remove(0);
+        let until = ended.take_up_until.unwrap();
+        assert!(until.starts_with(&shop.day(4).await), "{until}");
+        assert_eq!(ended.take_up_until_day, Some(shop.day(5).await));
+        assert_eq!(ended.next_try_day, None);
     })
     .await;
 }

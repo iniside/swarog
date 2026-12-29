@@ -24,6 +24,7 @@ export function PaymentMethodsPage() {
   const { busy, press } = usePress();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<PaymentMethod>();
+  const [gone, setGone] = useState<string>();
   const [told, setTold] = useState<'removed' | 'failed'>();
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -46,14 +47,17 @@ export function PaymentMethodsPage() {
         setRemoving(undefined);
         setTold(done ? 'removed' : 'failed');
         // The button that opened the question may be gone with the card.
-        if (done) heading.current?.focus();
+        if (done) {
+          setGone(method.id);
+          heading.current?.focus();
+        }
       },
       () => setTold('failed'),
     );
 
-  const add = armed && (
+  const add = (className?: string) => armed && (
     <Button
-      className="self-start"
+      className={className}
       onClick={() => {
         setTold(undefined);
         setAdding(true);
@@ -72,7 +76,7 @@ export function PaymentMethodsPage() {
         </h1>
         <p className="text-muted">{x.lead}</p>
       </div>
-      {news && <News news={news} again={again} />}
+      {news && !(news.kind === 'saved' && news.method && news.method.id === gone) && <News news={news} again={again} />}
       {told === 'failed' && <Banner tone="danger" title={x.removeFailed} />}
       <p role="status" className="empty:hidden">
         {told === 'removed' && x.removed}
@@ -83,10 +87,10 @@ export function PaymentMethodsPage() {
             {armed === undefined && !loading && (
               <Banner tone="warning" title={x.unsure} action={<Button variant="secondary" onClick={reload}>{x.retry}</Button>} />
             )}
-            {cards.length === 0 && armed !== undefined && <Empty title={armed ? x.emptyTitle : x.notNowEmpty} body={armed ? x.emptyBody : x.notNowEmptyBody} action={add} />}
+            {cards.length === 0 && armed !== undefined && <Empty title={armed ? x.emptyTitle : x.notNowEmpty} body={armed ? x.emptyBody : x.notNowEmptyBody} action={add()} />}
             {cards.length > 0 && (
               <>
-                {add}
+                {add('self-start')}
                 {armed === false && <p className="text-muted">{x.notNow}</p>}
                 <ul aria-label={x.listLabel} className="grid gap-4 md:grid-cols-2">
                   {cards.map((card) => (

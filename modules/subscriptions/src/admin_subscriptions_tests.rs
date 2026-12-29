@@ -33,6 +33,7 @@ fn every_reason_has_words() {
     for reason in [
         "starting",
         "clock",
+        "overdue",
         "step_failed",
         "order_stands",
         "mail_waits",
@@ -73,7 +74,10 @@ async fn each_reason_for_attention_is_listed_and_goes_away() {
             "{subscription} state = 'active', state_reason = NULL, state_since = now(), created_at = now(), obstacle = NULL, \
              obstacle_since = NULL, schedule_ask_at = NULL, schedule_asks = 0, last_error = NULL"
         );
-        let calm = format!("{period} state = 'open', obstacle = NULL, obstacle_since = NULL, last_error = NULL WHERE number = 2");
+        let calm = format!(
+            "{period} state = 'open', obstacle = NULL, obstacle_since = NULL, last_error = NULL, opened_at = now() WHERE number = 2"
+        );
+        let failing = "last_error = 'no answer', opened_at = now() - interval";
         let from = " FROM subscriptions.subscriptions";
         let starting = "state = 'starting', schedule_ask_at = now(), created_at = now() - interval";
         let clock = "schedule_ask_at = now(), last_error = 'no answer', schedule_asks =";
@@ -98,7 +102,8 @@ async fn each_reason_for_attention_is_listed_and_goes_away() {
                 "customer has to pay",
             ),
             no(format!("{period} state = 'charging', obstacle = 'out_of_stock' WHERE number = 2")),
-            yes(format!("{period} last_error = 'no answer' WHERE number = 2"), "last step failed"),
+            no(format!("{period} {failing} '59 minutes' WHERE number = 2")),
+            yes(format!("{period} {failing} '61 minutes' WHERE number = 2"), "last step failed"),
             no(format!("{order} '23 hours' {from}")),
             no("UPDATE subscriptions.orders SET created_at = now() - interval '25 hours'".to_owned()),
             yes(format!("{period} state = 'charging' WHERE number = 2"), "order not settled"),
@@ -129,11 +134,95 @@ async fn each_reason_for_attention_is_listed_and_goes_away() {
 
         shop.run(format!("{subscription} obstacle = 'method_unusable', obstacle_since = now()"))
             .await;
-        shop.run(format!("{period} obstacle = 'method_unusable', last_error = 'x' WHERE number = 2"))
+        shop.run(format!("{period} obstacle = 'method_unusable', {failing} '2 hours' WHERE number = 2"))
             .await;
         let mut both = shop.attention().await;
         both.sort();
         assert_eq!(both, ["card cannot be charged", "last step failed"], "each once, in one row");
+    })
+    .await;
+}
+
+/// An hour is counted from the first of the failures in a row, not from when the delivery was opened.
+#[tokio::test]
+async fn a_failing_step_is_listed_an_hour_after_its_first_failure() {
+    on_own_database(async |pool| {
+        let shop = Shop::new(pool, true).await;
+        shop.second_period().await;
+        shop.run("UPDATE subscriptions.mails SET sent_at = now()").await;
+        shop.run("UPDATE subscriptions.subscriptions SET schedule_ask_at = NULL").await;
+        let put_off = async |error: &str| {
+            shop.run("UPDATE subscriptions.periods SET leased_until = now(), next_at = now() WHERE number = 2")
+                .await;
+            shop.run(format!(
+                "SELECT subscriptions.put_off_and_note(subscription_id, number, leased_until, interval '5 minutes', NULL, {error}) \
+                 FROM subscriptions.periods WHERE number = 2"
+            ))
+            .await;
+        };
+        shop.run("UPDATE subscriptions.periods SET opened_at = now() - interval '2 days' WHERE number = 2")
+            .await;
+        put_off("'no answer'").await;
+        assert_eq!(shop.attention().await, [""; 0]);
+        shop.run("UPDATE subscriptions.failing_steps SET since = since - interval '61 minutes'")
+            .await;
+        put_off("'still no answer'").await;
+        assert_eq!(shop.attention().await, ["last step failed"]);
+        put_off("NULL").await;
+        assert_eq!(shop.attention().await, [""; 0]);
+        put_off("'no answer again'").await;
+        assert_eq!(shop.attention().await, [""; 0], "a new row of failures");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_delivery_that_was_not_begun_and_a_mail_nobody_took_are_listed() {
+    on_own_database(async |pool| {
+        let shop = Shop::new(pool, true).await;
+        shop.delivered().await;
+        shop.run("UPDATE subscriptions.mails SET sent_at = now()").await;
+        shop.run("UPDATE subscriptions.subscriptions SET schedule_ask_at = NULL")
+            .await;
+        let today = "(now() AT TIME ZONE 'Europe/Warsaw')::date";
+        for (next, state, listed) in [(0, "active", false), (-1, "active", true), (-1, "paused", false)] {
+            shop.run(format!(
+                "UPDATE subscriptions.subscriptions SET next_delivery = {today} + {next}, state = '{state}'"
+            ))
+            .await;
+            let words: &[&str] = if listed { &["delivery not begun"] } else { &[] };
+            assert_eq!(shop.attention().await, words, "{next} {state}");
+        }
+        shop.run("UPDATE subscriptions.subscriptions SET state = 'active'")
+            .await;
+        shop.run("UPDATE subscriptions.periods SET closed_at = NULL").await;
+        assert_eq!(shop.attention().await, [""; 0], "it was begun");
+
+        // Without the shop's address no mail is tried, so none has an error.
+        shop.run(
+            "UPDATE subscriptions.mails SET sent_at = NULL, created_at = now() - interval '61 minutes', \
+             next_at = now() - interval '61 minutes'",
+        )
+        .await;
+        assert_eq!(
+            shop.attention().await,
+            [""; 0],
+            "it is no longer true and would be dropped"
+        );
+        shop.run("UPDATE subscriptions.subscriptions SET state_since = m.created_at FROM subscriptions.mails m")
+            .await;
+        assert_eq!(shop.attention().await, ["mail not sent"]);
+        assert_eq!(panel(&shop, SUBSCRIPTIONS, None).await.note, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_list_says_that_no_mail_can_go_out() {
+    on_own_database(async |pool| {
+        let shop = Shop::new(pool, false).await;
+        let note = panel(&shop, SUBSCRIPTIONS, None).await.note;
+        assert!(note.is_some_and(|n| n.contains("SUBSCRIPTIONS_SHOP_BASE_URL")));
     })
     .await;
 }

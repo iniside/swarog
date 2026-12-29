@@ -16,6 +16,8 @@ const PRODUCT_RATIONALE: &str = "a bound parameter compared with the stored offe
 
 const DELIVERY_RATIONALE: &str = "subscriptions::starting::can_be_a_delivery admits only 1..=storeapi::MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens and the op answers anything else as no such delivery method before store is asked; stored only after store told a price for it";
 
+const PRICED_DELIVERY_RATIONALE: &str = "subscriptions::starting::can_be_a_delivery admits only 1..=storeapi::MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens and the op answers anything else as no such delivery method before store is asked; it is only asked a price for and never stored";
+
 const ADDRESS_RATIONALE: &str = "compared with the ids of the caller's address book as shipping answers it: anything else is refused as no such address, so only an id shipping holds is ever stored";
 
 const METHOD_RATIONALE: &str = "a lookup at payments, which knows a method only by its uuid: the op goes on only when a kept method of the caller has this id, so only an id payments holds is ever stored";
@@ -58,6 +60,12 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         change("address_id", ADDRESS_RATIONALE),
         change("method_id", METHOD_RATIONALE),
         change("next_day", NEXT_DAY_RATIONALE),
+        id_of("subscriptions.keptPrice"),
+        row(
+            "subscriptions.keptPrice",
+            "delivery_method",
+            opaque(PRICED_DELIVERY_RATIONALE),
+        ),
         id_of("subscriptions.skipDelivery"),
         id_of("subscriptions.pauseSubscription"),
         id_of("subscriptions.resumeSubscription"),

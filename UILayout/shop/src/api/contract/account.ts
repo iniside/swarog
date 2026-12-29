@@ -80,7 +80,7 @@ export interface LoyaltyAccount {
   history: Movement[];
 }
 
-export type SubscriptionState = 'active' | 'paused' | 'cancelled';
+export type SubscriptionState = 'starting' | 'active' | 'paused' | 'ended';
 
 export interface Subscription {
   id: string;
@@ -92,7 +92,14 @@ export interface Subscription {
   unit_price: number;
   state: SubscriptionState;
   started_at: number;
-  skipped?: number;
+  /** The next delivery is passed over; its day stays, and the skip can be taken back until then. */
+  skip_next?: boolean;
+  /** What is in the way of the next delivery, in a word of `subscriptions`. */
+  obstacle?: string;
+  /** The card is being charged for the next delivery. */
+  charging?: boolean;
+  /** Until when an ended one can be taken up again. */
+  take_up_until?: number;
 }
 
 export interface SavedCard {
@@ -167,7 +174,7 @@ export interface AccountApi {
   loyalty(customer_id: string): Promise<LoyaltyAccount>;
   subscriptions(customer_id: string): Promise<Subscription[]>;
   startSubscription(customer_id: string, input: { product_id: string; interval_months: number }): Promise<Subscription>;
-  updateSubscription(customer_id: string, id: string, patch: Partial<Pick<Subscription, 'interval_months' | 'state' | 'next_at' | 'skipped' | 'quantity'>>): Promise<Subscription>;
+  updateSubscription(customer_id: string, id: string, patch: Partial<Pick<Subscription, 'interval_months' | 'state' | 'next_at' | 'skip_next' | 'quantity' | 'obstacle' | 'charging' | 'take_up_until'>>): Promise<Subscription>;
   savedCards(customer_id: string): Promise<SavedCard[]>;
   /** What the provider's page would do: the card typed there is saved. */
   saveCard(customer_id: string): Promise<SavedCard>;

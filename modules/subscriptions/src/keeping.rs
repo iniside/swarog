@@ -5,18 +5,22 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity, Status};
 use serde::Deserialize;
 use subscriptionsapi::{
-    Keeping, KeptSubscription, SubscriptionChange, SubscriptionState, CHANGED_MEANWHILE, CHARGE_ON_ITS_WAY,
-    DAY_NOT_POSSIBLE, DELIVERY_PASSED, HAS_ENDED, IS_PAUSED, MAX_DAYS_TO_NEXT, MAX_SUBSCRIPTIONS_PER_PERSON,
-    METHOD_UNUSABLE, NOT_OFFERED, NO_SUCH_SUBSCRIPTION, RHYTHM_MONTHS, STILL_STARTING, TAKE_UP_DAYS,
+    DeliveryPrice, Keeping, KeptSubscription, SubscriptionChange, SubscriptionState, CHANGED_MEANWHILE,
+    CHARGE_ON_ITS_WAY, DAY_NOT_POSSIBLE, DELIVERY_PASSED, HAS_ENDED, IS_PAUSED, MAX_DAYS_TO_NEXT,
+    MAX_SUBSCRIPTIONS_PER_PERSON, METHOD_UNUSABLE, NOT_OFFERED, NO_SUCH_SUBSCRIPTION, RHYTHM_MONTHS, STILL_STARTING,
+    TAKE_UP_DAYS,
 };
 
 use crate::service::{internal, Service};
-use crate::starting::{caller, check_ids, check_quantity, conflict, refused, too_many, DAYS_AHEAD};
+use crate::starting::{caller, check_ids, check_quantity, conflict, refused, shown_price, too_many, DAYS_AHEAD};
 
-const LIST_SQL: &str = "SELECT subscriptions.subscriptions_of($1, $2, $3, $4)::text";
-const CHANGE_SQL: &str = "SELECT subscriptions.change_kept($1, $2, $3, $4::jsonb, $5, $6, $7)::text";
-const SKIP_SQL: &str = "SELECT subscriptions.skip_delivery($1, $2, $3, $4, $5, $6)::text";
-const STATE_SQL: &str = "SELECT subscriptions.set_state_and_tell($1, $2, $3, $4, $5, $6)::text";
+const LIST_SQL: &str = "SELECT subscriptions.subscriptions_shown($1, $2, $3, $4)::text";
+const CHANGE_SQL: &str =
+    "SELECT subscriptions.answer_shown(subscriptions.change_kept($1, $2, $3, $4::jsonb, $5, $6, $7), $5)::text";
+const SKIP_SQL: &str =
+    "SELECT subscriptions.answer_shown(subscriptions.skip_delivery($1, $2, $3, $4, $5, $6), $5)::text";
+const STATE_SQL: &str =
+    "SELECT subscriptions.answer_shown(subscriptions.set_state_and_tell($1, $2, $3, $4, $5, $6), $4)::text";
 const BY_OPERATOR_SQL: &str = "SELECT subscriptions.set_state_by_operator($1, $2, $3, $4, $5, $6, $7, $8)::text";
 
 /// No version of a row, so a change that names it changes nothing.
@@ -280,6 +284,23 @@ impl Keeping for Service {
             .await
             .map_err(internal)?;
         answered(&answer)
+    }
+
+    async fn kept_price(
+        &self,
+        identity: Identity,
+        subscription_id: String,
+        quantity: i64,
+        delivery_method: String,
+    ) -> Result<DeliveryPrice, Error> {
+        let user = caller(&identity)?;
+        check_quantity(quantity)?;
+        let kept = self.kept(user, Some(askable(&subscription_id)?)).await?.pop();
+        let now = kept.ok_or_else(no_such)?.subscription;
+        let price = self
+            .price(&now.product_id, now.discount_percent, quantity, &delivery_method)
+            .await?;
+        Ok(shown_price(price, now.discount_percent))
     }
 
     async fn skip_delivery(

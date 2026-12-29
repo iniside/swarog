@@ -33,13 +33,18 @@ const TABS: [(&str, &str); 6] = [
 const LIST_NOTE: &str = "Most of what needs attention is tried again by itself, and the customer is mailed. Open a \
                          subscription to see its deliveries, orders and mails, and to pause, end or resume it.";
 
+const NO_MAILS: &str =
+    "SUBSCRIPTIONS_SHOP_BASE_URL is not set, so no mail about a subscription goes out and nothing after a \
+                        first delivery is charged.";
+
 const COUNTS_SQL: &str = "\
-SELECT (SELECT count(DISTINCT a.subscription_id) FROM subscriptions.needs_attention() a), \
+SELECT (SELECT count(DISTINCT a.subscription_id) FROM subscriptions.what_needs_attention() a), \
        count(*) FILTER (WHERE state = 'active'), count(*) FILTER (WHERE state = 'paused'), \
        count(*) FILTER (WHERE state = 'ended'), count(*) FILTER (WHERE state = 'starting'), count(*) \
   FROM subscriptions.subscriptions";
 
-const ATTENTION_COUNT_SQL: &str = "SELECT count(DISTINCT a.subscription_id) FROM subscriptions.needs_attention() a";
+const ATTENTION_COUNT_SQL: &str =
+    "SELECT count(DISTINCT a.subscription_id) FROM subscriptions.what_needs_attention() a";
 
 /// The subscriptions `$which` picks by `$6`, the latest first: at most `$5` after the one `$4`, found by `$3`.
 macro_rules! select_subscriptions {
@@ -52,7 +57,7 @@ macro_rules! select_subscriptions {
                     (SELECT COALESCE(jsonb_agg(jsonb_build_object('reason', a.reason, 'detail', a.detail, \
                             'since', to_char(a.since AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')) \
                             ORDER BY a.since, a.reason), '[]')::text \
-                       FROM subscriptions.needs_attention() a WHERE a.subscription_id = s.id) AS attention \
+                       FROM subscriptions.what_needs_attention() a WHERE a.subscription_id = s.id) AS attention \
                FROM (SELECT s.id FROM subscriptions.subscriptions s WHERE ",
             $which,
             " AND ($3::text IS NULL OR s.id IN ( \
@@ -68,7 +73,7 @@ macro_rules! select_subscriptions {
 }
 
 const WITH_ATTENTION_SQL: &str = select_subscriptions!(
-    "$6::text IS NULL AND s.id IN (SELECT a.subscription_id FROM subscriptions.needs_attention() a)"
+    "$6::text IS NULL AND s.id IN (SELECT a.subscription_id FROM subscriptions.what_needs_attention() a)"
 );
 const IN_STATE_SQL: &str = select_subscriptions!("s.state = $6");
 const ALL_SQL: &str = select_subscriptions!("$6::text IS NULL");
@@ -90,7 +95,7 @@ struct Stored {
     attention: String,
 }
 
-/// Why a subscription needs somebody to look, in a word of `needs_attention`.
+/// Why a subscription needs somebody to look, in a word of `what_needs_attention`.
 #[derive(Deserialize)]
 pub(super) struct Attention {
     reason: String,
@@ -149,10 +154,16 @@ pub(super) fn reason_words(reason: &str) -> Option<(&'static str, Tone, &'static
             "The payments module does not take the last change of this subscription. It is told again by itself, at least once \
              an hour.",
         ),
+        "overdue" => (
+            "delivery not begun",
+            Tone::Err,
+            "The day of the next delivery has passed and the delivery was not begun. See whether the payments module runs and \
+             what it says of the schedule.",
+        ),
         "step_failed" => (
             "last step failed",
             Tone::Warn,
-            "The last step of the open delivery failed. It is repeated by itself.",
+            "The steps of the open delivery have failed for more than an hour. They are repeated by themselves.",
         ),
         "order_stands" => (
             "order not settled",
@@ -579,7 +590,9 @@ impl SubscriptionsAdmin {
             selectable: false,
         };
         let mut body = PanelBody::new(Primitive::WorkQueue(queue));
-        body.note = note;
+        let no_mails = self.svc.shop.is_none().then(|| NO_MAILS.to_owned());
+        let notes: Vec<String> = no_mails.into_iter().chain(note).collect();
+        body.note = (!notes.is_empty()).then(|| notes.join(" "));
         body.foot = Some(LIST_NOTE.to_owned());
         Ok(body)
     }

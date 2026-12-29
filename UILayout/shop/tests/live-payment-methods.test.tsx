@@ -14,6 +14,7 @@ const visa = (id = 'm1', extra: object = {}) => ({ id, brand: 'visa', last_four:
 interface Server {
   /** Who the refresh cookie signs in; empty is nobody. */
   user: string;
+  guest?: boolean;
   armed: boolean | number;
   methods: object[] | number;
   version: string;
@@ -51,6 +52,7 @@ function serve(extra: Partial<Server> = {}) {
     }
     if (url === '/accounts/session/login') server.user = 'ann';
     if (url.startsWith('/accounts/session/')) return server.user ? json({ user_id: server.user, token: `t-${server.user}`, access_expires_in_secs: 900 }) : refuseAt(url, 401);
+    if (url === '/accounts/me') return json({ identities: [{ provider: server.guest ? 'guest' : 'password', subject: 'ann@example.com' }] });
     if (url === '/payments/provider') return typeof server.armed === 'number' ? refuse(server.armed) : json({ armed: server.armed });
     if (url.startsWith('/payments/consents/')) {
       const language = url.split('/').at(-1);
@@ -222,6 +224,16 @@ describe('adding a card', () => {
     expect(left).not.toHaveBeenCalled();
   });
 
+  it('a guest without an email is told to create an account, not sent to a profile', async () => {
+    serve({ guest: true, startRefused: [403, 'email_not_verified: verify'] });
+    await open();
+    await screen.findByRole('button', { name: 'Add a card' });
+    await agreeAndGo();
+    expect((await screen.findByRole('alert')).textContent).toContain('A guest cannot save a card');
+    expect(screen.getByRole('link', { name: 'Create an account' }).getAttribute('href')).toBe('#/register');
+    expect(screen.queryByRole('link', { name: 'Go to your profile' })).toBeNull();
+  });
+
   it('an address that is no page is not followed', async () => {
     serve({ url: 'javascript:alert(1)' });
     await open();
@@ -361,6 +373,16 @@ describe('removing a card', () => {
       await press('Cancel');
     }
     expect(server.calls.filter(({ method }) => method === 'DELETE')).toEqual([]);
+  });
+
+  it('the news that a card is saved goes with the card', async () => {
+    serve({ methods: [visa()], saving: [{ state: 'saved', method: visa() }] });
+    await open(`/?payment_saving=${SAVING}${PAGE}`);
+    await screen.findByText('Your card is saved');
+    await press('Remove Visa ending in 1881');
+    await confirm();
+    await screen.findByText('The card is removed.');
+    expect(screen.queryByText('Your card is saved')).toBeNull();
   });
 
   it('a lost answer is settled by the list, and a refusal keeps the card', async () => {

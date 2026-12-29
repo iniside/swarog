@@ -218,7 +218,7 @@ Features the backend does not have yet are marked **Planned** in the event strea
 | `/account/orders/:id/return` | Return request: guided conversation or classic form |
 | `/account/returns/:id` | Refund status |
 | `/account/loyalty` | Points: to use, waiting, the levels with their rates, the history |
-| `/account/subscriptions` | Subscriptions (care oil, sharpening) |
+| `/account/subscriptions` | Subscriptions (care oil): starting, active, paused, ended, a charge on its way, what is in the way of a delivery, and the changes with the new total or day before each |
 | `/account/payment-methods` | Saved cards: add after the consent, remove with the warning about repeated payments |
 | `/account/alerts` | Back-in-stock, price-drop and drop-waitlist alerts |
 | `/account/gift-cards` | Gift cards: balance, buy, send on a date |

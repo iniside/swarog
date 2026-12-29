@@ -39,7 +39,7 @@ fn only_the_text_is_told_without_a_sign_in_and_every_call_can_be_repeated() {
 #[test]
 fn only_the_person_manages_and_every_call_can_be_repeated() {
     let ops = keeping_rpc::describe().ops;
-    assert_eq!(ops.len(), 6);
+    assert_eq!(ops.len(), 7);
     for op in ops {
         assert!(op.path.starts_with("/subscriptions/mine"), "{}", op.path);
         assert_eq!(op.auth, AuthReq::User, "{}", op.method);
@@ -47,6 +47,20 @@ fn only_the_person_manages_and_every_call_can_be_repeated() {
     for op in keeping_rpc::wire_ops() {
         assert_eq!(op.retry_mode, RetryMode::OnceAfterReconnect, "{}", op.method);
     }
+}
+
+/// An older process leaves both out: its total is not known to hold, and no day is offered.
+#[test]
+fn a_subscription_of_an_older_process_is_read() {
+    let kept = json!({
+        "subscription": {"id": "s", "state": "active", "product_id": "p", "quantity": 1, "rhythm_months": 1,
+            "discount_percent": 10, "delivery_method": "courier", "told_total": 100, "currency": "PLN"},
+        "version": 1, "created_at": "", "state_since": "", "next_number": 2, "next_skipped": false, "skipped": 0,
+        "rhythm_days": [],
+    });
+    let kept: KeptSubscription = serde_json::from_value(kept).unwrap();
+    assert_eq!((kept.told_total_holds, kept.nearest_day), (false, None));
+    assert_eq!((kept.take_up_until_day, kept.next_try_day), (None, None));
 }
 
 /// The change goes to the database as it is written here, where a `null` would empty a wish.

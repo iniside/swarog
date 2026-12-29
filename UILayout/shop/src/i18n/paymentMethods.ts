@@ -48,6 +48,7 @@ const en = {
   limited: 'Too many attempts. Wait a moment and try again.',
   unavailable: 'The service did not answer. Nothing was saved. Try again.',
   toProfile: 'Go to your profile',
+  toRegister: 'Create an account',
 
   asking: 'Checking with the payment provider whether your card is saved…',
   saved: 'Your card is saved',
@@ -121,6 +122,7 @@ const pl: typeof en = {
   limited: 'Za dużo prób. Poczekaj chwilę i spróbuj ponownie.',
   unavailable: 'Usługa nie odpowiedziała. Nic nie zostało zapisane. Spróbuj ponownie.',
   toProfile: 'Przejdź do profilu',
+  toRegister: 'Załóż konto',
 
   asking: 'Sprawdzamy u operatora płatności, czy karta jest zapisana…',
   saved: 'Karta jest zapisana',

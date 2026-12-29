@@ -1,5 +1,4 @@
 /** The customer's open alerts, under the account. */
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { Panel } from '@kovan/ds/components/Account';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
@@ -13,9 +12,9 @@ import { TargetForm, useAlertPresses, useTarget, VerifyAddress } from './AlertPa
 import { useAlerts } from './alerts';
 import type { Alert, AlertKind, MyAlerts } from './alerts';
 import { alertText } from './alertText';
-import { familyCards, getFamily, MAX_CARD_PRODUCTS } from './catalog';
-import type { LiveCard, LiveFamily, LiveOption } from './catalog';
-import { localized } from './family';
+import type { LiveOption } from './catalog';
+import { detailOf, nameOf, useNames } from './useNames';
+import type { Named } from './useNames';
 
 export function AlertsPage() {
   // Under the account's frame, which mounts anew for each user.
@@ -41,50 +40,10 @@ export function AlertsPage() {
   );
 }
 
-interface Named {
-  /** Absent for an id the shop answered nothing about. */
-  card?: LiveCard;
-  /** Absent when the product is off sale. */
-  variant?: LiveOption;
-  family?: LiveFamily;
-}
-
-/** The names of what is watched; a family of several variants is read too, for the words of its variants. */
-function useNames(items: Alert[]) {
-  const [named, setNamed] = useState<Record<string, Named>>({});
-  const [failed, setFailed] = useState(false);
-  const [turn, setTurn] = useState(0);
-  const asked = [...new Set(items.map((alert) => alert.productId))].slice(0, MAX_CARD_PRODUCTS);
-  const missing = asked.some((id) => !named[id]);
-  useEffect(() => {
-    if (!missing) return;
-    let live = true;
-    setFailed(false);
-    void (async () => {
-      const cards = await familyCards(asked);
-      const found: Record<string, Named> = {};
-      await Promise.all(
-        cards.map(async ({ card, productIds }) => {
-          const family = card.variants.length > 1 ? await getFamily(card.id).catch(() => undefined) : undefined;
-          for (const id of asked.filter((one) => productIds.some((other) => other.toLowerCase() === one.toLowerCase()))) {
-            found[id] = { card, family, variant: card.variants.find((v) => v.id.toLowerCase() === id.toLowerCase()) };
-          }
-        }),
-      );
-      for (const id of asked) found[id] ??= {};
-      if (live) setNamed(found);
-    })().catch(() => live && setFailed(true));
-    return () => {
-      live = false;
-    };
-  }, [missing, turn]);
-  return { named, failed: missing && failed, retry: () => setTurn((n) => n + 1) };
-}
-
 function Lists({ user, alerts }: { user: string; alerts: MyAlerts }) {
   const x = useText(alertText);
   const { t } = useI18n();
-  const { named, failed, retry } = useNames(alerts.items);
+  const { named, failed, retry } = useNames(alerts.items.map((alert) => alert.productId));
   if (alerts.items.length === 0) {
     return (
       <Empty
@@ -132,11 +91,8 @@ function Lists({ user, alerts }: { user: string; alerts: MyAlerts }) {
 function Row({ alert, named, alerts }: { alert: Alert; named?: Named; alerts: MyAlerts }) {
   const x = useText(alertText);
   const { t, lang, moneyIn } = useI18n();
-  const name = (named?.card && localized(named.card.names, lang, named.card.name)) || x.unnamed;
-  const detail = named?.family?.variants
-    .find((v) => v.id === named.variant?.id)
-    ?.axes.map((a) => localized(a.valueLabel, lang, a.value))
-    .join(' · ');
+  const name = nameOf(named, lang) || x.unnamed;
+  const detail = detailOf(named, lang);
   const variant = named?.variant;
   const presses = useAlertPresses(alerts, name);
   const off = variant && percentOff(variant.price, variant.lowestPrice);

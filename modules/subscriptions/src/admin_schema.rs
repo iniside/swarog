@@ -5,8 +5,10 @@
 //!   days to take an ended one up again. `state_by` names the operator until the next change of the state.
 //! - `operator_changes` has one row per change with why it was made, under the `version` the change gave. The reason is free text
 //!   and can tell of the customer, so it is emptied with the account.
-//! - `needs_attention` has one row per subscription and reason. The reasons are the obstacles, `starting`, `clock`
-//!   (`payments` was not told), `step_failed`, `order_stands`, `mail_waits`, and `paused_` with the reason of the shop's own pause.
+//! - `what_needs_attention` has one row per subscription and reason. The reasons are the obstacles, `starting`, `clock`
+//!   (`payments` was not told), `overdue` (the day passed and no period was opened), `step_failed`, `order_stands`, `mail_waits`,
+//!   and `paused_` with the reason of the shop's own pause.
+//! - `failing_steps` has since when the steps of a period fail. It counts only while the period has a `last_error`.
 
 use lifecycle::Ddl;
 
@@ -19,6 +21,13 @@ CREATE TABLE IF NOT EXISTS subscriptions.operator_changes (
 	reason          text        NOT NULL,
 	made_at         timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT operator_changes_pkey PRIMARY KEY (subscription_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions.failing_steps (
+	subscription_id text        NOT NULL,
+	number          bigint      NOT NULL,
+	since           timestamptz NOT NULL,
+	CONSTRAINT failing_steps_pkey PRIMARY KEY (subscription_id, number)
 );
 "#;
 
@@ -58,8 +67,25 @@ CREATE OR REPLACE FUNCTION subscriptions.forget_reasons(p_user text) RETURNS voi
 	 WHERE subscription_id IN (SELECT id FROM subscriptions.subscriptions WHERE user_id = p_user)
 $$;
 
+-- `put_off_and_follow`, which also keeps since when the steps of the period fail.
+CREATE OR REPLACE FUNCTION subscriptions.put_off_and_note(
+	p_id text, p_number bigint, p_lease timestamptz, p_after interval, p_obstacle text, p_error text
+) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_first boolean := p_error IS NOT NULL AND EXISTS (
+		SELECT 1 FROM subscriptions.periods
+		 WHERE (subscription_id, number) = (p_id, p_number) AND leased_until = p_lease AND last_error IS NULL);
+BEGIN
+	PERFORM subscriptions.put_off_and_follow(p_id, p_number, p_lease, p_after, p_obstacle, p_error);
+	IF v_first THEN
+		INSERT INTO subscriptions.failing_steps (subscription_id, number, since) VALUES (p_id, p_number, now())
+		ON CONFLICT ON CONSTRAINT failing_steps_pkey DO UPDATE SET since = EXCLUDED.since;
+	END IF;
+END
+$$;
+
 -- A single SELECT, so that a condition on the subscription reaches the indexes.
-CREATE OR REPLACE FUNCTION subscriptions.needs_attention()
+CREATE OR REPLACE FUNCTION subscriptions.what_needs_attention()
 RETURNS TABLE (subscription_id text, reason text, since timestamptz, detail text) LANGUAGE sql STABLE AS $$
 	SELECT s.id, 'starting', s.created_at, s.last_error FROM subscriptions.subscriptions s
 	 WHERE s.schedule_ask_at IS NOT NULL AND s.state = 'starting' AND s.created_at < now() - interval '10 minutes'
@@ -75,8 +101,16 @@ RETURNS TABLE (subscription_id text, reason text, since timestamptz, detail text
 	 WHERE p.closed_at IS NULL AND (p.state = 'open' OR p.obstacle = 'customer_needed') AND p.obstacle IS NOT NULL
 	   AND s.state = 'active' AND p.obstacle IS DISTINCT FROM s.obstacle
 	UNION ALL
-	SELECT p.subscription_id, 'step_failed', NULL, p.last_error FROM subscriptions.periods p
+	SELECT s.id, 'overdue', (s.next_delivery + 1)::timestamp AT TIME ZONE 'UTC', NULL FROM subscriptions.subscriptions s
+	 WHERE s.state = 'active' AND s.next_delivery <= (now() AT TIME ZONE 'UTC')::date
+	   AND s.next_delivery < subscriptions.today_of(s.id)
+	   AND NOT EXISTS (SELECT 1 FROM subscriptions.periods p WHERE p.subscription_id = s.id AND p.closed_at IS NULL)
+	UNION ALL
+	SELECT p.subscription_id, 'step_failed', coalesce(f.since, p.opened_at), p.last_error
+	  FROM subscriptions.periods p
+	  LEFT JOIN subscriptions.failing_steps f ON (f.subscription_id, f.number) = (p.subscription_id, p.number)
 	 WHERE p.closed_at IS NULL AND p.last_error IS NOT NULL
+	   AND coalesce(f.since, p.opened_at) < now() - interval '1 hour'
 	UNION ALL
 	SELECT p.subscription_id, 'order_stands', o.created_at, o.order_id
 	  FROM subscriptions.periods p
@@ -84,8 +118,10 @@ RETURNS TABLE (subscription_id text, reason text, since timestamptz, detail text
 	 WHERE p.closed_at IS NULL AND p.state = 'charging' AND p.obstacle IS DISTINCT FROM 'customer_needed'
 	   AND o.ended_at IS NULL AND o.created_at < now() - interval '1 day'
 	UNION ALL
-	SELECT m.subscription_id, 'mail_waits', min(m.created_at), min(m.last_error) FROM subscriptions.mails m
-	 WHERE m.sent_at IS NULL AND m.dropped_at IS NULL AND m.last_error IS NOT NULL AND m.created_at < now() - interval '1 hour'
+	SELECT m.subscription_id, 'mail_waits', min(m.created_at), coalesce(min(m.last_error), 'nobody took it')
+	  FROM subscriptions.mails m
+	 WHERE m.sent_at IS NULL AND m.dropped_at IS NULL AND m.created_at < now() - interval '1 hour'
+	   AND (m.last_error IS NOT NULL OR (m.next_at < now() - interval '1 hour' AND subscriptions.mail_is_true(m)))
 	 GROUP BY m.subscription_id
 	UNION ALL
 	SELECT s.id, 'paused_' || s.state_reason, s.state_since, NULL FROM subscriptions.subscriptions s
@@ -107,6 +143,10 @@ pub(crate) fn with_admin(ddl: Ddl) -> Ddl {
         .index(
             "subscriptions.subscriptions_paused_idx",
             "CREATE INDEX subscriptions_paused_idx ON subscriptions.subscriptions (state_since) WHERE state = 'paused'",
+        )
+        .index(
+            "subscriptions.subscriptions_next_idx",
+            "CREATE INDEX subscriptions_next_idx ON subscriptions.subscriptions (next_delivery) WHERE state = 'active'",
         )
         .sql(FUNCTIONS_DDL)
 }

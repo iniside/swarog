@@ -143,7 +143,7 @@ function NextDelivery({ customerId }: { customerId: string }) {
     <TileLink to="/account/subscriptions">
       <StateView state={state} reload={loaded.reload} skeleton={<TileSkeleton label={x.loading} />}>
         {(subs) => {
-          const next = subs.filter((sub) => sub.state === 'active').sort((a, b) => a.next_at - b.next_at)[0];
+          const next = subs.filter((sub) => sub.state === 'active' && !sub.skip_next).sort((a, b) => a.next_at - b.next_at)[0];
           const found = next ? findVariantSync(next.product_id) : undefined;
           return (
             <StatTile

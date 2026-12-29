@@ -983,6 +983,21 @@ describe('the time left to pay', () => {
     expect(timer.textContent).toMatch(/^(30:0\d|29:5\d)$/);
   });
 
+  it('an order of a subscription whose card is being charged is not over, and is asked about until it is paid', async () => {
+    await ordered();
+    localStorage.removeItem('kovan-live-order');
+    Object.assign(shop.orders[0]!, { expired: true, more: { recurring: { percent: 10, list_price: 1000 } } });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await reload('/orders/o1');
+    await says('We are charging your card');
+    expect(main().getByText(/paid with your saved card/)).toBeTruthy();
+    expect(main().queryByRole('link', { name: 'Back to the cart' })).toBeNull();
+    expect(main().queryByRole('button', { name: 'Pay again' })).toBeNull();
+    shop.orders[0]!.state = 'paid';
+    await pass(10_000);
+    await says('Paid');
+  });
+
   it('over, the order is read again and leads back to the cart, which is untouched', async () => {
     await ordered();
     vi.useFakeTimers({ shouldAdvanceTime: true });

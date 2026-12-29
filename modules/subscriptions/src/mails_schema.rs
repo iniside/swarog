@@ -18,7 +18,7 @@
 //!   until it is handed over.
 //! - `mail_quota` counts the mails of the deployment's hour, which starts with its first mail. It belongs to no person.
 //! - The functions with `_and_tell` do what the one they are named after does and write the mail of it. For a turn of a period
-//!   those are `put_off_and_follow` and `end_try_and_follow` in `obstacles_schema`.
+//!   those are `put_off_and_follow` (`put_off_and_note` in `admin_schema`) and `end_try_and_follow` in `obstacles_schema`.
 
 use lifecycle::Ddl;
 

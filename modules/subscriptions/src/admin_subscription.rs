@@ -37,6 +37,8 @@ const MAX_REASON_CHARS: usize = 500;
 const LATEST: i64 = 50;
 
 const DELETED: &str = "subscriptions: the account was deleted, so its subscription cannot be changed";
+const REASON_LABEL: &str =
+    "Why, for the other operators. No personal data belongs here: no name, address or phone number";
 const REASON_HINT: &str = "Asked by phone";
 
 const PERIODS_SQL: &str = "\
@@ -211,7 +213,7 @@ fn move_form(of: &Move, version: i64) -> FormSpec {
         title: Some(format!("{} the subscription", of.label.trim_end_matches('…'))),
         modes: Vec::new(),
         reason: ReasonReq::Required,
-        reason_label: Some("Why, for the other operators".to_owned()),
+        reason_label: Some(REASON_LABEL.to_owned()),
         reason_hint: Some(REASON_HINT.to_owned()),
     }
 }

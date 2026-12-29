@@ -797,6 +797,8 @@ subscriptions.changeSubscription	subscription_id	external
 subscriptions.deliveryPrice	delivery_method	external
 subscriptions.deliveryPrice	product_id	external
 subscriptions.endSubscription	subscription_id	external
+subscriptions.keptPrice	delivery_method	external
+subscriptions.keptPrice	subscription_id	external
 subscriptions.listOffers	product_ids	external
 subscriptions.pauseSubscription	subscription_id	external
 subscriptions.resumeSubscription	subscription_id	external

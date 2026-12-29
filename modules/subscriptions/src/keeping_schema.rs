@@ -160,6 +160,45 @@ CREATE OR REPLACE FUNCTION subscriptions.subscriptions_of(
 $$;
 "#;
 
+const SHOWING_DDL: &str = r#"
+-- A kept_subscription with whether its told_total is of what it holds now, the soonest day change_kept takes, and the days of
+-- its moments in the zone of the last period. VOLATILE, so that it sees what the call that made the argument wrote.
+CREATE OR REPLACE FUNCTION subscriptions.shown_to_person(p_kept jsonb, p_days_ahead integer) RETURNS jsonb
+LANGUAGE sql VOLATILE AS $$
+	SELECT p_kept || jsonb_build_object(
+		'told_total_holds', coalesce((
+			SELECT p.charge_from IS NOT NULL AND (p.quantity, p.delivery_method) = (s.quantity, s.delivery_method)
+			  FROM subscriptions.periods p WHERE p.subscription_id = s.id AND p.told_total IS NOT NULL
+			 ORDER BY p.number DESC LIMIT 1), false),
+		'nearest_day', greatest(subscriptions.today_of(s.id) + p_days_ahead, (
+			SELECT max(p.day) + 1 FROM subscriptions.periods p
+			 WHERE p.subscription_id = s.id AND p.state NOT IN ('paused', 'ended'))),
+		'take_up_until_day', ((p_kept ->> 'take_up_until')::timestamptz AT TIME ZONE z.zone)::date,
+		'next_try_day', ((p_kept -> 'open' ->> 'next_try')::timestamptz AT TIME ZONE z.zone)::date)
+	  FROM subscriptions.subscriptions s
+	  CROSS JOIN LATERAL (SELECT zone FROM subscriptions.periods WHERE subscription_id = s.id ORDER BY number DESC LIMIT 1) z
+	 WHERE s.id = p_kept -> 'subscription' ->> 'id'
+$$;
+
+CREATE OR REPLACE FUNCTION subscriptions.answer_shown(p_answer jsonb, p_days_ahead integer) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	IF p_answer ? 'kept' THEN
+		RETURN jsonb_build_object('kept', subscriptions.shown_to_person(p_answer -> 'kept', p_days_ahead));
+	END IF;
+	RETURN p_answer;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION subscriptions.subscriptions_shown(
+	p_user text, p_id text, p_days_ahead integer, p_take_up integer
+) RETURNS jsonb LANGUAGE sql VOLATILE AS $$
+	SELECT coalesce(jsonb_agg(subscriptions.shown_to_person(k.kept, p_days_ahead) ORDER BY k.place), '[]')
+	  FROM jsonb_array_elements(subscriptions.subscriptions_of(p_user, p_id, p_days_ahead, p_take_up))
+	       WITH ORDINALITY k(kept, place)
+$$;
+"#;
+
 const CHANGING_DDL: &str = r#"
 -- The subscription of the person, held with the person's lock; a row of NULLs when they have none of that id.
 CREATE OR REPLACE FUNCTION subscriptions.hold_subscription(p_user text, p_id text) RETURNS subscriptions.subscriptions
@@ -403,5 +442,9 @@ $$;
 "#;
 
 pub(crate) fn with_keeping(ddl: Ddl) -> Ddl {
-    ddl.sql(TABLE_DDL).sql(READING_DDL).sql(CHANGING_DDL).sql(TELLING_DDL)
+    ddl.sql(TABLE_DDL)
+        .sql(READING_DDL)
+        .sql(SHOWING_DDL)
+        .sql(CHANGING_DDL)
+        .sql(TELLING_DDL)
 }

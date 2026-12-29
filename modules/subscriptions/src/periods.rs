@@ -46,7 +46,7 @@ const WITHOUT_CARD_SQL: &str = "SELECT schedule_ref, zone FROM subscriptions.per
 const TAKE_SQL: &str = "SELECT subscriptions.take_periods($1, make_interval(secs => $2))::text";
 const CLOSE_SQL: &str = "SELECT subscriptions.close_skipped_period($1)";
 const PUT_OFF_SQL: &str =
-    "SELECT subscriptions.put_off_and_follow($1, $2, $3::timestamptz, make_interval(secs => $4), $5, $6)";
+    "SELECT subscriptions.put_off_and_note($1, $2, $3::timestamptz, make_interval(secs => $4), $5, $6)";
 const TELL_SQL: &str =
     "SELECT subscriptions.tell_period($1, $2, $3::timestamptz, $4, $5, $6, $7, make_interval(secs => $8))";
 const BEGIN_SQL: &str = "SELECT subscriptions.begin_charging($1, $2, $3::timestamptz, $4)";

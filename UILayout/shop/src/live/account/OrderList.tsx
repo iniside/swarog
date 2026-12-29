@@ -86,8 +86,8 @@ export function OrderList<T extends { id: string }>({ pages, label, failed, more
   );
 }
 
-export function orderTone(order: Pick<LiveOrder, 'state' | 'payable' | 'refunding'>, late: boolean): Tone {
-  if (order.refunding) return 'info';
+export function orderTone(order: Pick<LiveOrder, 'state' | 'payable' | 'refunding' | 'charging'>, late: boolean): Tone {
+  if (order.refunding || order.charging) return 'info';
   if (order.payable || late) return 'warning';
   if (order.state === 'paid' || order.state === 'fulfilled') return 'success';
   return order.state === 'chargeback' ? 'danger' : 'neutral';

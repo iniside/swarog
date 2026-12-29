@@ -1,5 +1,5 @@
 import { useAccount } from '../../api/account';
-import type { Movement, Standing } from '../../api/contract/account';
+import type { Movement, Standing, Subscription } from '../../api/contract/account';
 import { mockControl } from '../../api/mock/control';
 import { seedLoyalty, standingOf } from '../../api/mock/seed/account';
 import { families } from '../../api/mock/seed/catalog';
@@ -15,6 +15,12 @@ const signOut = () => useSession.getState().signOut();
 const setPoints = (change: Partial<Standing> = {}, last: Movement[] = []) => {
   const { standing, history } = seedLoyalty(DEMO_CUSTOMER_ID, clock.now());
   useAccount.getState().patch(DEMO_CUSTOMER_ID, () => ({ loyalty: { standing: standingOf({ ...standing, ...change }), history: [...last, ...history] } }));
+};
+
+/** The first subscription of the demo customer, changed. */
+const setSubscription = (change: Partial<Subscription>) => {
+  signIn();
+  useAccount.getState().patch(DEMO_CUSTOMER_ID, ({ subscriptions: [first, ...rest] }) => ({ subscriptions: first ? [{ ...first, ...change }, ...rest] : rest }));
 };
 
 const products = () => families.filter((f) => f.kind === 'product');
@@ -64,6 +70,13 @@ export const accountStates: DemoState[] = [
     mockControl.fault = 'empty';
   }),
   state('account-subscriptions', 'Subscriptions', 'Subskrypcje', '/account/subscriptions'),
+  state('account-subscriptions-starting', 'Subscriptions: one is starting', 'Subskrypcje: jedna się uruchamia', '/account/subscriptions', () => setSubscription({ state: 'starting' })),
+  state('account-subscriptions-charging', 'Subscriptions: the card is being charged', 'Subskrypcje: trwa opłata', '/account/subscriptions', () => setSubscription({ charging: true })),
+  state('account-subscriptions-declined', 'Subscriptions: the card was declined', 'Subskrypcje: karta odrzucona', '/account/subscriptions', () => setSubscription({ obstacle: 'charge_declined' })),
+  state('account-subscriptions-card', 'Subscriptions: the card cannot be charged', 'Subskrypcje: karta nieważna', '/account/subscriptions', () => setSubscription({ obstacle: 'method_unusable' })),
+  state('account-subscriptions-sold-out', 'Subscriptions: the product is sold out', 'Subskrypcje: brak produktu', '/account/subscriptions', () => setSubscription({ obstacle: 'out_of_stock' })),
+  state('account-subscriptions-skipped', 'Subscriptions: a delivery skipped', 'Subskrypcje: dostawa pominięta', '/account/subscriptions', () => setSubscription({ skip_next: true })),
+  state('account-subscriptions-ended', 'Subscriptions: one has ended', 'Subskrypcje: jedna zakończona', '/account/subscriptions', () => setSubscription({ state: 'ended', take_up_until: clock.now() + 30 * 24 * 60 * 60 * 1000 })),
   state('account-subscriptions-empty', 'Subscriptions: none yet', 'Subskrypcje: brak', '/account/subscriptions', () => {
     signIn();
     mockControl.fault = 'empty';

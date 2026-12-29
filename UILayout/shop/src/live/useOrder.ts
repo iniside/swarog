@@ -43,7 +43,7 @@ export function useOrder(id: string, userId: string): OrderRead {
         // What was read before stays.
       }
       if (!live) return;
-      if (answer) waits = answer.order !== undefined && (answer.order.payable || mayStillBePaid(answer.order));
+      if (answer) waits = answer.order !== undefined && (answer.order.payable || answer.order.charging === true || mayStillBePaid(answer.order));
       const asking = waits && tries < POLL_MS.length;
       if (answer) {
         const left = answer.order?.timeLeft;

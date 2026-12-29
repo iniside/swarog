@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Pause, Play, Plus, SkipForward, X } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Button } from '@kovan/ds/components/Button';
+import { Radio } from '@kovan/ds/components/Choice';
 import { Badge, Banner, StatusPill } from '@kovan/ds/components/Feedback';
 import { Select } from '@kovan/ds/components/Field';
 import { Modal, useToast } from '@kovan/ds/components/Overlay';
@@ -16,6 +17,8 @@ import { PageHeader, RowsSkeleton, live, useAction, useCustomerId, useDay, useHo
 import { subscriptionsText } from '../../features/account/text/subscriptions';
 import { useT, useText } from '../../i18n';
 import { accountText } from '../../i18n/account';
+import { cardName, paymentMethodsText } from '../../i18n/paymentMethods';
+import { subscriptionText } from '../../i18n/subscriptions';
 import { useAsync } from '../../lib/useAsync';
 import { clock } from '../../state/clock';
 import { emit } from '../../state/hood';
@@ -42,226 +45,228 @@ function report(name: string, plain: Text, payload: Record<string, unknown>) {
   emit({ name, plain, source: 'shop', destination: 'odoo', path: ['shop', 'swarog', 'odoo'], payload, proposed: true });
 }
 
+const TONES = { starting: 'info', active: 'success', paused: 'warning', ended: 'neutral' } as const;
+/** What the courier costs in the mockup, in minor units. */
+const DELIVERY = 1500;
+
 export function Subscriptions() {
-  const x = useText(subscriptionsText);
-  const a = useText(accountText);
+  const x = useText(subscriptionText);
+  const s = useText(subscriptionsText);
   const id = useCustomerId();
   const state = useAsync(() => accountApi.subscriptions(id), [id]);
-  const current = useAccount((s) => s.records[id])?.subscriptions;
-  const view = live(state, current);
+  const view = live(state, useAccount((r) => r.records[id])?.subscriptions);
   const [starting, setStarting] = useState(false);
+  const start = (
+    <Button iconStart={<Plus aria-hidden="true" className="size-5" />} onClick={() => setStarting(true)}>
+      {s.start}
+    </Button>
+  );
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader
-        title={x.title}
-        lead={x.lead}
-        action={
-          <Button iconStart={<Plus aria-hidden="true" className="size-5" />} onClick={() => setStarting(true)}>
-            {x.start}
-          </Button>
+      <PageHeader title={x.title} lead={x.lead} action={start} />
+      <StateView state={view} reload={state.reload} skeleton={<RowsSkeleton rows={3} label={x.loading} />}>
+        {(subs) =>
+          subs.length === 0 ? (
+            <Empty title={x.emptyTitle} body={x.emptyBody} action={start} />
+          ) : (
+            <ul aria-label={x.listLabel} className="flex flex-col gap-4">
+              {[...subs].sort((a, b) => Number(a.state === 'ended') - Number(b.state === 'ended')).map((sub) => (
+                <li key={sub.id}>
+                  <SubscriptionCard sub={sub} customerId={id} />
+                </li>
+              ))}
+            </ul>
+          )
         }
-      />
-      <StateView state={view} reload={state.reload} skeleton={<RowsSkeleton rows={3} label={a.loading} />}>
-        {(subs) => <List subs={subs.filter((s) => s.state !== 'cancelled')} customerId={id} onStart={() => setStarting(true)} />}
       </StateView>
       <StartModal open={starting} onClose={() => setStarting(false)} customerId={id} />
     </div>
   );
 }
 
-function List({ subs, customerId, onStart }: { subs: Subscription[]; customerId: string; onStart: () => void }) {
-  const x = useText(subscriptionsText);
-  if (subs.length === 0) {
-    return <Empty title={x.emptyTitle} body={x.emptyBody} action={<Button onClick={onStart}>{x.start}</Button>} />;
-  }
-  return (
-    <div className="flex flex-col gap-4">
-      {subs.every((s) => s.state === 'paused') ? (
-        <Banner tone="warning" title={x.allPausedTitle}>
-          {x.allPausedBody}
-        </Banner>
-      ) : null}
-      <p className="type-small text-muted">{x.discountNote(SUBSCRIPTION_DISCOUNT)}</p>
-      <ul aria-label={x.listLabel} className="flex flex-col gap-4">
-        {subs.map((sub) => (
-          <li key={sub.id}>
-            <SubscriptionCard sub={sub} customerId={customerId} />
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+type Asking = 'contents' | 'rhythm' | 'resume' | 'end';
 
 function SubscriptionCard({ sub, customerId }: { sub: Subscription; customerId: string }) {
-  const x = useText(subscriptionsText);
-  const a = useText(accountText);
+  const x = useText(subscriptionText);
+  const p = useText(paymentMethodsText);
   const { money, pick } = useT();
   const day = useDay();
   const hood = useHoodOn();
   const toast = useToast();
   const variantName = useVariantName();
   const { busy, run } = useAction();
-  const [confirming, setConfirming] = useState(false);
+  const record = useAccount((r) => r.records[customerId]);
+  const [asking, setAsking] = useState<Asking>();
   const found = findVariantSync(sub.product_id);
   if (!found) return null;
   const { family, variant } = found;
   const name = variantName(family, variant);
-  const paused = sub.state === 'paused';
-  const service = family.kind === 'service';
-  const ref = { subscription_id: sub.id, product_id: sub.product_id };
+  const { state } = sub;
+  const card = record?.savedCards.find((one) => one.state === 'active');
+  const address = record?.addresses.find((one) => one.is_default);
 
-  const update = (key: string, patch: Partial<Subscription>, done: (next: Subscription) => void) =>
-    run(key, () => accountApi.updateSubscription(customerId, sub.id, patch), done);
-
-  const skip = () =>
-    update('skip', { next_at: addMonths(sub.next_at, sub.interval_months), skipped: (sub.skipped ?? 0) + 1 }, (next) => {
-      report('subscription.delivery_skipped', { en: 'The next recurring delivery was skipped in the ERP', pl: 'W ERP pominięto następną dostawę cykliczną' }, { ...ref, next_at: next.next_at });
-      toast({
-        title: x.skipped,
-        body: x.skippedBody(day(next.next_at)),
-        actionLabel: a.undo,
-        onAction: () => void update('skip-undo', { next_at: sub.next_at, skipped: sub.skipped ?? 0 }, () => undefined),
-      });
+  const update = (key: string, patch: Partial<Subscription>, title: string, plain: Text) =>
+    run(key, () => accountApi.updateSubscription(customerId, sub.id, patch), () => {
+      setAsking(undefined);
+      report(`subscription.${key}`, plain, { subscription_id: sub.id, product_id: sub.product_id, ...patch });
+      toast({ tone: 'success', title });
     });
-
-  const changeInterval = (months: number) =>
-    update('interval', { interval_months: months }, () => {
-      report('subscription.interval_changed', { en: 'The delivery rhythm changed on the recurring order', pl: 'Zmieniono rytm dostaw zamówienia cyklicznego' }, { ...ref, interval_months: months });
-      toast({ tone: 'success', title: x.intervalChanged, body: x.intervalChangedBody(x.every(months)) });
-    });
-
-  const pause = () =>
-    update('pause', { state: 'paused' }, () => {
-      setConfirming(false);
-      report('subscription.paused', { en: 'The recurring order was paused', pl: 'Zamówienie cykliczne wstrzymane' }, ref);
-      toast({ title: x.pausedToast, body: x.pausedToastBody });
-    });
-
-  const resume = () => {
-    const now = clock.now();
-    const next_at = sub.next_at > now ? sub.next_at : now + 3 * DAY;
-    return update('resume', { state: 'active', next_at }, () => {
-      report('subscription.resumed', { en: 'The recurring order was resumed', pl: 'Zamówienie cykliczne wznowione' }, { ...ref, next_at });
-      toast({ tone: 'success', title: x.resumedToast, body: x.resumedToastBody(day(next_at)) });
-    });
-  };
-
-  const cancel = () => {
-    const previous = sub.state;
-    return update('cancel', { state: 'cancelled' }, () => {
-      setConfirming(false);
-      report('subscription.cancelled', { en: 'The recurring order was cancelled', pl: 'Zamówienie cykliczne anulowane' }, ref);
-      toast({
-        title: x.cancelled,
-        body: x.cancelledBody(name),
-        actionLabel: a.undo,
-        ttlMs: 10000,
-        onAction: () =>
-          void update('restore', { state: previous }, () => {
-            report('subscription.restored', { en: 'The cancelled recurring order was restored', pl: 'Przywrócono anulowane zamówienie cykliczne' }, ref);
-            toast({ tone: 'success', title: x.restored });
-          }),
-      });
-    });
-  };
-
+  const skip = (skip_next: boolean) => update('delivery_skipped', { skip_next }, skip_next ? x.done.skip : x.done.unskip, { en: 'The next recurring delivery was marked in the ERP', pl: 'W ERP oznaczono następną dostawę cykliczną' });
+  const pause = () => update('paused', { state: 'paused', skip_next: false }, x.done.pause, { en: 'The recurring order was paused', pl: 'Zamówienie cykliczne wstrzymane' });
+  const changeable = (state === 'active' || state === 'paused') && !sub.charging;
+  const [title, body] = sub.obstacle === undefined ? [] : (x.obstacles[sub.obstacle] ?? x.obstacleOther);
+  const fact = (label: string, value?: string, note?: string) => (
+    <div className="flex flex-col gap-1">
+      <dt className="type-caption font-semibold uppercase text-muted">{label}</dt>
+      <dd className="font-semibold">{value}</dd>
+      {note && <dd className="type-small text-muted">{note}</dd>}
+    </div>
+  );
+  const button = (label: string, onClick: () => void, variant: 'secondary' | 'ghost' = 'secondary') => (
+    <Button size="sm" variant={variant} disabled={busy !== undefined} onClick={onClick}>
+      {label}
+    </Button>
+  );
   return (
-    <article aria-labelledby={`sub-${sub.id}`} className="flex flex-col gap-5 rounded-skin border-skin border-line bg-surface p-5 transition motion-cool md:flex-row md:p-6">
+    <article aria-label={name} className="flex flex-col gap-5 rounded-skin border-skin border-line bg-surface p-5 md:flex-row md:p-6">
       <div className="w-24 shrink-0 md:w-32">
         <ImageSlot shape={family.shape} alt={pick(family.name)} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
-            <h2 id={`sub-${sub.id}`} className="type-title">
-              {name}
-            </h2>
-            <p className="type-small text-muted">{x.quantity(sub.quantity)}</p>
+            <h2 className="type-title">{name}</h2>
+            <p className="text-muted">{x.contents(sub.quantity, x.every(sub.interval_months))}</p>
+            <Badge tone="accent">{x.discount(SUBSCRIPTION_DISCOUNT)}</Badge>
           </div>
-          <StatusPill tone={paused ? 'warning' : 'success'} label={paused ? x.paused : x.active} />
+          <StatusPill tone={TONES[state]} label={x.states[state]} />
         </div>
-        <HoodMarker on={hood} label={x.hoodSubscriptions}>
-          <dl className="grid gap-4 sm:grid-cols-3">
-            <div className="flex flex-col gap-1">
-              <dt className="type-caption font-semibold uppercase text-muted">{service ? x.nextCollection : x.nextDelivery}</dt>
-              <dd className={paused ? 'text-muted' : 'font-semibold'}>{paused ? x.pausedNote : day(sub.next_at)}</dd>
-              {sub.skipped ? <dd className="type-caption text-muted">{x.skippedNote(sub.skipped)}</dd> : null}
-            </div>
-            <div className="flex flex-col gap-1">
-              <dt className="type-caption font-semibold uppercase text-muted">{x.perDelivery}</dt>
-              <dd className="flex flex-wrap items-center gap-2">
-                <span className="type-title tabular-nums">{money(sub.unit_price * sub.quantity)}</span>
-                <Badge tone="accent">{x.discount(SUBSCRIPTION_DISCOUNT)}</Badge>
-              </dd>
-              <dd className="type-caption text-muted">
-                <span className="sr-only">{x.regular}: </span>
-                <span className="line-through">{money(variant.price * sub.quantity)}</span>
-              </dd>
-            </div>
-            <div className="flex flex-col gap-1">
-              <Select
-                label={x.interval}
-                value={String(sub.interval_months)}
-                disabled={busy !== undefined}
-                onChange={(event) => void changeInterval(Number(event.target.value))}
-                options={INTERVALS.map((n) => ({ value: String(n), label: x.every(n) }))}
-              />
-            </div>
-          </dl>
-        </HoodMarker>
-        <div role="group" aria-label={x.actions(name)} className="flex flex-wrap gap-2 border-t border-line pt-4">
-          {paused ? (
-            <Button variant="primary" size="sm" loading={busy === 'resume'} iconStart={<Play aria-hidden="true" className="size-4" />} onClick={() => void resume()}>
-              {x.resume}
-            </Button>
-          ) : (
-            <>
-              <Button variant="secondary" size="sm" loading={busy === 'skip'} iconStart={<SkipForward aria-hidden="true" className="size-4" />} onClick={() => void skip()}>
-                {x.skip}
-              </Button>
-              <Button variant="secondary" size="sm" loading={busy === 'pause'} iconStart={<Pause aria-hidden="true" className="size-4" />} onClick={() => void pause()}>
-                {x.pause}
-              </Button>
-            </>
-          )}
-          <Button variant="ghost" size="sm" iconStart={<X aria-hidden="true" className="size-4" />} onClick={() => setConfirming(true)}>
-            {x.cancel}
-          </Button>
+        {state === 'starting' && <p>{x.startingBody}</p>}
+        {state === 'paused' && <p>{x.pausedBody}</p>}
+        {state === 'ended' && (
+          <p>
+            {x.endedBody} {sub.take_up_until !== undefined && x.takeUp(day(sub.take_up_until))}
+          </p>
+        )}
+        {sub.charging ? (
+          <Banner title={x.chargingTitle}>{x.chargingBody(day(sub.next_at))}</Banner>
+        ) : (
+          title && (
+            <Banner tone="warning" title={title}>
+              {body} {sub.obstacle === 'charge_declined' && `${x.nextTry(day(clock.now() + 3 * DAY))} ${x.otherCard}`}
+            </Banner>
+          )
+        )}
+        {state !== 'ended' && (
+          <HoodMarker on={hood} label="erp.recurring_order">
+            <dl className="grid gap-4 sm:grid-cols-2">
+              {fact(x.next, state === 'paused' ? x.wouldGoOn(day(sub.next_at)) : sub.skip_next ? x.skippedOn(day(sub.next_at)) : day(sub.next_at))}
+              {fact(x.perDelivery, money(sub.unit_price * sub.quantity + DELIVERY), x.totalMayChange)}
+              {fact(x.address, address ? `${address.address.line1}, ${address.address.city}` : x.addressGone)}
+              {fact(x.card, card ? cardName(p, { brand: card.brand, lastFour: card.last_four }) : x.cardGone)}
+            </dl>
+          </HoodMarker>
+        )}
+        <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+          {state === 'active' && !sub.charging && button(sub.skip_next ? x.unskip : x.skip, () => void skip(!sub.skip_next))}
+          {changeable && button(x.edit, () => setAsking('contents'))}
+          {changeable && button(x.rhythm, () => setAsking('rhythm'))}
+          {state === 'active' && button(x.pause, () => void pause())}
+          {state === 'paused' && button(x.resume, () => setAsking('resume'))}
+          {state === 'ended' && sub.take_up_until !== undefined && button(x.takeUpAgain, () => setAsking('resume'))}
+          {(state === 'active' || state === 'paused') && button(x.end, () => setAsking('end'), 'ghost')}
         </div>
       </div>
-      <Modal
-        open={confirming}
-        onClose={() => setConfirming(false)}
-        title={x.cancelTitle}
-        closeLabel={a.close}
-        footer={
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" onClick={() => setConfirming(false)}>
-              {x.cancelKeep}
-            </Button>
-            {paused ? null : (
-              <Button variant="secondary" loading={busy === 'pause'} onClick={() => void pause()}>
-                {x.cancelPauseInstead}
-              </Button>
-            )}
-            <Button variant="danger" loading={busy === 'cancel'} onClick={() => void cancel()}>
-              {x.cancelConfirm}
-            </Button>
-          </div>
-        }
-      >
-        <div className="flex flex-col gap-3">
-          <p>{x.cancelBody(name)}</p>
-          {paused ? null : <p className="type-small text-muted">{x.cancelPauseHint}</p>}
-        </div>
-      </Modal>
+      {asking && <Ask key={asking} asking={asking} sub={sub} name={name} busy={busy !== undefined} update={update} pause={pause} onClose={() => setAsking(undefined)} />}
     </article>
   );
 }
 
+interface AskProps {
+  asking: Asking;
+  sub: Subscription;
+  name: string;
+  busy: boolean;
+  update: (key: string, patch: Partial<Subscription>, title: string, plain: Text) => Promise<unknown>;
+  pause: () => Promise<unknown>;
+  onClose: () => void;
+}
+
+/** What a change asks first: the new total, the day of a rhythm, the day to go on with. */
+function Ask({ asking, sub, name, busy, update, pause, onClose }: AskProps) {
+  const x = useText(subscriptionText);
+  const p = useText(paymentMethodsText);
+  const { money } = useT();
+  const day = useDay();
+  const [quantity, setQuantity] = useState(sub.quantity);
+  const [months, setMonths] = useState(sub.interval_months);
+  const now = clock.now();
+  const nearest = now + 3 * DAY;
+  const usual = Math.max(sub.next_at, nearest);
+  const [next, setNext] = useState(usual);
+  const after = (n: number) => (n === sub.interval_months ? sub.next_at : Math.max(addMonths(sub.next_at, n - sub.interval_months), nearest));
+  const plain = { en: 'The recurring order was changed', pl: 'Zmieniono zamówienie cykliczne' };
+  const view = {
+    contents: { title: x.edit, submit: x.save, run: () => update('changed', { quantity }, x.done.change, plain) },
+    rhythm: { title: x.rhythm, submit: x.save, run: () => update('changed', { interval_months: months, next_at: after(months) }, x.done.change, plain) },
+    resume: { title: x.resumeTitle, submit: sub.state === 'ended' ? x.takeUpAgain : x.resume, run: () => update('resumed', { state: 'active', next_at: next, take_up_until: undefined }, x.done.resume, plain) },
+    end: { title: x.endTitle, submit: x.end, run: () => update('ended', { state: 'ended', skip_next: false, take_up_until: now + 30 * DAY }, x.done.end, plain) },
+  }[asking];
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={view.title}
+      closeLabel={p.close}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {p.cancel}
+          </Button>
+          {asking === 'end' && sub.state === 'active' && (
+            <Button variant="secondary" loading={busy} onClick={() => void pause()}>
+              {x.pauseInstead}
+            </Button>
+          )}
+          <Button variant={asking === 'end' ? 'danger' : 'primary'} loading={busy} onClick={() => void view.run()}>
+            {view.submit}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {asking === 'contents' && (
+          <>
+            <Select label={x.quantity} value={String(quantity)} options={Array.from({ length: 10 }, (_, at) => ({ value: String(at + 1), label: String(at + 1) }))} onChange={(event) => setQuantity(Number(event.target.value))} />
+            <p className="font-semibold" aria-live="polite">
+              {x.newTotal}: {money(sub.unit_price * quantity + DELIVERY)}
+            </p>
+            <p className="type-small text-muted">{x.newTotalParts(money(sub.unit_price * quantity), money(DELIVERY))}</p>
+            <p className="type-small text-muted">{x.holdsFrom(day(sub.next_at))}</p>
+          </>
+        )}
+        {asking === 'rhythm' && INTERVALS.map((n) => <Radio key={n} name="rhythm" label={x.every(n)} hint={x.rhythmDay(day(after(n)))} checked={n === months} onChange={() => setMonths(n)} />)}
+        {asking === 'resume' && (
+          <>
+            <p>{x.resumeBody}</p>
+            <Radio name="resume" label={x.resumeUsual(day(usual))} checked={next === usual} onChange={() => setNext(usual)} />
+            {usual > nearest && <Radio name="resume" label={x.resumeSoon(day(nearest))} checked={next !== usual} onChange={() => setNext(nearest)} />}
+          </>
+        )}
+        {asking === 'end' && (
+          <>
+            <p>{x.endBody(name)}</p>
+            {sub.state === 'active' && <p className="type-small text-muted">{x.endPauseHint}</p>}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 function StartModal({ open, onClose, customerId }: { open: boolean; onClose: () => void; customerId: string }) {
-  const x = useText(subscriptionsText);
+  const x = useText(subscriptionText);
+  const s = useText(subscriptionsText);
   const a = useText(accountText);
   const { money } = useT();
   const toast = useToast();
@@ -275,7 +280,7 @@ function StartModal({ open, onClose, customerId }: { open: boolean; onClose: () 
   const start = () =>
     run('start', () => accountApi.startSubscription(customerId, { product_id: productId, interval_months: interval }), (sub) => {
       report('subscription.started', { en: 'A recurring order was created in the ERP', pl: 'W ERP utworzono zamówienie cykliczne' }, { subscription_id: sub.id, product_id: sub.product_id, interval_months: sub.interval_months, unit_price: sub.unit_price });
-      toast({ tone: 'success', title: x.started, body: found ? x.startedBody(variantName(found.family, found.variant)) : undefined });
+      toast({ tone: 'success', title: s.started });
       onClose();
     });
 
@@ -283,7 +288,7 @@ function StartModal({ open, onClose, customerId }: { open: boolean; onClose: () 
     <Modal
       open={open}
       onClose={onClose}
-      title={x.startTitle}
+      title={s.start}
       closeLabel={a.close}
       footer={
         <div className="flex flex-wrap justify-end gap-2">
@@ -291,14 +296,14 @@ function StartModal({ open, onClose, customerId }: { open: boolean; onClose: () 
             {a.cancel}
           </Button>
           <Button loading={busy === 'start'} disabled={!found} onClick={() => void start()}>
-            {x.startConfirm}
+            {s.startConfirm}
           </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-5">
         <Select
-          label={x.startProduct}
+          label={s.startProduct}
           value={productId}
           onChange={(event) => setProductId(event.target.value)}
           options={subscribable.flatMap((item) => {
@@ -306,13 +311,13 @@ function StartModal({ open, onClose, customerId }: { open: boolean; onClose: () 
             return hit ? [{ value: item.product_id, label: variantName(hit.family, hit.variant) }] : [];
           })}
         />
-        <Select label={x.startInterval} value={String(interval)} onChange={(event) => setInterval(Number(event.target.value))} options={INTERVALS.map((n) => ({ value: String(n), label: x.every(n) }))} />
+        <Select label={x.rhythm} value={String(interval)} onChange={(event) => setInterval(Number(event.target.value))} options={INTERVALS.map((n) => ({ value: String(n), label: x.every(n) }))} />
         <div className="flex flex-col gap-1 rounded-skin border-skin border-line bg-raised p-4" aria-live="polite">
           <p className="flex flex-wrap items-center gap-2">
-            <span className="type-title tabular-nums">{x.startPrice(money(price))}</span>
+            <span className="type-title tabular-nums">{s.startPrice(money(price + DELIVERY))}</span>
             <Badge tone="accent">{x.discount(SUBSCRIPTION_DISCOUNT)}</Badge>
           </p>
-          <p className="type-small text-muted">{x.startFirst}</p>
+          <p className="type-small text-muted">{s.startFirst}</p>
         </div>
       </div>
     </Modal>

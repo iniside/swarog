@@ -14,7 +14,8 @@ const levels: PointsLevel[] = [
 export const SUBSCRIPTION_DISCOUNT = 10;
 
 export const subscribable = (() => {
-  const ids = ['care-oil', 'sharpening'];
+  // Only what is sent in a parcel: no service and no gift card.
+  const ids = ['care-oil'];
   return families.filter((f) => ids.includes(f.id)).flatMap((f) => f.variants.map((v) => ({ family_id: f.id, product_id: v.product_id })));
 })();
 
@@ -101,10 +102,9 @@ export function seedSubscriptions(customer_id: string, now: number): Subscriptio
   if (customer_id !== 'c-anna') return [];
   const oil = variantOf('care-oil', 1);
   const small = variantOf('care-oil', 0);
-  const sharp = variantOf('sharpening', 0);
   return [
     { id: 's-1', family_id: 'care-oil', product_id: oil.product_id, quantity: 1, interval_months: 3, next_at: now + 9 * DAY, unit_price: subPrice(oil.price), state: 'active', started_at: now - 200 * DAY },
-    { id: 's-2', family_id: 'sharpening', product_id: sharp.product_id, quantity: 2, interval_months: 6, next_at: now + 41 * DAY, unit_price: subPrice(sharp.price), state: 'active', started_at: now - 150 * DAY },
+    { id: 's-2', family_id: 'care-oil', product_id: small.product_id, quantity: 2, interval_months: 6, next_at: now + 41 * DAY, unit_price: subPrice(small.price), state: 'active', started_at: now - 150 * DAY },
     { id: 's-3', family_id: 'care-oil', product_id: small.product_id, quantity: 1, interval_months: 2, next_at: now + 70 * DAY, unit_price: subPrice(small.price), state: 'paused', started_at: now - 330 * DAY },
   ];
 }

@@ -211,6 +211,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "subscriptions.changeSubscription", verb: "POST", path: "/subscriptions/mine/{id}/change", auth: "user", success: 200, path_args: &[("subscription_id", "id")] },
     OpInfo { method: "subscriptions.deliveryPrice", verb: "POST", path: "/subscriptions/price", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "subscriptions.endSubscription", verb: "POST", path: "/subscriptions/mine/{id}/end", auth: "user", success: 200, path_args: &[("subscription_id", "id")] },
+    OpInfo { method: "subscriptions.keptPrice", verb: "POST", path: "/subscriptions/mine/{id}/price", auth: "user", success: 200, path_args: &[("subscription_id", "id")] },
     OpInfo { method: "subscriptions.listOffers", verb: "POST", path: "/subscriptions/offers/list", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "subscriptions.mySubscriptions", verb: "GET", path: "/subscriptions/mine", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "subscriptions.pauseSubscription", verb: "POST", path: "/subscriptions/mine/{id}/pause", auth: "user", success: 200, path_args: &[("subscription_id", "id")] },

@@ -166,6 +166,18 @@ fn asked(new: &NewSubscription) -> String {
     .to_string()
 }
 
+pub(crate) fn shown_price(price: RecurringPrice, discount_percent: i64) -> DeliveryPrice {
+    DeliveryPrice {
+        currency: price.currency,
+        discount_percent,
+        list_price: price.list_price,
+        unit_price: price.unit_price,
+        products_total: price.products_total,
+        delivery: price.delivery,
+        total: price.total,
+    }
+}
+
 /// The answer of `accounts` for somebody who may subscribe.
 fn check_contact(contact: UserContact) -> Result<(), Error> {
     match contact {
@@ -528,15 +540,7 @@ impl Subscribing for Service {
         let price = self
             .price(&offer.product_id, offer.discount_percent, quantity, &delivery_method)
             .await?;
-        Ok(DeliveryPrice {
-            currency: price.currency,
-            discount_percent: offer.discount_percent,
-            list_price: price.list_price,
-            unit_price: price.unit_price,
-            products_total: price.products_total,
-            delivery: price.delivery,
-            total: price.total,
-        })
+        Ok(shown_price(price, offer.discount_percent))
     }
 
     async fn start_subscription(

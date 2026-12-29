@@ -8,9 +8,11 @@ import { paymentMethodsText } from '../../i18n/paymentMethods';
 import type { PaymentMethodsText } from '../../i18n/paymentMethods';
 import { useAsync } from '../../lib/useAsync';
 import { leave } from '../checkout/leave';
-import { loadPaymentMethods, readConsent, startSaving } from '../paymentMethods';
+import { loadPaymentMethods, PAYMENT_METHODS_PAGE, readConsent, startSaving } from '../paymentMethods';
 import { useSaveForm } from './Form';
 import { FormDialog } from './FormDialog';
+import { useAccount } from './session';
+import { useMe } from './useMe';
 
 const AGREE = 'saving-agree';
 
@@ -24,6 +26,8 @@ const wordOf = (x: PaymentMethodsText, reason: string) => {
 export function AddMethodDialog({ userId, onClose }: { userId: string; onClose: () => void }) {
   const x = useText(paymentMethodsText);
   const { lang } = useI18n();
+  const { guestsCannotRegister } = useAccount();
+  const me = useMe(userId);
   const consent = useAsync(() => readConsent(lang), [lang]);
   /** The text that was agreed to: another language or version is asked about anew. */
   const [agreed, setAgreed] = useState<string>();
@@ -71,13 +75,21 @@ export function AddMethodDialog({ userId, onClose }: { userId: string; onClose: 
     },
   });
 
-  const word = refused && wordOf(x, refused.reason);
+  // A guest has no verified address, and a profile would not give them an account.
+  const guest = me.status === 'ready' && me.data.guest;
+  const said = refused && wordOf(x, refused.reason);
+  const word = said === 'email_not_verified' && guest ? 'guest_account' : said;
   const body = refused && (word ? x.refused[word]! : refused.status === 429 ? x.limited : refused.status === 400 || refused.status === 403 || refused.status === 404 ? x.notHere : x.unavailable);
   return (
     <FormDialog id="add-payment-method" title={x.addTitle} submit={x.goOn} form={form} busy={form.busy || leaving} ready={text !== undefined} problem={body ? { title: x.addFailed, body } : undefined} onClose={onClose}>
       {word === 'email_not_verified' && (
         <Link to="/account/profile" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
           {x.toProfile}
+        </Link>
+      )}
+      {word === 'guest_account' && !guestsCannotRegister && (
+        <Link to="/register" state={{ from: PAYMENT_METHODS_PAGE }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+          {x.toRegister}
         </Link>
       )}
       <p>{x.addLead}</p>

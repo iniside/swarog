@@ -5,7 +5,7 @@ The real-world shop sells physical goods. Six modules carry it: `store` (catalog
 customer keeps on a list and the alerts they ask for), `companies` (the companies that buy and who may buy for them) and
 `erp` (a sync with the seller's ERP). A seventh, `shop`
 (`demos/shop`), serves the built storefront app. The profile also hosts `payments`, which belongs to no product:
-[payments.md](payments.md), and `subscriptions`, where nothing can be subscribed to yet: [subscriptions.md](subscriptions.md), and `loyalty`, whose points start switched off: [loyalty.md](loyalty.md), and `giftcards`, whose cards are switched off: [giftcards.md](giftcards.md). The plan is
+[payments.md](payments.md), and `subscriptions`, which customers manage in their account and cannot start on a product's page yet: [subscriptions.md](subscriptions.md), and `loyalty`, whose points start switched off: [loyalty.md](loyalty.md), and `giftcards`, whose cards are switched off: [giftcards.md](giftcards.md). The plan is
 [2026-12-20-0750-real-world-shop-plan.md](../plans/2026-12-20-0750-real-world-shop-plan.md); the decisions it builds on
 are in [the store decisions](../design/2026-12-12-1034-store-module-decisions-summary.md). The in-game store (wallet
 currency packs, inventory items) is not built. The Stripe provider has its own page:
@@ -1498,6 +1498,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
   | Saved payment methods | `payments.providerStatus`, `payments.savingConsent`, `payments.startSaving`, `payments.saving`, `payments.myMethods`, `payments.removeMethod` |
+  | Subscriptions | `subscriptions.listOffers`, `subscriptions.mySubscriptions`, `subscriptions.keptPrice`, `subscriptions.changeSubscription`, `subscriptions.skipDelivery`, `subscriptions.pauseSubscription`, `subscriptions.resumeSubscription`, `subscriptions.endSubscription` |
   | Points | `loyalty.myPoints`, `loyalty.myHistory`, `loyalty.orderPoints` |
   | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
   | An order with a problem | `shipping.chooseOnProblem` |
@@ -1517,6 +1518,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add `shipping.searchLockers` only once every gateway and shipping process runs the release that has it: before that it answers 404.
   For the list of wishes and the alerts upgrade store and accounts first (a wishes process is not ready without both), then the wishes processes, then the gateways and `admin-svc`; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
+  Add those for subscriptions only once every gateway and subscriptions process runs the release that has `subscriptions.keptPrice`: before that the page shows no total for a change and takes none of quantity or delivery.
   Add the three for points only once every gateway knows the loyalty processes: before that they answer 404 and the page leaves the points out.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its

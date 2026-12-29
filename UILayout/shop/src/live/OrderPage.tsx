@@ -162,7 +162,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
           refunded: { body: x.refundedBody, seal: 'confirmed' as const },
           chargeback: { body: x.chargebackBody, seal: 'failed' as const },
           cancelled: { body: x.cancelledBody, seal: 'failed' as const },
-          pending: { body: x.expiredBody, seal: 'failed' as const },
+          pending: order.charging ? { body: x.chargingBody, seal: 'waiting' as const } : { body: x.expiredBody, seal: 'failed' as const },
         }[order.state];
   const shipment = useShipment(order, userId);
   useArrival(order, shipment.shipment, read.again);
@@ -182,7 +182,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
       <OrderProblem order={order} userId={userId} shipment={shipment} again={read.again} />
       {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} />}
       {order.state === 'paid' && !order.refunding && locker === 'missing' && <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={mine} kept={kept} again={read.again} />}
-      {!paid && !order.payable && !late && (
+      {!paid && !order.payable && !order.charging && !late && (
         <>
           {order.approvalId !== undefined && order.company && (
             <Link to={requestPage(order.company.id, order.approvalId)} className={buttonClass({ variant: 'primary', size: 'lg' })}>
