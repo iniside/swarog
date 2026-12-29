@@ -3,23 +3,42 @@
 //! holds from the moment it is written.
 
 use opsapi::Error;
-use paymentsapi::{Interval, IntervalUnit, NewSchedule, Schedule, ScheduleAnswer, ScheduleState, Schedules};
+use paymentsapi::{
+    HeldMethodState, Interval, IntervalUnit, NewSchedule, Schedule, ScheduleAnswer, ScheduleState, Schedules,
+};
+use paymentsevents::{MethodChange, MethodChanged};
 use serde::Deserialize;
+use sqlx::PgConnection;
 use subscriptionsapi::SubscriptionState;
 
 use crate::service::{answer, internal, wired, Service, ASK_TIMEOUT};
 use crate::starting::{BATCH, CALLER, DAYS_AHEAD, START_ZONE};
 
+pub(crate) const METHOD_CHANGED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "subscriptions.payments-method-changed.v1",
+    start: bus::StartPosition::Genesis,
+};
+
 /// Longer than the five questions of a telling take together.
 const LEASE_SECONDS: f64 = 60.0;
 
+const ASK_ABOUT_SQL: &str = "SELECT subscriptions.ask_about_method($1, $2)";
 const TAKE_SQL: &str = "SELECT subscriptions.take_tellings($1, make_interval(secs => $2))::text";
-const SETTLE_SQL: &str = "SELECT subscriptions.settle_telling($1, $2, $3)";
+const SETTLE_SQL: &str = "SELECT subscriptions.settle_told($1, $2, $3)";
 const PUT_OFF_SQL: &str = "SELECT subscriptions.put_off_telling($1, $2, $3)";
 
 /// The day the schedule is to strike for a delivery: ahead of it, but neither past nor one it has struck on.
 const DAY_SQL: &str = "\
 SELECT greatest($1::date - $2::integer, (now() AT TIME ZONE $3)::date, $4::date + 1)::text";
+
+/// `payments` told of a method: how the schedules with it stand is asked, whatever the event says of it.
+pub(crate) async fn on_method_changed(conn: &mut PgConnection, told: &MethodChanged) -> Result<(), bus::Error> {
+    if told.change == MethodChange::Saved {
+        return Ok(());
+    }
+    let ask = sqlx::query(ASK_ABOUT_SQL).bind(&told.user_id).bind(&told.method_id);
+    ask.execute(conn).await.map(|_| ()).map_err(bus::Error::transport)
+}
 
 #[derive(Deserialize)]
 struct Telling {
@@ -35,7 +54,9 @@ struct Telling {
 }
 
 enum Outcome {
+    /// Without a word about the card.
     Told,
+    MethodUsable,
     MethodUnusable,
     /// An ended schedule never starts again.
     ScheduleEnded,
@@ -45,9 +66,18 @@ impl Outcome {
     fn word(&self) -> &'static str {
         match self {
             Outcome::Told => "told",
+            Outcome::MethodUsable => "method_usable",
             Outcome::MethodUnusable => "method_unusable",
             Outcome::ScheduleEnded => "schedule_ended",
         }
+    }
+}
+
+/// Whether the schedule can be charged.
+fn standing(schedule: &Schedule) -> Outcome {
+    match schedule.method_state {
+        HeldMethodState::Active => Outcome::MethodUsable,
+        HeldMethodState::Expired | HeldMethodState::Removed => Outcome::MethodUnusable,
     }
 }
 
@@ -88,7 +118,8 @@ impl Service {
         };
         match self.ask_schedules(|s| s.start_schedule(schedule)).await? {
             // The deletion of the account ends the subscription when it is heard of here.
-            ScheduleAnswer::Schedule(_) | ScheduleAnswer::AccountDeleted => Ok(Outcome::Told),
+            ScheduleAnswer::Schedule(schedule) => Ok(standing(&schedule)),
+            ScheduleAnswer::AccountDeleted => Ok(Outcome::Told),
             ScheduleAnswer::NoSuchMethod | ScheduleAnswer::MethodExpired => Ok(Outcome::MethodUnusable),
             other => Err(not_now(other)),
         }
@@ -103,7 +134,7 @@ impl Service {
         every: Interval,
     ) -> Result<Outcome, Error> {
         let reference = || (CALLER.to_owned(), telling.schedule_ref.clone());
-        let mut outcome = Outcome::Told;
+        let mut refused = false;
         if schedule.method_id != method_id {
             let (caller, name) = reference();
             match self
@@ -111,7 +142,7 @@ impl Service {
                 .await?
             {
                 ScheduleAnswer::Schedule(changed) => schedule = changed,
-                ScheduleAnswer::NoSuchMethod | ScheduleAnswer::MethodExpired => outcome = Outcome::MethodUnusable,
+                ScheduleAnswer::NoSuchMethod | ScheduleAnswer::MethodExpired => refused = true,
                 other => return Err(not_now(other)),
             }
         }
@@ -142,11 +173,15 @@ impl Service {
                 .ask_schedules(|s| s.set_schedule_state(caller, name, state))
                 .await?
             {
-                ScheduleAnswer::Schedule(_) => {}
+                ScheduleAnswer::Schedule(changed) => schedule = changed,
                 other => return Err(not_now(other)),
             }
         }
-        Ok(outcome)
+        Ok(if refused {
+            Outcome::MethodUnusable
+        } else {
+            standing(&schedule)
+        })
     }
 
     async fn tell_schedule(&self, telling: &Telling) -> Result<Outcome, Error> {
@@ -171,15 +206,24 @@ impl Service {
                 };
             }
         };
-        if ended || found.is_none_or(|s| s.state == stopped) {
+        let Some(schedule) = found.filter(|_| !ended) else {
             return Ok(Outcome::Told);
+        };
+        let stands = if Some(&schedule.method_id) == telling.method_id.as_ref() {
+            standing(&schedule)
+        } else {
+            Outcome::Told
+        };
+        if schedule.state == stopped {
+            return Ok(stands);
         }
         let (caller, name) = (CALLER.to_owned(), telling.schedule_ref.clone());
         match self
             .ask_schedules(|s| s.set_schedule_state(caller, name, stopped))
             .await?
         {
-            ScheduleAnswer::Schedule(_) | ScheduleAnswer::Ended => Ok(Outcome::Told),
+            ScheduleAnswer::Schedule(_) => Ok(stands),
+            ScheduleAnswer::Ended => Ok(Outcome::Told),
             other => Err(not_now(other)),
         }
     }

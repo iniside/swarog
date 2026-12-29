@@ -10,7 +10,7 @@ use paymentsapi::{ProviderStatus, Providers};
 use subscriptionsapi::{NewSubscription, Subscribing};
 
 use crate::admin::{SubscriptionsAdmin, FIELD_DISCOUNT, SET_OFFER};
-use crate::service::{Service, ASK_TIMEOUT, START_OPEN};
+use crate::service::{Service, ASK_TIMEOUT};
 
 /// The byte cap the provider applies to every `cp.invoke` input value.
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
@@ -31,7 +31,7 @@ fn service() -> Service {
         .acquire_timeout(std::time::Duration::from_millis(250))
         .connect_lazy(DEAD_DSN)
         .expect("lazy pool from a well-formed DSN");
-    Service::new(pool, START_OPEN)
+    Service::new(pool)
 }
 
 /// Whether a discount of `len` bytes is refused as invalid.

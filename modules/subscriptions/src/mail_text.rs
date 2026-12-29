@@ -5,7 +5,7 @@
 use mailtext::{clean, money};
 use serde::Deserialize;
 use storeapi::{LocalText, MAX_DELIVERY_NAME_BYTES};
-use subscriptionsapi::{METHOD_UNUSABLE, NOT_OFFERED, NO_ADDRESS, NO_DELIVERY, TOTAL_TOO_SMALL};
+use subscriptionsapi::{EMAIL_NOT_VERIFIED, METHOD_UNUSABLE, NOT_OFFERED, NO_ADDRESS, NO_DELIVERY, TOTAL_TOO_SMALL};
 use url::Url;
 
 use crate::periods::{NOT_CHARGEABLE, OUT_OF_STOCK};
@@ -13,13 +13,15 @@ use crate::starting::DAYS_AHEAD;
 
 pub(crate) const COMING: &str = "coming";
 /// The kinds this process can write.
-pub(crate) const KINDS: [&str; 8] = [
+pub(crate) const KINDS: [&str; 10] = [
     "started",
     COMING,
     "skipped",
     "charge_failed",
     "customer_needed",
     "cannot_deliver",
+    "card_unusable",
+    "not_delivered",
     "paused",
     "ended",
 ];
@@ -31,7 +33,7 @@ const _: () = assert!(DAYS_AHEAD == 3);
 const MAX_SUBJECT_TITLE_BYTES: usize = 120;
 const MAX_TITLE_BYTES: usize = 500;
 
-/// What `subscriptions.hand_over_mail` answers. A day is written as `2027-01-31`.
+/// What `subscriptions.write_out_mail` answers. A day is written as `2027-01-31`.
 #[derive(Deserialize)]
 pub(crate) struct Written {
     quantity: i64,
@@ -77,9 +79,18 @@ enum News {
         day: String,
         obstacle: String,
     },
+    CardUnusable {
+        next_day: Option<String>,
+    },
+    NotDelivered {
+        day: String,
+        obstacle: String,
+        next_day: Option<String>,
+    },
     Paused {
         reason: Option<String>,
         day: Option<String>,
+        obstacle: Option<String>,
     },
     Ended {
         take_up_day: Option<String>,
@@ -228,6 +239,15 @@ fn hindrance(obstacle: &str, polish: bool) -> (&'static str, &'static str) {
             "the shop cannot take payments now",
             "You do not have to do anything. You can change the subscription",
         ),
+        // Whoever reads this has verified it since.
+        (EMAIL_NOT_VERIFIED, true) => (
+            "adres e-mail Twojego konta nie był potwierdzony",
+            "Nie musisz nic robić. Subskrypcję możesz zmienić",
+        ),
+        (EMAIL_NOT_VERIFIED, false) => (
+            "the email address of your account was not verified",
+            "You do not have to do anything. You can change the subscription",
+        ),
         (_, true) => ("coś stoi jej na przeszkodzie", "Sprawdź subskrypcję"),
         (_, false) => ("something is in its way", "Look at the subscription"),
     }
@@ -271,7 +291,8 @@ pub(crate) fn subscription_mail(shop: &Url, language: &str, names: &Names, writt
             format!(
                 "Twoja subskrypcja w sklepie {host} jest aktywna:\n- {title}, {quantity} szt., {}\n\n\
                  Pierwszą dostawę zamawiamy od razu, za {} razem z dostawą. {}\
-                 Co najmniej trzy dni przed każdą następną opłatą napiszemy, kiedy i ile pobierzemy.\n\n\
+                 Co najmniej trzy dni przed opłatą za każdą następną dostawę napiszemy, kiedy i ile pobierzemy. Jeśli \
+                 płatność się nie uda, spróbujemy ponownie, ale nie pobierzemy więcej, niż napisaliśmy.\n\n\
                  Subskrypcję możesz w każdej chwili zmienić, wstrzymać albo zakończyć na swoim koncie:\n{page}\n",
                 rhythm(written.rhythm_months, true),
                 amount(*total, currency),
@@ -283,7 +304,8 @@ pub(crate) fn subscription_mail(shop: &Url, language: &str, names: &Names, writt
             format!(
                 "Your subscription at {host} is active:\n- {title}, quantity {quantity}, {}\n\n\
                  We order the first delivery at once, for {} with delivery. {}\
-                 At least three days before every later charge we will write when and how much we will charge.\n\n\
+                 At least three days before the charge for every later delivery we will write when and how much we will \
+                 charge. If the payment fails we will try again, but never charge more than we wrote.\n\n\
                  You can change, pause or end the subscription in your account at any time:\n{page}\n",
                 rhythm(written.rhythm_months, false),
                 amount(*total, currency),
@@ -406,12 +428,61 @@ pub(crate) fn subscription_mail(shop: &Url, language: &str, names: &Names, writt
                 ),
             )
         }
-        (News::Paused { reason, day: on }, true) => {
+        (News::CardUnusable { next_day }, true) => (
+            format!("Wybierz inną kartę: {short}"),
+            format!(
+                "Z karty Twojej subskrypcji w sklepie {host} nie można już pobrać opłaty:\n- {title}\n\n{}Dopóki nie \
+                 wybierzesz innej karty, nie zamówimy żadnej dostawy i nic nie pobierzemy. Kartę zmienisz na swoim \
+                 koncie:\n{page}\n",
+                next(next_day)
+            ),
+        ),
+        (News::CardUnusable { next_day }, false) => (
+            format!("Choose another card: {short}"),
+            format!(
+                "The card of your subscription at {host} can no longer be charged:\n- {title}\n\n{}Until you choose \
+                 another card we will order no delivery and charge nothing. Change the card in your account:\n{page}\n",
+                next(next_day)
+            ),
+        ),
+        (News::NotDelivered { day: on, obstacle, next_day }, true) => {
+            let (why, what) = hindrance(obstacle, true);
+            (
+                format!("Pominęliśmy dostawę: {short}"),
+                format!(
+                    "Przez tydzień nie udało nam się przygotować dostawy z Twojej subskrypcji w sklepie {host} planowanej \
+                     na {}, więc ją pominęliśmy: {why}.\n- {title}\n\nNic za nią nie pobraliśmy.\n\n{}Jeśli i tej nie uda \
+                     się przygotować, wstrzymamy subskrypcję. {what} na swoim koncie:\n{page}\n",
+                    day(on),
+                    next(next_day)
+                ),
+            )
+        }
+        (News::NotDelivered { day: on, obstacle, next_day }, false) => {
+            let (why, what) = hindrance(obstacle, false);
+            (
+                format!("We skipped a delivery: {short}"),
+                format!(
+                    "For a week we could not prepare the delivery of your subscription at {host} planned for {}, so we \
+                     skipped it: {why}.\n- {title}\n\nWe charged nothing for it.\n\n{}If we cannot prepare that one \
+                     either, we will pause the subscription. {what} in your account:\n{page}\n",
+                    day(on),
+                    next(next_day)
+                ),
+            )
+        }
+        (News::Paused { reason, day: on, obstacle }, true) => {
             let why = match (reason.as_deref(), on) {
                 (Some("charge_failed"), Some(on)) => format!(
                     "Trzy razy nie udało się opłacić dostawy planowanej na {}, więc wstrzymaliśmy Twoją subskrypcję w \
                      sklepie {host}",
                     day(on)
+                ),
+                (Some("not_delivered"), Some(on)) => format!(
+                    "Dwóch dostaw z rzędu nie udało się przygotować, więc wstrzymaliśmy Twoją subskrypcję w sklepie \
+                     {host}. Ostatniej, planowanej na {}, przeszkodziło to: {}",
+                    day(on),
+                    hindrance(obstacle.as_deref().unwrap_or_default(), true).0
                 ),
                 _ => format!("Twoja subskrypcja w sklepie {host} jest wstrzymana"),
             };
@@ -423,12 +494,18 @@ pub(crate) fn subscription_mail(shop: &Url, language: &str, names: &Names, writt
                 ),
             )
         }
-        (News::Paused { reason, day: on }, false) => {
+        (News::Paused { reason, day: on, obstacle }, false) => {
             let why = match (reason.as_deref(), on) {
                 (Some("charge_failed"), Some(on)) => format!(
                     "The delivery planned for {} could not be paid three times, so we have paused your subscription at \
                      {host}",
                     day(on)
+                ),
+                (Some("not_delivered"), Some(on)) => format!(
+                    "Two deliveries in a row could not be prepared, so we have paused your subscription at {host}. In \
+                     the way of the last one, planned for {}, was this: {}",
+                    day(on),
+                    hindrance(obstacle.as_deref().unwrap_or_default(), false).0
                 ),
                 _ => format!("Your subscription at {host} is paused"),
             };

@@ -130,6 +130,14 @@ pub(crate) fn check_quantity(quantity: i64) -> Result<(), Error> {
     Err(Error::invalid(format!("quantity must be 1..={MAX_QUANTITY}")))
 }
 
+/// Fails for an id with a NUL, which no id has and the database does not take.
+pub(crate) fn check_ids<'a>(ids: impl IntoIterator<Item = &'a String>) -> Result<(), Error> {
+    if ids.into_iter().any(|id| id.contains('\0')) {
+        return Err(Error::invalid("an id has no NUL character"));
+    }
+    Ok(())
+}
+
 fn check_key(key: &str) -> Result<(), Error> {
     if (1..=MAX_START_KEY_BYTES).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic()) {
         return Ok(());
@@ -189,7 +197,7 @@ impl Service {
         Err(refused(
             Status::Unavailable,
             NOT_OPEN,
-            "nothing can be subscribed to yet",
+            "nothing can be subscribed to here",
         ))
     }
 
@@ -316,6 +324,7 @@ impl Service {
         let user = caller(identity)?;
         check_key(key)?;
         check_quantity(new.quantity)?;
+        check_ids([&new.product_id, &new.delivery_method, &new.address_id, &new.method_id])?;
         let consent = consent::current(&new.language)?;
         self.check_open()?;
         let asked = asked(new);
@@ -486,7 +495,7 @@ pub(crate) async fn run(svc: Arc<Service>, stop: watch::Receiver<bool>) {
     };
     let periods = move || {
         let svc = periods.clone();
-        async move { svc.work_due_periods().await }
+        async move { svc.open_periods_without_card().await.and(svc.work_due_periods().await) }
     };
     let mails = move || {
         let svc = mails.clone();

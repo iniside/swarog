@@ -1,11 +1,15 @@
 //! When a row of `subscriptions.mails` is still true, how a worker takes it, and the rows that nobody else writes.
 //!
-//! - The kinds are `started`, `coming`, `skipped`, `charge_failed`, `customer_needed`, `cannot_deliver`, `paused` and `ended`.
-//!   `mail_holds` decides whether one still holds, and answers NULL for a kind it does not know: a newer process has that mail.
+//! - The kinds are `started`, `coming`, `skipped`, `charge_failed`, `customer_needed`, `cannot_deliver`, `card_unusable`,
+//!   `not_delivered`, `paused` and `ended`. `mail_is_true` decides whether one still holds, and
+//!   answers NULL for a kind it does not know: a newer process has that mail.
 //! - `started`, `paused` and `ended` are written in the transaction that gives the subscription the state, so a row is of the
 //!   state that holds when `created_at` is `state_since`. Of a pause and an end of one reason at most one mail goes out in a day,
 //!   however often the person changes their mind.
-//! - `cannot_deliver` tells an obstacle of the open period, each once per period. There is none for `email_not_verified`.
+//! - `cannot_deliver` tells an obstacle of the open period, each once per period unless its mail was dropped. There is none for
+//!   `email_not_verified`. `card_unusable` tells the obstacle of the subscription, with or without an open period; whichever of the
+//!   two comes first tells that a card is gone.
+//! - `not_delivered` tells of a period that an obstacle closed (`obstacles_schema`), and `paused` of the second one in a row.
 //! - A mail that is no longer true, or a week old, gets `dropped_at`. One of the kind `coming` has no such age: its period waits
 //!   for it.
 //! - A worker takes a mail by `leased_until` and names that moment in all it writes. `next_at` is when a mail may be taken,
@@ -13,7 +17,8 @@
 //! - A `coming` mail nobody can get, as the person has no verified address, gives its period the obstacle `email_not_verified`
 //!   until it is handed over.
 //! - `mail_quota` counts the mails of the deployment's hour, which starts with its first mail. It belongs to no person.
-//! - The functions with `_and_tell` do what the one they are named after does and write the mail of it.
+//! - The functions with `_and_tell` do what the one they are named after does and write the mail of it. For a turn of a period
+//!   those are `leave_period` and `leave_try` in `obstacles_schema`.
 
 use lifecycle::Ddl;
 
@@ -37,8 +42,27 @@ CREATE OR REPLACE FUNCTION subscriptions.write_state_mail(p_id text) RETURNS voi
 	                      AND m.sent_at > now() - interval '1 day')
 $$;
 
+-- Whether a mail said, or is about to say, that the card is gone since it is.
+CREATE OR REPLACE FUNCTION subscriptions.card_told(p_id text) RETURNS boolean LANGUAGE sql STABLE AS $$
+	SELECT EXISTS (SELECT 1 FROM subscriptions.subscriptions s JOIN subscriptions.mails m ON m.subscription_id = s.id
+	                WHERE s.id = p_id AND s.obstacle = 'method_unusable' AND m.kind = 'card_unusable'
+	                  AND m.created_at >= s.obstacle_since AND m.dropped_at IS NULL)
+	    OR EXISTS (SELECT 1 FROM subscriptions.periods p JOIN subscriptions.mails m
+	                    ON (m.subscription_id, m.kind, m.period) = (p.subscription_id, 'cannot_deliver', p.number)
+	                WHERE p.subscription_id = p_id AND p.closed_at IS NULL AND p.obstacle = 'method_unusable'
+	                  AND m.facts ->> 'obstacle' = p.obstacle AND m.created_at >= p.obstacle_since AND m.dropped_at IS NULL)
+$$;
+
+-- Tells that the card of an active subscription is gone, unless it was told. The caller holds the person's lock.
+CREATE OR REPLACE FUNCTION subscriptions.tell_card(p_id text) RETURNS void LANGUAGE sql VOLATILE AS $$
+	INSERT INTO subscriptions.mails (subscription_id, kind, telling, facts)
+	SELECT s.id, 'card_unusable', s.version, '{}'::jsonb FROM subscriptions.subscriptions s
+	 WHERE s.id = p_id AND (s.state, s.obstacle) = ('active', 'method_unusable') AND NOT subscriptions.card_told(p_id)
+	ON CONFLICT ON CONSTRAINT mails_once_key DO NOTHING
+$$;
+
 -- Tells what is in the way of the open period, unless it was told. The caller holds the person's lock.
-CREATE OR REPLACE FUNCTION subscriptions.write_obstacle_mail(p_id text, p_number bigint) RETURNS void
+CREATE OR REPLACE FUNCTION subscriptions.tell_obstacle(p_id text, p_number bigint) RETURNS void
 LANGUAGE sql VOLATILE AS $$
 	INSERT INTO subscriptions.mails (subscription_id, kind, period, telling, facts)
 	SELECT p_id, 'cannot_deliver', p_number, count(m.id) + 1, jsonb_build_object('day', p.day, 'obstacle', p.obstacle)
@@ -46,8 +70,9 @@ LANGUAGE sql VOLATILE AS $$
 	  LEFT JOIN subscriptions.mails m ON (m.subscription_id, m.kind, m.period) = (p.subscription_id, 'cannot_deliver', p.number)
 	 WHERE (p.subscription_id, p.number) = (p_id, p_number) AND p.state = 'open' AND p.closed_at IS NULL
 	   AND p.obstacle NOT IN ('email_not_verified', 'charge_declined', 'customer_needed')
+	   AND (p.obstacle <> 'method_unusable' OR NOT subscriptions.card_told(p_id))
 	 GROUP BY p.day, p.obstacle
-	HAVING count(*) FILTER (WHERE m.facts ->> 'obstacle' = p.obstacle) = 0
+	HAVING count(*) FILTER (WHERE m.facts ->> 'obstacle' = p.obstacle AND m.dropped_at IS NULL) = 0
 $$;
 
 CREATE OR REPLACE FUNCTION subscriptions.settle_start_and_tell(p_id text, p_next date, p_days_ahead integer, p_refused text)
@@ -76,37 +101,13 @@ BEGIN
 	RETURN v_answer;
 END
 $$;
-
-CREATE OR REPLACE FUNCTION subscriptions.put_off_period_and_tell(
-	p_id text, p_number bigint, p_lease timestamptz, p_after interval, p_obstacle text, p_error text
-) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
-BEGIN
-	IF p_obstacle IS NOT NULL THEN
-		PERFORM subscriptions.lock_user(user_id) FROM subscriptions.subscriptions WHERE id = p_id;
-	END IF;
-	PERFORM subscriptions.put_off_period(p_id, p_number, p_lease, p_after, p_obstacle, p_error);
-	IF p_obstacle IS NOT NULL THEN
-		PERFORM subscriptions.write_obstacle_mail(p_id, p_number);
-	END IF;
-END
-$$;
-
-CREATE OR REPLACE FUNCTION subscriptions.end_try_and_tell(
-	p_id text, p_number bigint, p_lease timestamptz, p_outcome text, p_obstacle text, p_after interval, p_tell_anew boolean,
-	p_days_ahead integer
-) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
-BEGIN
-	PERFORM subscriptions.end_try(p_id, p_number, p_lease, p_outcome, p_obstacle, p_after, p_tell_anew, p_days_ahead);
-	PERFORM subscriptions.write_obstacle_mail(p_id, p_number);
-END
-$$;
 "#;
 
 const SENDING_DDL: &str = r#"
 -- Whether a mail that was not sent still says what is true. NULL for an unknown kind.
-CREATE OR REPLACE FUNCTION subscriptions.mail_holds(m subscriptions.mails) RETURNS boolean LANGUAGE sql STABLE AS $$
+CREATE OR REPLACE FUNCTION subscriptions.mail_is_true(m subscriptions.mails) RETURNS boolean LANGUAGE sql STABLE AS $$
 	SELECT CASE WHEN m.kind NOT IN ('started', 'coming', 'skipped', 'charge_failed', 'customer_needed', 'cannot_deliver',
-	                                'paused', 'ended') THEN NULL
+	                                'card_unusable', 'not_delivered', 'paused', 'ended') THEN NULL
 	ELSE EXISTS (
 		SELECT 1 FROM subscriptions.subscriptions s
 		  LEFT JOIN subscriptions.periods p ON (p.subscription_id, p.number) = (s.id, m.period) AND p.closed_at IS NULL
@@ -115,22 +116,24 @@ CREATE OR REPLACE FUNCTION subscriptions.mail_holds(m subscriptions.mails) RETUR
 		   AND s.state = CASE WHEN m.kind IN ('paused', 'ended') THEN m.kind ELSE 'active' END
 		   AND CASE m.kind
 			WHEN 'skipped' THEN true
+			WHEN 'not_delivered' THEN true
+			WHEN 'card_unusable' THEN s.obstacle = 'method_unusable' AND m.created_at >= s.obstacle_since
 			WHEN 'coming' THEN p.state = 'open' AND p.told_at IS NOT NULL AND p.tellings = m.telling AND p.charge_from IS NULL
 			WHEN 'charge_failed' THEN p.state = 'open' AND p.attempt = m.telling + 1 AND p.obstacle = 'charge_declined'
 				AND subscriptions.shown_moment(p.next_at) = m.facts ->> 'next_try'
 			WHEN 'customer_needed' THEN p.state = 'charging' AND p.attempt = m.telling AND p.obstacle = 'customer_needed'
-			WHEN 'cannot_deliver' THEN p.state IN ('open', 'charging') AND p.obstacle = m.facts ->> 'obstacle'
+			WHEN 'cannot_deliver' THEN p.state = 'open' AND p.obstacle = m.facts ->> 'obstacle'
 			ELSE m.created_at = s.state_since
 		END)
 	END
 $$;
 
 -- Drops up to p_most of the mails that are due and no longer true.
-CREATE OR REPLACE FUNCTION subscriptions.drop_untrue_mails(p_most bigint) RETURNS void LANGUAGE sql VOLATILE AS $$
+CREATE OR REPLACE FUNCTION subscriptions.drop_false_mails(p_most bigint) RETURNS void LANGUAGE sql VOLATILE AS $$
 	UPDATE subscriptions.mails SET dropped_at = now()
 	 WHERE id IN (SELECT m.id FROM subscriptions.mails m
 	               WHERE m.sent_at IS NULL AND m.dropped_at IS NULL AND m.next_at <= now()
-	                 AND (m.leased_until IS NULL OR m.leased_until <= now()) AND NOT subscriptions.mail_holds(m)
+	                 AND (m.leased_until IS NULL OR m.leased_until <= now()) AND NOT subscriptions.mail_is_true(m)
 	               ORDER BY m.next_at LIMIT p_most FOR UPDATE SKIP LOCKED)
 $$;
 
@@ -156,7 +159,7 @@ $$;
 
 -- Ends the lease of a mail that did not go, with a pause that doubles from a minute to p_longest. p_no_address is whether the
 -- person has no verified address.
-CREATE OR REPLACE FUNCTION subscriptions.put_off_mail(
+CREATE OR REPLACE FUNCTION subscriptions.delay_mail(
 	p_mail text, p_lease timestamptz, p_longest interval, p_error text, p_no_address boolean
 ) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -168,7 +171,7 @@ BEGIN
 	   SET leased_until = NULL, last_error = p_error,
 	       next_at = now() + least(p_longest, interval '1 minute' * power(2, least(tries - 1, 20)))
 	 WHERE id = p_mail AND leased_until = p_lease AND sent_at IS NULL RETURNING * INTO m;
-	IF p_no_address AND m.kind = 'coming' AND subscriptions.mail_holds(m) THEN
+	IF p_no_address AND m.kind = 'coming' AND subscriptions.mail_is_true(m) THEN
 		UPDATE subscriptions.periods
 		   SET obstacle = 'email_not_verified',
 		       obstacle_since = CASE WHEN obstacle = 'email_not_verified' THEN obstacle_since ELSE now() END
@@ -179,7 +182,7 @@ $$;
 
 -- Marks a mail as handed over and answers what it says, as that is now; NULL when somebody else has it or it is not true any
 -- more, and then it is dropped. The caller hands it over in the same transaction.
-CREATE OR REPLACE FUNCTION subscriptions.hand_over_mail(
+CREATE OR REPLACE FUNCTION subscriptions.write_out_mail(
 	p_mail text, p_lease timestamptz, p_days_ahead integer, p_take_up integer
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -196,7 +199,7 @@ BEGIN
 	IF NOT FOUND THEN
 		RETURN NULL;
 	END IF;
-	v_holds := subscriptions.mail_holds(m);
+	v_holds := subscriptions.mail_is_true(m);
 	IF v_holds IS NOT TRUE THEN
 		UPDATE subscriptions.mails SET dropped_at = now(), leased_until = NULL WHERE id = p_mail AND NOT v_holds;
 		RETURN NULL;

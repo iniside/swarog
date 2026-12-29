@@ -6,10 +6,10 @@
 //! starts a subscription (`starting`) after a text (`consent`), with a schedule in `payments`, and `Keeping` lists and changes
 //! those of a person (`keeping`), of which `payments` is told afterwards (`telling`). `payments` tells when a period is due, and a worker
 //! takes it to its paid order (`periods`). What the person has to know of is mailed (`sending`, `mail_text`), and nothing after the first
-//! delivery is charged before its mail went out; without `SUBSCRIPTIONS_SHOP_BASE_URL` nobody can start one. As long as nobody can do that
-//! (`service::START_OPEN`) the first answers with nothing and the second refuses. `user.deleted` marks the account and
+//! delivery is charged before its mail went out. So without `SUBSCRIPTIONS_SHOP_BASE_URL`, where the links of the mails lead,
+//! `Offers` answers with nothing and `Subscribing` refuses. `user.deleted` marks the account and
 //! ends its subscriptions (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`, `subscriptions_schema`,
-//! `keeping_schema`, `periods_schema` and `mails_schema`.
+//! `keeping_schema`, `periods_schema`, `mails_schema` and `obstacles_schema`.
 
 mod admin;
 #[doc(hidden)]
@@ -19,6 +19,7 @@ mod keeping;
 mod keeping_schema;
 mod mail_text;
 mod mails_schema;
+mod obstacles_schema;
 mod offers;
 mod periods;
 mod periods_schema;
@@ -43,7 +44,7 @@ use subscriptionsapi::{Keeping, Offers, Subscribing};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::service::{Service, START_OPEN};
+use crate::service::Service;
 
 /// Under the 5 s `core/app` leaves a module to stop, so the abort still comes.
 const STOP_GRACE: Duration = Duration::from_secs(3);
@@ -81,7 +82,7 @@ impl Module for SubscriptionsModule {
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("subscriptions requires a DB pool"))?;
-        let mut svc = Service::new(pool.clone(), START_OPEN);
+        let mut svc = Service::new(pool.clone());
         svc.shop = shopaddress::from_env(sending::SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?;
         svc.mails_per_hour = sending::per_hour_from_env()?;
         let _ = svc.bus.set(ctx.bus().clone());
@@ -146,6 +147,16 @@ impl Module for SubscriptionsModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     periods::on_period_due(conn, &e).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            telling::METHOD_CHANGED_SUB,
+            &paymentsevents::METHOD_CHANGED,
+            |mut delivery, e: paymentsevents::MethodChanged| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    telling::on_method_changed(conn, &e).await
                 })
             },
         );

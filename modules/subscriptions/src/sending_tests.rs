@@ -11,6 +11,9 @@ use crate::fake_person::contact;
 use crate::starting::tests::{Shop, ANN};
 use crate::tests::on_own_database;
 
+#[path = "obstacles_tests.rs"]
+mod obstacles;
+
 const ALL_KINDS: &str = "(SELECT string_agg(kind, ', ' ORDER BY next_at, created_at, id) FROM subscriptions.mails \
                          WHERE sent_at IS NULL AND dropped_at IS NULL)";
 
@@ -37,7 +40,7 @@ async fn shop_with_mail(pool: PgPool) -> Shop {
 impl Shop {
     /// Another process of the same shop.
     fn process(&self, address: Option<&str>, per_hour: i32) -> Service {
-        let mut svc = Service::new(self.pool.clone(), true);
+        let mut svc = Service::new(self.pool.clone());
         svc.shop = address.map(|a| a.parse().unwrap());
         svc.mails_per_hour = per_hour;
         let _ = svc.bus.set(self.svc.bus.get().unwrap().clone());
@@ -84,7 +87,7 @@ impl Shop {
     /// Whether the last mail of the kind is still true, `t` or `f`, or empty when that is not known.
     async fn holds(&self, kind: &str) -> String {
         self.read(&format!(
-            "(SELECT subscriptions.mail_holds(m) FROM subscriptions.mails m WHERE kind = '{kind}' \
+            "(SELECT subscriptions.mail_is_true(m) FROM subscriptions.mails m WHERE kind = '{kind}' \
              ORDER BY created_at DESC, telling DESC LIMIT 1)"
         ))
         .await

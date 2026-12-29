@@ -175,7 +175,7 @@ async fn after_the_third_failed_try_the_subscription_pauses_and_goes_on_with_tri
         );
         assert_eq!(shop.told().await, "charge_failed 1, charge_failed 2, paused 3");
         let still_true = "(SELECT string_agg(kind, ', ') FROM subscriptions.mails m WHERE sent_at IS NULL \
-                          AND subscriptions.mail_holds(m))";
+                          AND subscriptions.mail_is_true(m))";
         assert_eq!(shop.read(still_true).await, "paused");
         assert_eq!(shop.orders(), ["3300 cancelled charged"; 3]);
         let paused = shop.list().await.remove(0);

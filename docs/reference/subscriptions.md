@@ -6,8 +6,8 @@ is [2026-12-29-0405-shop-subscriptions-plan.md](../plans/2026-12-29-0405-shop-su
 
 **What works now.** The operator says which products can be subscribed to, on the page **Shop > Subscription offers** of
 the admin. A subscription can be started and changed, its periods come to paid orders, and the person is told of them by mail.
-Every start from outside is refused, and every visitor is answered that there is no offer: `START_OPEN` in
-`modules/subscriptions/src/service.rs` is off.
+A delivery that cannot be made waits, is passed over after a week and never charged. The pages of the shop do not offer
+subscriptions yet.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -20,7 +20,7 @@ Every start from outside is refused, and every visitor is answered that there is
 | `POST /subscriptions/mine/{id}/skip`, with `number` and `skip` | Skips the open or the next delivery, or takes that back until its day | `subscriptions.skipDelivery` |
 | `POST /subscriptions/mine/{id}/pause`, `/resume`, `/end` | Stops it, has it go on, ends it. `resume` takes one the person ended up again within 30 days | `subscriptions.pauseSubscription`, `resumeSubscription`, `endSubscription` |
 
-Once starting is open, an offer is told while it is switched on, `store` says that the product is on sale and `payments`
+An offer is told while it is switched on, `store` says that the product is on sale and `payments`
 that a provider is armed, and only in a deployment with `SUBSCRIPTIONS_SHOP_BASE_URL`; without it nothing can be started either. A sold-out product keeps its offer. When one of the two does not answer within 5 s, the call is
 a 503; nothing is remembered of it.
 
@@ -33,7 +33,7 @@ belongs to one variant and has a discount of 0 to 50 % and at least one rhythm.
 - Switching off asks nobody, so it works while `store` is away. An offer is never deleted.
 - An offer whose product went off sale stays on, is marked **on, not shown** and is told again when the sale opens. A change
   meanwhile is saved only switched off.
-- Offers can be prepared without an armed provider. The page says when customers see none, and why.
+- Offers can be prepared without an armed provider and without `SUBSCRIPTIONS_SHOP_BASE_URL`. The page says when customers see none, and why.
 - A save names the version it saw; of two operators the second learns that the offer changed.
 
 ## Starting
@@ -74,7 +74,8 @@ Every change answers the subscription as it stands then, and can be repeated. Th
 - A pause and an end give the day of an open delivery back, so resuming in time does not lose it. Days that
   passed are left out, and the next one is at least three days away.
 - A schedule that ended never starts again, so a subscription taken up again gets a new one.
-- A card `payments` refuses is shown as the obstacle `method_unusable` until another is chosen.
+- A card that cannot be charged is the obstacle `method_unusable` (**What is in the way**). Another card takes it away, and so
+  does the same one, chosen again, once `payments` says that it is good.
 - With the account its subscriptions end, and the address, the payment method, the start and the agreed text are emptied. A charge
   on its way goes on; its refund is the matter of `store`.
 
@@ -101,9 +102,6 @@ What decides at each step, and the words, are in `periods_schema.rs`.
 A call whose answer was lost, a stop of the process or a second worker end in the same order and the same charge: the key is of
 the attempt, and a new attempt begins only after `store` said that nothing can pay the order of the last one any more.
 
-What is in the way of an order is the `obstacle` of the period, which is looked at again after a day: `method_unusable`,
-`no_address`, `no_delivery`, `email_not_verified`, `not_offered`, `total_too_small`, `out_of_stock`, `not_chargeable`.
-
 When the charge fails:
 
 - **Declined** (`charge_declined`): the order is given up and another one is tried 3 days later, and 4 days after that. Taking
@@ -113,6 +111,29 @@ When the charge fails:
   `open.order_to_pay` names it. Paid there the period is done, unpaid it is a failed try. Meanwhile the delivery is on its way
   and nothing but a pause or an end is taken; those give the order up, unless it is paid first.
 - Each is told by a mail: `charge_failed`, `customer_needed`, `paused`.
+
+## What is in the way
+
+What is in the way of a delivery is the `obstacle` of its period. Nothing is charged meanwhile, the person is mailed, and the
+worker looks again each day. The rules are in `obstacles_schema.rs`.
+
+| Obstacle | Comes from | Goes when |
+|---|---|---|
+| `out_of_stock` | `store` has too few pieces | there is stock |
+| `not_offered` | the product is retired, off sale, not on sale yet or gone from `store`. An offer that was only switched off here stops nobody who has a subscription | it is on sale |
+| `no_delivery` | the delivery method is gone or switched off, or does not go to an address | another is chosen, or it is back |
+| `total_too_small` | the delivery costs less than `store` charges | more pieces are chosen, or the price is higher |
+| `no_address` | `shipping` no longer has the address or takes it | another is chosen |
+| `email_not_verified` | the person has no verified email, so no mail either | they verify one |
+| `method_unusable` | the card was removed or has expired | another is chosen, or the bank renews it |
+| `not_chargeable` | `payments` can charge nothing with this provider now | it can |
+
+- **After a week** with the same obstacle the period is closed as `skipped` with the obstacle as its `state_reason`; the next
+  delivery stays on its day. **The second in a row** pauses the subscription with the reason `not_delivered`. A paid delivery and a
+  resume begin the count anew; a delivery the person skipped does not count.
+- **A card** that is removed, expires or is renewed is heard of at once, by `payments.method_changed`. The event only makes the job
+  ask how the schedule stands (`telling.rs`). The obstacle is then that of the subscription, also without an open period and for a
+  paused one. `payments` tells no period without a card, so the periods are opened here meanwhile, and end as the others do.
 
 ## Mails
 
@@ -128,7 +149,9 @@ of the start when the account names none, and lead to `<shop>/#/account/subscrip
 | `skipped` | A day passed over because the delivery before was late | the subscription is active |
 | `charge_failed` | Why, and the day of the next try | that try is still to come |
 | `customer_needed` | The order to pay by hand | the order waits for it |
-| `cannot_deliver` | The obstacle of the open period, each once per period | the period has that obstacle |
+| `cannot_deliver` | The obstacle of the open period, each once per period unless its mail was dropped | the period is open with that obstacle |
+| `card_unusable` | The card cannot be charged any more; not when `cannot_deliver` said so | the subscription is active and has that obstacle |
+| `not_delivered` | A delivery passed over after a week, and why. For the second in a row there is `paused` instead | the subscription is active |
 | `paused`, `ended` | The state, and until when an ended one can be taken up again | it has that state since then; one mail a day of each reason |
 
 - **No longer true**, or a week old: the row is dropped (`dropped_at`) and nothing is sent. A `coming` mail does not grow old,

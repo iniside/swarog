@@ -42,10 +42,11 @@ const STOPPED: &str = "stopped";
 const TOLD_ANEW: &str = "told_anew";
 
 const OPEN_SQL: &str = "SELECT subscriptions.open_period($1, $2, $3)";
+const WITHOUT_CARD_SQL: &str = "SELECT schedule_ref, zone FROM subscriptions.periods_without_card($1, $2)";
 const TAKE_SQL: &str = "SELECT subscriptions.take_periods($1, make_interval(secs => $2))::text";
 const CLOSE_SQL: &str = "SELECT subscriptions.close_skipped_period($1)";
 const PUT_OFF_SQL: &str =
-    "SELECT subscriptions.put_off_period_and_tell($1, $2, $3::timestamptz, make_interval(secs => $4), $5, $6)";
+    "SELECT subscriptions.leave_period($1, $2, $3::timestamptz, make_interval(secs => $4), $5, $6)";
 const TELL_SQL: &str =
     "SELECT subscriptions.tell_period($1, $2, $3::timestamptz, $4, $5, $6, $7, make_interval(secs => $8))";
 const BEGIN_SQL: &str = "SELECT subscriptions.begin_charging($1, $2, $3::timestamptz, $4)";
@@ -56,7 +57,7 @@ const WAIT_FOR_CUSTOMER_SQL: &str =
     "SELECT subscriptions.wait_for_customer($1, $2, $3::timestamptz, make_interval(secs => $4))";
 const KEEP_ORDER_SQL: &str = "SELECT subscriptions.keep_order($1, $2, $3::timestamptz, $4, $5, $6, $7)::text";
 const END_SQL: &str =
-    "SELECT subscriptions.end_try_and_tell($1, $2, $3::timestamptz, $4, $5, make_interval(secs => $6), $7, $8)";
+    "SELECT subscriptions.leave_try($1, $2, $3::timestamptz, $4, $5, make_interval(secs => $6), $7, $8)";
 
 /// `payments` told a period of a schedule of ours.
 pub(crate) async fn on_period_due(conn: &mut PgConnection, due: &paymentsevents::PeriodDue) -> Result<(), bus::Error> {
@@ -283,6 +284,9 @@ impl Service {
     }
 
     async fn tell(&self, turn: &Turn) -> Result<(), Error> {
+        if self.card_is_gone(turn).await? {
+            return self.put_off(turn, DAY, Some(METHOD_UNUSABLE), None).await;
+        }
         let asked = async { wired(&self.recurring, "store")?.recurring_price(turn.cart()).await };
         let price = match answer("store", ASK_TIMEOUT, asked).await? {
             RecurringPriceAnswer::Price(price) => price,
@@ -319,21 +323,24 @@ impl Service {
         })
     }
 
+    async fn card_is_gone(&self, turn: &Turn) -> Result<bool, Error> {
+        let Some(method) = &turn.method_id else {
+            return Ok(true);
+        };
+        match self.check_method(&turn.user_id, method).await {
+            Err(e) if e.status == Status::Conflict => Ok(true),
+            answer => answer.map(|()| false),
+        }
+    }
+
     /// Why no order is worth making now.
     async fn obstacle_before(&self, turn: &Turn) -> Result<Option<&'static str>, Error> {
         if turn.address_id.is_none() {
             return Ok(Some(NO_ADDRESS));
         }
-        let Some(method) = &turn.method_id else {
+        let (email, no_card) = tokio::join!(self.verified_contact(&turn.user_id), self.card_is_gone(turn));
+        if no_card? {
             return Ok(Some(METHOD_UNUSABLE));
-        };
-        let (email, method) = tokio::join!(
-            self.verified_contact(&turn.user_id),
-            self.check_method(&turn.user_id, method)
-        );
-        match method {
-            Err(e) if e.status == Status::Conflict => return Ok(Some(METHOD_UNUSABLE)),
-            method => method?,
         }
         Ok(email?.is_none().then_some(EMAIL_NOT_VERIFIED))
     }
@@ -492,6 +499,21 @@ impl Service {
             }
             Todo::GoOn => self.go_on_charging(turn).await,
         }
+    }
+
+    /// Opens the periods whose clock does not strike, as their subscriptions have no card that can be charged.
+    pub(crate) async fn open_periods_without_card(&self) -> Result<(), Error> {
+        let near: Vec<(String, String)> = sqlx::query_as(WITHOUT_CARD_SQL)
+            .bind(DAYS_AHEAD)
+            .bind(BATCH)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(internal)?;
+        for (schedule_ref, zone) in near {
+            let open = sqlx::query(OPEN_SQL).bind(schedule_ref).bind(zone).bind(DAYS_AHEAD);
+            open.execute(&self.pool).await.map_err(internal)?;
+        }
+        Ok(())
     }
 
     /// Takes every period that is due one turn further.

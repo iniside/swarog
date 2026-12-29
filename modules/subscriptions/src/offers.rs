@@ -37,6 +37,11 @@ pub(crate) struct Terms {
     pub rhythms: Vec<i64>,
 }
 
+/// The ids an offer can have: the database takes no NUL.
+fn askable(ids: &[String]) -> Vec<&str> {
+    ids.iter().map(String::as_str).filter(|id| !id.contains('\0')).collect()
+}
+
 fn known(mut offers: Vec<StoredOffer>) -> Vec<StoredOffer> {
     for offer in &mut offers {
         offer.rhythms.retain(|m| RHYTHM_MONTHS.contains(m));
@@ -47,13 +52,17 @@ fn known(mut offers: Vec<StoredOffer>) -> Vec<StoredOffer> {
 /// The offers of the named products that are switched on, by product id.
 pub(crate) async fn active_offers(pool: &PgPool, ids: &[String]) -> sqlx::Result<Vec<StoredOffer>> {
     let sql = select_offers!("WHERE active AND product_id = ANY($1) ORDER BY product_id");
-    sqlx::query_as(sql).bind(ids).fetch_all(pool).await.map(known)
+    sqlx::query_as(sql).bind(askable(ids)).fetch_all(pool).await.map(known)
 }
 
 /// The offers of the named products, on or off.
 pub(crate) async fn offers_of(pool: &PgPool, ids: &[String]) -> sqlx::Result<HashMap<String, StoredOffer>> {
     let sql = select_offers!("WHERE product_id = ANY($1)");
-    let offers = sqlx::query_as(sql).bind(ids).fetch_all(pool).await.map(known)?;
+    let offers = sqlx::query_as(sql)
+        .bind(askable(ids))
+        .fetch_all(pool)
+        .await
+        .map(known)?;
     Ok(offers.into_iter().map(|o| (o.product_id.clone(), o)).collect())
 }
 

@@ -100,7 +100,7 @@ async fn a_change_during_a_telling_is_told_after_it() {
         shop.svc.tell_due_schedules().await.unwrap();
         assert!(!shop.is_told().await, "nobody else tells it meanwhile");
         shop.payments.stands.lock().unwrap()[0].1.state = ScheduleState::Paused;
-        sqlx::query("SELECT subscriptions.settle_telling($1, $2, 'told')")
+        sqlx::query("SELECT subscriptions.settle_told($1, $2, 'told')")
             .bind(&id)
             .bind(paused)
             .execute(&shop.pool)

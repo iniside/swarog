@@ -53,6 +53,19 @@ impl FakePayments {
         }
     }
 
+    /// The saved method, and what the schedules with it say of it.
+    pub(crate) fn method_becomes(&self, id: &str, state: HeldMethodState) {
+        if let Ok(Some(held)) = &mut *self.method.lock().unwrap() {
+            held.id = id.into();
+            held.state = state;
+        }
+        for (_, schedule) in self.stands.lock().unwrap().iter_mut() {
+            if schedule.method_id == id {
+                schedule.method_state = state;
+            }
+        }
+    }
+
     fn keep(&self, new: NewSchedule) -> ScheduleAnswer {
         let mut kept = self.kept.lock().unwrap();
         let mut stands = self.stands.lock().unwrap();
@@ -161,7 +174,10 @@ impl Schedules for FakePayments {
         reference: String,
         method_id: String,
     ) -> Result<ScheduleAnswer, Error> {
-        self.change(&reference, format!("method {method_id}"), |s| s.method_id = method_id)
+        self.change(&reference, format!("method {method_id}"), |s| {
+            s.method_id = method_id;
+            s.method_state = HeldMethodState::Active;
+        })
     }
 
     async fn set_schedule_interval(

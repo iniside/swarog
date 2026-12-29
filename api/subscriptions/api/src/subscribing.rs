@@ -14,8 +14,8 @@ pub const MAX_START_KEY_BYTES: usize = 128;
 
 // The words a refusal of [`Subscribing`] starts with, before a colon.
 
-/// Nobody can subscribe here: it is not opened, or the shop has no address for the links of its mails. The status is
-/// `Status::Unavailable`.
+/// Nobody can subscribe here: the operator has not set the address of the shop, where the links of the mails lead. The
+/// status is `Status::Unavailable`.
 pub const NOT_OPEN: &str = "not_open";
 /// No payment provider is armed. The status is `Status::Unavailable`.
 pub const NO_PROVIDER: &str = "no_payment_provider";

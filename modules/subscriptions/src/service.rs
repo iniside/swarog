@@ -20,16 +20,11 @@ use url::Url;
 
 use crate::offers::{active_offers, StoredOffer};
 
-/// Whether a customer can start a subscription. While it is off visitors are told of no offer, and the operator
-/// prepares them.
-pub(crate) const START_OPEN: bool = false;
-
 /// How long a visitor or a save waits for another module.
 pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
-    pub(crate) start_open: bool,
     /// Where the links of the mails lead. Without it no mail goes and nobody can start.
     pub(crate) shop: Option<Url>,
     pub(crate) mails_per_hour: i32,
@@ -51,10 +46,9 @@ pub(crate) fn wired<'a, T: ?Sized>(peer: &'a OnceLock<Arc<T>>, name: &str) -> Re
 }
 
 impl Service {
-    pub(crate) fn new(pool: PgPool, start_open: bool) -> Service {
+    pub(crate) fn new(pool: PgPool) -> Service {
         Service {
             pool,
-            start_open,
             shop: None,
             mails_per_hour: crate::sending::DEFAULT_PER_HOUR,
             bus: OnceLock::new(),
@@ -69,9 +63,9 @@ impl Service {
         }
     }
 
-    /// Whether a customer can start a subscription here.
+    /// Whether a customer can start a subscription here: nothing after the first delivery is charged before its mail went out.
     pub(crate) fn open(&self) -> bool {
-        self.start_open && self.shop.is_some()
+        self.shop.is_some()
     }
 
     pub(crate) fn storefront(&self) -> Result<&Arc<dyn Storefront>, Error> {

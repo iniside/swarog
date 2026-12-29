@@ -13,7 +13,7 @@ fn names(product: Option<&str>) -> Names {
     }
 }
 
-/// What `subscriptions.hand_over_mail` answers for the kind.
+/// What `subscriptions.write_out_mail` answers for the kind.
 fn written(kind: &str, facts: Value) -> Written {
     let mut says = json!({"kind": kind, "quantity": 2, "rhythm_months": 3, "delivery_method": "courier",
         "next_day": null, "take_up_day": null, "charging_day": null});
@@ -39,12 +39,16 @@ fn kinds() -> Vec<(&'static str, Value, Vec<&'static str>, Vec<&'static str>)> {
                 "Subskrypcja rozpoczęta: Oil",
                 "2 szt., co 3 miesiące",
                 "30 kwietnia 2027",
+                "przed opłatą za każdą następną dostawę",
+                "spróbujemy ponownie",
                 page,
             ],
             vec![
                 "Subscription started: Oil",
                 "quantity 2, every 3 months",
                 "30 April 2027",
+                "before the charge for every later delivery",
+                "try again",
                 page,
             ],
         ),
@@ -123,6 +127,30 @@ fn kinds() -> Vec<(&'static str, Value, Vec<&'static str>, Vec<&'static str>)> {
                 "We cannot prepare your delivery: Oil",
                 "2 July 2027",
                 "Choose another address",
+                page,
+            ],
+        ),
+        (
+            "card_unusable",
+            json!({"next_day": "2027-07-03"}),
+            vec!["Wybierz inną kartę: Oil", "3 lipca 2027", "nic nie pobierzemy", page],
+            vec!["Choose another card: Oil", "3 July 2027", "charge nothing", page],
+        ),
+        (
+            "not_delivered",
+            json!({"day": "2027-07-04", "obstacle": OUT_OF_STOCK, "next_day": "2027-08-04"}),
+            vec![
+                "Pominęliśmy dostawę: Oil",
+                "4 lipca 2027",
+                "brakuje teraz w magazynie",
+                "4 sierpnia 2027",
+                page,
+            ],
+            vec![
+                "We skipped a delivery: Oil",
+                "4 July 2027",
+                "out of stock",
+                "4 August 2027",
                 page,
             ],
         ),
@@ -227,9 +255,13 @@ fn every_reason_and_every_rhythm_has_words_of_its_own() {
         OUT_OF_STOCK,
         NOT_OFFERED,
         NOT_CHARGEABLE,
+        EMAIL_NOT_VERIFIED,
         "a_later_one",
     ];
-    texts("cannot_deliver", "obstacle", &obstacles);
+    for kind in ["cannot_deliver", "not_delivered"] {
+        texts(kind, "obstacle", &obstacles);
+    }
+    texts("paused", "reason", &["customer", "charge_failed", "not_delivered"]);
     let polish = [1, 2, 4, 5, 12].map(|months| rhythm(months, true));
     assert_eq!(
         polish,

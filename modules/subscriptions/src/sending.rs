@@ -33,10 +33,10 @@ const PAUSE_AWAY_SECONDS: f64 = 15.0 * 60.0;
 /// The longest pause of a mail whose person has no verified address.
 const PAUSE_NO_ADDRESS_SECONDS: f64 = 6.0 * 60.0 * 60.0;
 
-const DROP_SQL: &str = "SELECT subscriptions.drop_untrue_mails($1)";
+const DROP_SQL: &str = "SELECT subscriptions.drop_false_mails($1)";
 const TAKE_SQL: &str = "SELECT subscriptions.take_mail($1, make_interval(secs => $2), $3)::text";
-const PUT_OFF_SQL: &str = "SELECT subscriptions.put_off_mail($1, $2::timestamptz, make_interval(secs => $3), $4, $5)";
-const HAND_OVER_SQL: &str = "SELECT subscriptions.hand_over_mail($1, $2::timestamptz, $3, $4)::text";
+const PUT_OFF_SQL: &str = "SELECT subscriptions.delay_mail($1, $2::timestamptz, make_interval(secs => $3), $4, $5)";
+const HAND_OVER_SQL: &str = "SELECT subscriptions.write_out_mail($1, $2::timestamptz, $3, $4)::text";
 const COUNT_SQL: &str = "SELECT subscriptions.count_mail($1), asyncevents.has_subscriber($2, $3)";
 
 /// How many mails the whole deployment sends in an hour.

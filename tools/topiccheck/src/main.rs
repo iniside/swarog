@@ -80,8 +80,7 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 /// subscriber in every profile. A version-scoped allowance requires a tuple key
 /// (`&[(&str, u32)]`).
 const ALLOW_UNSUBSCRIBED: &[&str] = &[
-    // Told to the products that charge saved methods; the subscriptions of the shop are the first of them.
-    "payments.method_changed",
+    // Told to the products that keep schedules. The subscriptions of the shop hear of the method itself and read the schedule.
     "payments.schedule_changed",
 ];
 

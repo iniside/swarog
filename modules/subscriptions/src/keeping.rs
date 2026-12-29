@@ -7,14 +7,14 @@ use serde::Deserialize;
 use subscriptionsapi::{
     Keeping, KeptSubscription, SubscriptionChange, SubscriptionState, CHANGED_MEANWHILE, CHARGE_ON_ITS_WAY,
     DAY_NOT_POSSIBLE, DELIVERY_PASSED, HAS_ENDED, IS_PAUSED, MAX_DAYS_TO_NEXT, MAX_SUBSCRIPTIONS_PER_PERSON,
-    NOT_OFFERED, NO_SUCH_SUBSCRIPTION, RHYTHM_MONTHS, STILL_STARTING, TAKE_UP_DAYS,
+    METHOD_UNUSABLE, NOT_OFFERED, NO_SUCH_SUBSCRIPTION, RHYTHM_MONTHS, STILL_STARTING, TAKE_UP_DAYS,
 };
 
 use crate::service::{internal, Service};
-use crate::starting::{caller, check_quantity, conflict, refused, too_many, DAYS_AHEAD};
+use crate::starting::{caller, check_ids, check_quantity, conflict, refused, too_many, DAYS_AHEAD};
 
 const LIST_SQL: &str = "SELECT subscriptions.subscriptions_of($1, $2, $3, $4)::text";
-const CHANGE_SQL: &str = "SELECT subscriptions.change_subscription($1, $2, $3, $4::jsonb, $5, $6, $7)::text";
+const CHANGE_SQL: &str = "SELECT subscriptions.change_kept($1, $2, $3, $4::jsonb, $5, $6, $7)::text";
 const SKIP_SQL: &str = "SELECT subscriptions.skip_delivery($1, $2, $3, $4, $5, $6)::text";
 const STATE_SQL: &str = "SELECT subscriptions.set_state_and_tell($1, $2, $3, $4, $5, $6)::text";
 
@@ -87,6 +87,8 @@ fn check_change(change: &SubscriptionChange) -> Result<(), Error> {
     if change.rhythm_months.is_some_and(|m| !RHYTHM_MONTHS.contains(&m)) {
         return Err(Error::invalid(format!("rhythm_months is one of {RHYTHM_MONTHS:?}")));
     }
+    let ids = [&change.delivery_method, &change.address_id, &change.method_id];
+    check_ids(ids.into_iter().flatten())?;
     if change.next_day.as_deref().is_some_and(|day| !is_written_as_a_day(day)) {
         return Err(Error::invalid("next_day is a day like 2027-01-31"));
     }
@@ -96,6 +98,14 @@ fn check_change(change: &SubscriptionChange) -> Result<(), Error> {
 /// The wish, when it is another one than what holds.
 fn other<'a, T: PartialEq>(wish: &'a Option<T>, holds: Option<&T>) -> Option<&'a T> {
     wish.as_ref().filter(|wish| Some(*wish) != holds)
+}
+
+/// The id of a subscription as it can be asked for; the database takes no NUL.
+fn askable(id: &str) -> Result<&str, Error> {
+    if id.contains('\0') {
+        return Err(no_such());
+    }
+    Ok(id)
 }
 
 impl Service {
@@ -148,7 +158,12 @@ impl Service {
             }
         };
         let method = async {
-            match other(&change.method_id, now.method_id.as_ref()) {
+            // The card that is in the way can be good again.
+            let holds = now
+                .method_id
+                .as_ref()
+                .filter(|_| kept.obstacle.as_deref() != Some(METHOD_UNUSABLE));
+            match other(&change.method_id, holds) {
                 Some(id) => self.check_method(user, id).await,
                 None => Ok(()),
             }
@@ -159,7 +174,7 @@ impl Service {
     async fn set_state(&self, identity: &Identity, id: &str, state: &str) -> Result<KeptSubscription, Error> {
         let answer: String = sqlx::query_scalar(STATE_SQL)
             .bind(caller(identity)?)
-            .bind(id)
+            .bind(askable(id)?)
             .bind(state)
             .bind(DAYS_AHEAD)
             .bind(TAKE_UP_DAYS as i32)
@@ -186,7 +201,7 @@ impl Keeping for Service {
     ) -> Result<KeptSubscription, Error> {
         let user = caller(&identity)?;
         check_change(&change)?;
-        let kept = self.kept(user, Some(&subscription_id)).await?.pop();
+        let kept = self.kept(user, Some(askable(&subscription_id)?)).await?.pop();
         let kept = kept.ok_or_else(no_such)?;
         let seen_it = kept.version == seen_version;
         if seen_it
@@ -220,7 +235,7 @@ impl Keeping for Service {
     ) -> Result<KeptSubscription, Error> {
         let answer: String = sqlx::query_scalar(SKIP_SQL)
             .bind(caller(&identity)?)
-            .bind(&subscription_id)
+            .bind(askable(&subscription_id)?)
             .bind(number)
             .bind(skip)
             .bind(DAYS_AHEAD)

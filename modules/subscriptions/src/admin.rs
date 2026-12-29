@@ -40,10 +40,9 @@ const TELL_TIMEOUT: Duration = Duration::from_millis(500);
 /// Without `store` there is no product to pick.
 const LISTING_TIMEOUT: Duration = Duration::from_millis(1_500);
 
-const NOT_OPEN: &str =
-    "Nobody can start a subscription in this version yet, so customers see none of the offers. They can be prepared.";
 const NO_SHOP_ADDRESS: &str =
-    "SUBSCRIPTIONS_SHOP_BASE_URL is not set, so no mail about a subscription can go out and customers see none of the offers.";
+    "SUBSCRIPTIONS_SHOP_BASE_URL is not set, so no mail about a subscription can go out and customers see none of the offers \
+     and can start none.";
 const NOT_ARMED: &str =
     "No payment provider is armed, so customers see none of the offers. Set one up on the page Charging providers.";
 const ARMED_UNKNOWN: &str =
@@ -304,9 +303,6 @@ impl SubscriptionsAdmin {
 
     /// Why customers see none of the offers now, or that it is not known.
     async fn hidden_because(&self) -> Option<&'static str> {
-        if !self.svc.start_open {
-            return Some(NOT_OPEN);
-        }
         if self.svc.shop.is_none() {
             return Some(NO_SHOP_ADDRESS);
         }

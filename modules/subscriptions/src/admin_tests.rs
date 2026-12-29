@@ -11,9 +11,9 @@ struct Page {
     pool: PgPool,
 }
 
-async fn on_page(start_open: bool, test: impl AsyncFnOnce(Page)) {
+async fn on_page(open: bool, test: impl AsyncFnOnce(Page)) {
     on_own_database(async |pool| {
-        let (svc, shop) = service(&pool, start_open).await;
+        let (svc, shop) = service(&pool, open).await;
         let admin = SubscriptionsAdmin::new(svc);
         test(Page { admin, shop, pool }).await;
     })
@@ -119,7 +119,7 @@ async fn a_product_is_found_by_its_name_and_offered_before_customers_can_see_it(
             table.rows[0].clone()
         };
         let empty = page.panel(OFFERS, None, None).await.primitive;
-        assert!(matches!(empty, Primitive::Empty { detail, .. } if detail.contains(NOT_OPEN)));
+        assert!(matches!(empty, Primitive::Empty { detail, .. } if detail.contains(NO_SHOP_ADDRESS)));
         let row = found().await;
         assert_eq!(
             (row.item.as_deref(), row.cells[0].value.as_str()),
@@ -138,7 +138,7 @@ async fn a_product_is_found_by_its_name_and_offered_before_customers_can_see_it(
         assert_eq!(found().await.cells[2].value, "on");
         let (row, banner) = page.listed().await;
         assert_eq!((&*row.cells[0].value, &*row.cells[1].value), ("Oil for blades", "on"));
-        assert_eq!(banner, NOT_OPEN);
+        assert_eq!(banner, NO_SHOP_ADDRESS);
         let form = page.form(&oil).await;
         assert_eq!(form.revision, Some(1));
         assert_eq!(

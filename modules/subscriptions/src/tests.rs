@@ -9,7 +9,7 @@ use testdb::test_pool;
 
 use crate::fake_shop::FakeShop;
 use crate::offers::{save_offer, Terms};
-use crate::service::{Service, START_OPEN};
+use crate::service::Service;
 
 /// Runs the test over an empty database, dropped afterwards: the page lists every offer of its database, and a dev
 /// server reads the shared one. No `FORCE`: it may not stop an autovacuum worker, which the server does itself.
@@ -38,11 +38,11 @@ pub(crate) async fn on_own_database(test: impl AsyncFnOnce(PgPool)) {
         .unwrap();
 }
 
-/// The module over an empty shop with an armed provider.
-pub(crate) async fn service(pool: &PgPool, start_open: bool) -> (Arc<Service>, Arc<FakeShop>) {
+/// The module over an empty shop with an armed provider, open when it has the shop's address.
+pub(crate) async fn service(pool: &PgPool, open: bool) -> (Arc<Service>, Arc<FakeShop>) {
     crate::schema::ddl(pool).run().await.unwrap();
-    let mut svc = Service::new(pool.clone(), start_open);
-    svc.shop = Some("https://shop.example/kovan/".parse().unwrap());
+    let mut svc = Service::new(pool.clone());
+    svc.shop = open.then(|| "https://shop.example/kovan/".parse().unwrap());
     let shop = Arc::new(FakeShop::new());
     let _ = svc.storefront.set(shop.clone() as Arc<dyn Storefront>);
     let _ = svc.providers.set(shop.clone() as Arc<dyn Providers>);
@@ -87,7 +87,7 @@ async fn only_an_offer_of_a_product_on_sale_is_told_and_only_while_a_provider_is
             offer(&pool, id, active).await;
         }
         let ask = async || {
-            let ids = [&on, &on, &off, &gone, &bare, "no-id"].map(str::to_owned);
+            let ids = [&on, &on, &off, &gone, &bare, "no-id", "nul\0"].map(str::to_owned);
             svc.list_offers(ids.to_vec()).await.unwrap()
         };
         let told = |id: &String| Offer {
@@ -152,7 +152,7 @@ async fn a_hundred_products_are_asked_about_in_two_calls_and_more_are_refused() 
 #[tokio::test]
 async fn no_offer_is_told_while_nobody_can_start_and_nobody_is_asked() {
     on_own_database(async |pool| {
-        let (svc, shop) = service(&pool, START_OPEN).await;
+        let (svc, shop) = service(&pool, false).await;
         let id = product(&pool, &shop, "Oil").await;
         offer(&pool, &id, true).await;
         *shop.store_fails.lock().unwrap() = Some(Status::Unavailable);

@@ -438,6 +438,51 @@ async fn a_person_has_at_most_twenty_that_have_not_ended() {
     .await;
 }
 
+#[tokio::test]
+async fn an_id_with_a_nul_is_refused_as_any_other_that_nobody_has() {
+    on_own_database(async |pool| {
+        let shop = Shop::new(pool, true).await;
+        let nul = || "nul\0".to_owned();
+        let ann = || Identity::user(ANN);
+        let price = shop.svc.delivery_price(ann(), nul(), 1, "courier".into()).await;
+        assert!(price.unwrap_err().msg.starts_with(NOT_OFFERED));
+        type Put = fn(&mut NewSubscription, String);
+        let fields: [Put; 4] = [
+            |w, id| w.product_id = id,
+            |w, id| w.delivery_method = id,
+            |w, id| w.address_id = id,
+            |w, id| w.method_id = id,
+        ];
+        for put in fields {
+            let mut wish = shop.wish();
+            put(&mut wish, nul());
+            assert_eq!(shop.start("key", wish).await.unwrap_err().status, Status::Invalid);
+        }
+
+        let seen = shop.delivered().await;
+        for field in ["delivery_method", "address_id", "method_id"] {
+            let change = serde_json::from_value(serde_json::json!({field: nul()})).unwrap();
+            assert_eq!(
+                shop.change(&seen, change).await.unwrap_err().status,
+                Status::Invalid,
+                "{field}"
+            );
+        }
+        let change = SubscriptionChange {
+            quantity: Some(3),
+            ..Default::default()
+        };
+        for refused in [
+            shop.svc.change_subscription(ann(), nul(), 1, change).await,
+            shop.svc.skip_delivery(ann(), nul(), 2, true).await,
+            shop.svc.pause_subscription(ann(), nul()).await,
+        ] {
+            assert!(refused.unwrap_err().msg.starts_with(NO_SUCH_SUBSCRIPTION));
+        }
+    })
+    .await;
+}
+
 /// The deletion is heard of while `accounts` still knew the person.
 #[tokio::test]
 async fn nothing_is_kept_for_a_deleted_account() {
@@ -456,9 +501,9 @@ async fn nothing_is_kept_for_a_deleted_account() {
 }
 
 #[tokio::test]
-async fn a_closed_module_refuses_every_start_and_asks_nobody() {
+async fn without_the_shops_address_every_start_is_refused_and_nobody_is_asked() {
     on_own_database(async |pool| {
-        let shop = Shop::new(pool, crate::service::START_OPEN).await;
+        let shop = Shop::new(pool, false).await;
         shop.refuses(shop.wish(), Status::Unavailable, NOT_OPEN).await;
         let price = shop
             .svc

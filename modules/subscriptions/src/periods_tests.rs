@@ -51,7 +51,7 @@ impl Shop {
     }
 
     /// `payments` tells a period of the only subscription.
-    async fn strike(&self) {
+    pub(crate) async fn strike(&self) {
         let due = PeriodDue {
             schedule_id: "schedule".into(),
             caller: "subscriptions".into(),

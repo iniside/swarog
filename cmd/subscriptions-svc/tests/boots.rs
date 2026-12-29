@@ -13,8 +13,8 @@ use bus::AnyTx;
 use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Identity, Status};
-use paymentsapi::ScheduleState;
-use subscriptionsapi::{Keeping, NewSubscription, Offers, Subscribing, MAX_ASKED_PRODUCTS, NOT_OPEN};
+use paymentsapi::{HeldMethodState, ScheduleState};
+use subscriptionsapi::{Keeping, NewSubscription, Offers, Subscribing, MAX_ASKED_PRODUCTS, METHOD_UNUSABLE};
 
 #[path = "../../../modules/subscriptions/src/fake_shop.rs"]
 mod fake_shop;
@@ -190,10 +190,17 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
             .try_require::<dyn Subscribing>(subscriptionsapi::subscribing_rpc::REGISTRY_KEY)
             .expect("remote_factories provides the starting");
         let start = subscribing.start_subscription(Identity::user(CAT), "key".into(), wish());
-        let refused = start.await.unwrap_err();
-        assert_eq!(refused.status, Status::Unavailable);
-        assert!(refused.msg.starts_with(NOT_OPEN), "{refused:?}");
+        // Its key names the one that was taken before the second start of the process.
+        match start.await {
+            Ok(known) => assert!(answers && known.method_id.as_deref() == Some("card"), "{known:?}"),
+            Err(refused) => {
+                let conflict = !answers && refused.status == Status::Conflict;
+                assert!(conflict, "only a text nobody read is in the way: {refused:?}");
+            }
+        }
         offer_the_product(caller, answers).await;
+        let told = offers.list_offers(vec![PRODUCT.into()]).await.unwrap();
+        assert_eq!(told.len(), usize::from(answers), "{told:?}");
         if answers {
             wait_start(&pool, "active", &svc).await;
             let kept = payments.kept.lock().unwrap().clone();
@@ -233,7 +240,27 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
                 .try_require::<dyn Keeping>(subscriptionsapi::keeping_rpc::REGISTRY_KEY)
                 .expect("remote_factories provides the keeping");
             let cat = || Identity::user(CAT);
-            let id = keeping.my_subscriptions(cat()).await.unwrap().remove(0).subscription.id;
+            payments.method_becomes("card", HeldMethodState::Removed);
+            let removed = paymentsevents::MethodChanged {
+                method_id: "card".into(),
+                user_id: CAT.into(),
+                change: paymentsevents::MethodChange::Removed,
+                provider: "fake".into(),
+            };
+            emit(&pool, &paymentsevents::METHOD_CHANGED, &removed).await;
+            let deadline = Instant::now() + BOOT_HANG_GUARD;
+            let id = loop {
+                let kept = keeping.my_subscriptions(cat()).await.unwrap().remove(0);
+                if kept.obstacle.as_deref() == Some(METHOD_UNUSABLE) {
+                    break kept.subscription.id;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the card is still good; log:\n{}",
+                    svc.log_text()
+                );
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            };
             keeping.pause_subscription(cat(), id).await.unwrap();
             let deadline = Instant::now() + BOOT_HANG_GUARD;
             while payments.stands.lock().unwrap()[0].1.state != ScheduleState::Paused {
@@ -264,12 +291,15 @@ fn wish() -> NewSubscription {
         product_id: PRODUCT.into(),
         quantity: 1,
         rhythm_months: 1,
+        delivery_method: "courier".into(),
+        address_id: "home".into(),
+        method_id: "card".into(),
         language: "pl".into(),
         ..Default::default()
     }
 }
 
-/// A start as the module keeps it, for CAT: nobody can start one from outside yet.
+/// A start as the module keeps it, for CAT, before `payments` was asked.
 async fn take_a_start(pool: &sqlx::PgPool) {
     sqlx::query(
         "SELECT subscriptions.begin_subscription($1, 'key', jsonb_build_object('product_id', $2, 'quantity', 1, \

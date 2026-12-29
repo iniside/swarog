@@ -6720,6 +6720,7 @@ dependencies = [
  "review",
  "rustls",
  "scheduler",
+ "sealing",
  "serde_json",
  "shipping",
  "shop",

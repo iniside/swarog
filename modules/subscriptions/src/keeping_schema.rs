@@ -21,8 +21,7 @@
 //! - After a try that brought nothing the period is `open` again, so that the person can change it, the card first of all. Before
 //!   the next one the state is read under the lock: of one that is paused or ended the period is closed.
 //! - `told_total` is the total of the contents that were told: after a change it is not shown until the next telling.
-//! - To take a card again that the bank renewed is no change here, though the schedule may have lost it: whoever hears of the
-//!   renewal sets `schedule_ask_at`.
+//! - To choose the card that holds again is a change only while it is in the way (`method_unusable`): it can be good again.
 //! - A pause and an end close the period that waits and give its day back to `next_delivery`, unless it was to be skipped.
 //!
 //! `schedule_ask_at` of a subscription that is not `starting` belongs to `take_tellings`.
@@ -177,7 +176,7 @@ END
 $$;
 
 -- Changes what p_wish names. p_version is the one the person saw.
-CREATE OR REPLACE FUNCTION subscriptions.change_subscription(
+CREATE OR REPLACE FUNCTION subscriptions.change_kept(
 	p_user text, p_id text, p_version bigint, p_wish jsonb, p_days_ahead integer, p_most_days integer, p_take_up integer
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -189,6 +188,7 @@ DECLARE
 	v_computed date;
 	v_next     date;
 	v_contents boolean;
+	v_card     boolean;
 BEGIN
 	IF s.id IS NULL THEN
 		RETURN jsonb_build_object('refused', 'no_such_subscription');
@@ -206,8 +206,10 @@ BEGIN
 	v_next := coalesce(v_day, v_computed);
 	v_contents := (w.quantity, w.delivery_method, w.address_id)
 		IS DISTINCT FROM (s.quantity, s.delivery_method, s.address_id);
-	IF NOT v_contents AND v_next = v_stands AND w.rhythm_months = s.rhythm_months
-	   AND w.method_id IS NOT DISTINCT FROM s.method_id THEN
+	v_card := w.method_id IS DISTINCT FROM s.method_id OR (p_wish ? 'method_id' AND (s.obstacle = 'method_unusable' OR EXISTS (
+		SELECT 1 FROM subscriptions.periods
+		 WHERE subscription_id = p_id AND closed_at IS NULL AND (state, obstacle) = ('open', 'method_unusable'))) IS TRUE);
+	IF NOT v_contents AND NOT v_card AND v_next = v_stands AND w.rhythm_months = s.rhythm_months THEN
 		RETURN jsonb_build_object('kept', subscriptions.kept_subscription(s, p_days_ahead, p_take_up));
 	ELSIF s.version <> p_version THEN
 		RETURN jsonb_build_object('refused', 'changed_meanwhile');
@@ -231,8 +233,10 @@ BEGIN
 		       charge_from = NULL, next_at = CASE state WHEN 'open' THEN now() ELSE next_at END
 		 WHERE subscription_id = p_id AND closed_at IS NULL;
 	END IF;
-	IF w.method_id IS DISTINCT FROM s.method_id THEN
-		UPDATE subscriptions.periods SET next_at = now()
+	IF v_card THEN
+		UPDATE subscriptions.periods
+		   SET next_at = now(), obstacle_since = CASE WHEN obstacle <> 'method_unusable' THEN obstacle_since END,
+		       obstacle = nullif(obstacle, 'method_unusable')
 		 WHERE subscription_id = p_id AND closed_at IS NULL AND state = 'open';
 		IF s.obstacle = 'method_unusable' THEN
 			w.obstacle := NULL;
@@ -386,23 +390,6 @@ LANGUAGE sql VOLATILE AS $$
 	RETURNING jsonb_build_object('id', s.id, 'version', s.version, 'state', s.state, 'schedule_ref', s.schedule_ref,
 		'user_id', s.user_id, 'method_id', s.method_id, 'rhythm_months', s.rhythm_months,
 		'next_delivery', s.next_delivery, 'next_number', subscriptions.next_number(s.id))
-$$;
-
--- What became of a telling of the row at p_version; a row changed since is told again. 'told', 'method_unusable', or
--- 'schedule_ended', after which it gets a schedule under a new reference.
-CREATE OR REPLACE FUNCTION subscriptions.settle_telling(p_id text, p_version bigint, p_outcome text) RETURNS void
-LANGUAGE plpgsql VOLATILE AS $$
-BEGIN
-	PERFORM subscriptions.lock_user(user_id) FROM subscriptions.subscriptions WHERE id = p_id;
-	UPDATE subscriptions.subscriptions SET schedule_asking_until = NULL WHERE id = p_id;
-	UPDATE subscriptions.subscriptions
-	   SET schedule_asks = 0, last_error = NULL,
-	       schedule_ask_at = CASE p_outcome WHEN 'schedule_ended' THEN now() END,
-	       schedule_ref = CASE p_outcome WHEN 'schedule_ended' THEN gen_random_uuid()::text ELSE schedule_ref END,
-	       obstacle = CASE p_outcome WHEN 'method_unusable' THEN p_outcome ELSE obstacle END,
-	       obstacle_since = CASE p_outcome WHEN 'method_unusable' THEN now() ELSE obstacle_since END
-	 WHERE id = p_id AND version = p_version;
-END
 $$;
 
 -- Payments gave no answer. The lease stays, so that a call that is still on its way does not come after a newer one.

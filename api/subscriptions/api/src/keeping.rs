@@ -74,7 +74,7 @@ pub struct KeptSubscription {
     pub created_at: String,
     pub state_since: String,
     /// Why it has its state: `customer` when the person chose it, `charge_failed` when it was paused after three failed tries
-    /// to charge a delivery. A reader shows a word it does not know as no reason.
+    /// to charge a delivery, `not_delivered` after two deliveries in a row that could not be made. A reader shows a word it does not know as no reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_reason: Option<String>,
     /// Until when an ended one can be taken up again; absent when it cannot be.
@@ -85,10 +85,13 @@ pub struct KeptSubscription {
     /// The number of the delivery of `next_delivery`, and whether it is to be skipped.
     pub next_number: i64,
     pub next_skipped: bool,
-    /// Why nothing can be delivered: `method_unusable` when it needs another payment method. An open word, as `state_reason`.
+    /// Why nothing can be delivered now: `method_unusable` when it needs another payment method, or the same one, chosen
+    /// again, once that can be charged; `no_address`, `no_delivery`, `email_not_verified`, `not_offered`, `total_too_small`,
+    /// `out_of_stock` or `not_chargeable`. It is looked at each day, and after a week the delivery is passed over.
+    /// `charge_declined` and `customer_needed` are of a failed charge. An open word, as `state_reason`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub obstacle: Option<String>,
-    /// How many deliveries were passed over, in all.
+    /// How many deliveries were passed over, in all, by the person or because they could not be made.
     pub skipped: i64,
     /// The next delivery in each of `RHYTHM_MONTHS`; empty for an ended one.
     pub rhythm_days: Vec<RhythmDay>,
