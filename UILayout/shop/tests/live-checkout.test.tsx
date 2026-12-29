@@ -279,7 +279,7 @@ describe('address and email', () => {
     type('Street and number', 'Prosta 1');
     type('Postal code', '00-001');
     type('City', 'Warsaw');
-    expect(main().queryByRole('checkbox')).toBeNull();
+    expect(main().queryByRole('checkbox', { name: /address book/ })).toBeNull();
     await press('Review the order');
     await at(router, '/checkout/review');
     expect(app.parseDraft(sessionStorage.getItem(app.DRAFT_KEY))).toMatchObject({ email: 'ann@example.com', address: home });

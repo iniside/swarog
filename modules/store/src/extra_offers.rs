@@ -11,11 +11,6 @@ use crate::families::check_line;
 use crate::listing::check_currency;
 use crate::service::{internal, Service};
 
-/// Whether an operator can switch an extra on. While it is closed no customer can be sold one.
-pub(crate) const SWITCH_IS_OPEN: bool = false;
-pub(crate) const SWITCH_CLOSED: &str =
-    "no extra can be switched on yet, because refunds, returns, mails and the shop page do not count extras in this release";
-
 pub(crate) const MAX_EXTRA_OFFERS: usize = 50;
 pub(crate) const MAX_EXTRA_NAME_BYTES: usize = 80;
 pub(crate) const MAX_EXTRA_TEXT_BYTES: usize = 300;
@@ -246,20 +241,6 @@ impl ExtraSettings {
 impl Service {
     /// Adds the offer `key` without `expected`, else replaces its settings if it is still at that revision.
     pub(crate) async fn save_extra_offer(
-        &self,
-        key: &str,
-        expected: Option<u64>,
-        settings: &ExtraSettings,
-        operator: &str,
-    ) -> Result<ExtraSaved, Error> {
-        if settings.active && !SWITCH_IS_OPEN {
-            return Err(Error::conflict(SWITCH_CLOSED));
-        }
-        self.write_extra_offer(key, expected, settings, operator).await
-    }
-
-    /// [`Service::save_extra_offer`] that does not look at the switch.
-    pub(crate) async fn write_extra_offer(
         &self,
         key: &str,
         expected: Option<u64>,

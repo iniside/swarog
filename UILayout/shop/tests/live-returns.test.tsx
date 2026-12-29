@@ -160,6 +160,7 @@ describe('asking for a return', () => {
     press('Send the request');
     expect(screen.getByText('Choose at least one product.')).toBeTruthy();
     expect(screen.getByText('Choose a reason.')).toBeTruthy();
+    expect(screen.getByText(/for the next one once this one is finished\. The last day to ask can pass in the meantime\./)).toBeTruthy();
     expect(asks(server)).toHaveLength(0);
   });
 
@@ -223,6 +224,7 @@ describe('asking for a return', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Return products' }));
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Sheath/ }).disabled).toBe(true);
     expect(screen.getByRole('checkbox', { name: /Knife/ }).closest('label')!.textContent).toContain('Can still be returned: 1 of 2');
+    expect(screen.queryByText(/The last day to ask can pass/)).toBeNull();
   });
 
   it.each([

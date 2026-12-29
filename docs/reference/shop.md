@@ -715,8 +715,10 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 
 An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. It belongs to a line of the cart and is no
 product. An operator keeps the extras on Shop → Extras (role operator or admin; `modules/store/src/admin_extras.rs`), in the table
-`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): the shop page
-does not show extras yet.
+`store.extra_offers` (`modules/store/src/extra_offers.rs`). The shop has none until an operator adds one and switches it on.
+
+**Before an extra is switched on** every store, erp, loyalty and shipping process and the shop page must run this version: an older one does not
+count the price of an extra. The page and the switch say so (`SWITCH_WARNING` in `modules/store/src/admin_extras.rs`).
 
 | Setting | Rule |
 |---|---|
@@ -1027,7 +1029,7 @@ checkout with the total shown, sets the address with the email and begins the pa
   order back for the same user, in the cart and on the product page (`ownHold.ts`), until the order ends, 35 minutes at the longest.
 - **Another user** never gets the earlier order sent under their name. While it may hold stock the page says so.
 - **After a refusal** the page reads the products and delivery methods again and shows what changed; the customer presses again.
-- The address and email leave the browser's storage once the order holds them.
+- The address, the email and the present leave the browser's storage once the order holds them.
 - **The order's page** (`#/orders/<id>`, `OrderPage.tsx`) reads an order that waits for its payment again with growing pauses, about 80 seconds in
   all, and then offers to check again. No field tells a declined payment from an unfinished one, so it only says the payment is not confirmed.
   An order that can no longer be paid, while this browser had opened its payment page, gets one such round first, as the payment may still be on its way.
@@ -1160,6 +1162,16 @@ up itself and keeps the locker's own address, with the code first in the second 
 | 400 `present_day_refused` | The wished day is not a day from tomorrow to 60 days ahead |
 
 The words are `PRESENT_*` of `api/shipping/api/src/present.rs`. None of these changes the order or its address.
+
+**In the live shop** (`presents.ts`, `PresentParts.tsx` and `PresentOnOrder.tsx` in `UILayout/shop/src/live`):
+
+- The address step asks for it, for a courier and a locker alike, and says that the mails go to the buyer only and that the carrier may use the number
+  given with the address. The tab keeps what was said until the order holds it. An order for a company is not asked and is sent none.
+- "Order and pay" sends it with the address. After a refusal nothing is paid and the same order goes on. When the answer tells no present, an older
+  shipping dropped it: the page says so and opens no payment; the next press pays the order as an ordinary one.
+- The order's page shows it. Until the payment it can be changed or taken away there alone: the page reads the shipment again and sends its address back with
+  the email, which it asks for, since the call replaces both. A locker chosen on that page takes the present along. For this the page reads
+  the shipment of an unpaid order by courier too, once.
 
 ### The carrier of a parcel
 

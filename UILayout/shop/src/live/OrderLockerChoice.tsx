@@ -1,5 +1,5 @@
 /** An order that goes to a parcel locker and has none: the choice of one, on the order's own page. */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Banner } from '@kovan/ds/components/Feedback';
@@ -22,6 +22,10 @@ import { wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
 import { lockerWord } from './lockers';
 import type { Locker, LockerWord } from './lockers';
+import { PresentFields } from './PresentParts';
+import { draftOf, presentDropped, presentErrors, presentToSend, presentWord } from './presents';
+import type { PresentDraft } from './presents';
+import { presentText } from './presentText';
 import type { ShipmentRead } from './useShipment';
 import { setOrderAddress } from './orders';
 import type { LiveOrder } from './orders';
@@ -30,18 +34,31 @@ import { checkoutOf } from './requestOrder';
 /** What the last press came to; `rejected` is a refusal of the fields, `changed` of the order as it stands. */
 type Told = LockerWord | 'rejected' | 'changed' | 'unsure';
 
+interface Props {
+  order: LiveOrder;
+  userId: string;
+  shipment: ShipmentRead;
+  /** This browser's record of this order, where it has one. */
+  mine?: Attempt;
+  kept: { current?: Kept };
+  again: () => void;
+  /** Told after a save whether an older service passed over the present. */
+  onPresent: (dropped: boolean) => void;
+}
+
 /** What was picked and typed, held by the page while the choice is off it for a new read. */
 export interface Kept {
   locker?: Locker;
   recipient: string;
   phone: string;
   email?: string;
+  present?: PresentDraft;
 }
 
-/** `mine` is this browser's record of this order, where it has one. */
-export function OrderLockerChoice({ order, userId, shipment, mine, kept, again }: { order: LiveOrder; userId: string; shipment: ShipmentRead; mine?: Attempt; kept: { current?: Kept }; again: () => void }) {
+export function OrderLockerChoice({ order, userId, shipment, mine, kept, again, onPresent }: Props) {
   const x = useText(checkoutText);
   const p = useText(lockerText);
+  const g = useText(presentText);
   const account = useText(pagesText);
   const draft = useDraft();
   const held = shipment.shipment?.address;
@@ -55,6 +72,12 @@ export function OrderLockerChoice({ order, userId, shipment, mine, kept, again }
   const email = typedEmail ?? (profile.status === 'ready' ? profile.data?.details.contact_email : undefined) ?? '';
   const [told, setTold] = useState<Told>();
   const paid = wasPaid(order);
+  const holds = shipment.shipment?.present;
+  const [said, setSaid] = useState(kept.current ? kept.current.present : mine ? draft.present : undefined);
+  /** A paid order takes a present only with its first address. */
+  const canBePresent = !order.company && !order.subscription && (!paid || shipment.shipment === null);
+  const present = canBePresent ? (said ?? draftOf(holds)) : undefined;
+  const dropped = useRef(false);
 
   const form = useSaveForm({
     check: () => ({
@@ -62,10 +85,12 @@ export function OrderLockerChoice({ order, userId, shipment, mine, kept, again }
       'checkout-email': emailError(email, x),
       ...fieldErrors({ ...fieldsOf(), recipient, phone }, ['recipient', 'phone'], account),
       ...(!phone.trim() && { 'address-phone': p.phoneRequired }),
+      ...presentErrors(present, holds, g),
     }),
     save: async () => {
       setTold(undefined);
-      await setOrderAddress(order.id, contactOf({ recipient, phone }), email.trim(), useSettings.getState().lang, userId, locker!.code);
+      const sent = presentToSend(present);
+      dropped.current = presentDropped(sent, await setOrderAddress(order.id, contactOf({ recipient, phone }), email.trim(), useSettings.getState().lang, userId, locker!.code, sent));
       await browserLock(async () => {
         const now = readAttempt();
         if (now?.orderId === order.id && now.userId === userId) writeAttempt({ ...now, addressed: true });
@@ -74,15 +99,21 @@ export function OrderLockerChoice({ order, userId, shipment, mine, kept, again }
     saved: () => {
       void keepOrderEmail(order.id, email, userId);
       if (mine) clearPersonal();
+      onPresent(dropped.current);
       shipment.forget();
       again();
     },
-    refused: (status, reason) => setTold(lockerWord(reason) ?? (status === 400 ? 'rejected' : status === 404 || status === 409 ? 'changed' : 'unsure')),
+    refused: (status, reason) => {
+      const about = presentWord(reason);
+      if (about === 'present_message_refused') return { 'present-message': g.fieldRefused[about] };
+      if (about === 'present_day_refused') return { 'present-day': g.fieldRefused[about] };
+      setTold(lockerWord(reason) ?? (about ? 'changed' : status === 400 ? 'rejected' : status === 404 || status === 409 ? 'changed' : 'unsure'));
+    },
   });
 
   const checkAgain = () => {
     setTold(undefined);
-    kept.current = { locker, recipient, phone, email: typedEmail };
+    kept.current = { locker, recipient, phone, email: typedEmail, present: said };
     shipment.forget();
     again();
   };
@@ -135,6 +166,7 @@ export function OrderLockerChoice({ order, userId, shipment, mine, kept, again }
           }}
         />
         <EmailField value={email} error={form.errors['checkout-email']} onChange={setEmail} />
+        {canBePresent && <PresentFields value={present} errors={form.errors} onChange={setSaid} />}
         {words && (
           <div ref={form.alert} tabIndex={-1} className="focus-ring rounded-skin">
             <Banner

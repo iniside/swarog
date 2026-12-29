@@ -495,7 +495,7 @@ describe('a saved address and a locker', () => {
     const router = open('/checkout/address');
     expect((await field('Recipient')).value).toBe('Ann Smith');
     expect((await field('Phone')).value).toBe('111222333');
-    expect(main().queryByRole('checkbox')).toBeNull();
+    expect(main().queryByRole('checkbox', { name: /address book/ })).toBeNull();
     expect(main().queryByRole('radio')).toBeNull();
     await click('button', 'Work, Bea Smith, 444555666');
     expect((await field('Recipient')).value).toBe('Bea Smith');
@@ -584,10 +584,11 @@ describe('the order page of an order to a locker', () => {
     await main().findByRole('heading', { name: MISSING });
   });
 
-  it('reads no shipment of an unpaid order by courier', async () => {
+  it('reads the shipment of an unpaid order by courier once, for its present, and offers no locker', async () => {
     await placed('pending', 'courier');
     await main().findByRole('button', { name: 'Pay again' });
-    expect(shop.made(SHIPMENT)).toEqual([]);
+    expect(shop.made(SHIPMENT)).toHaveLength(1);
+    expect(main().queryByRole('heading', { name: MISSING })).toBeNull();
   });
 
   it.each([

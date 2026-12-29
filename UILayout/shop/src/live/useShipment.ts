@@ -29,14 +29,17 @@ export interface ShipmentRead {
 const follows = (order: LiveOrder, shipment?: LiveShipment | null) =>
   shipment?.status === 'shipped' && shipment.parcel !== undefined && shipment.parcel.state !== 'returned' && order.state !== 'refunded' && order.state !== 'chargeback';
 
-/** Read with every read of an order that got past payment or goes to a locker; the last answer stays while the next is on its way. */
+/** An order that waits for its payment and can be a present: of a delivery by courier only that is told then. */
+const readOnce = (order: LiveOrder) => order.payable && !order.company && !order.subscription;
+
+/** Read with every read of an order that got past payment or goes to a locker, and once for one that `readOnce`; the last answer stays while the next is on its way. */
 export function useShipment(order: LiveOrder, userId: string): ShipmentRead {
   const [state, setState] = useState<Omit<ShipmentRead, 'reload' | 'forget'>>({ failed: false });
   const [round, setRound] = useState(0);
   const last = useRef<LiveShipment | null>(undefined);
   // A parcel ships, or is cancelled, without the order's state changing: each order read is a reason to ask.
   useEffect(() => {
-    if (!wasPaid(order) && !isLocker(order.delivery)) return;
+    if (!wasPaid(order) && !isLocker(order.delivery) && !(readOnce(order) && last.current === undefined)) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     let errors = 0;

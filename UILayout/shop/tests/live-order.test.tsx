@@ -1305,15 +1305,16 @@ describe('what happened to the order', () => {
     await says('Being prepared');
   });
 
-  it('reads no shipment before the payment, and reads it when the order is paid', async () => {
+  it('reads the shipment once before the payment, and again when the order is paid', async () => {
     await ordered();
     shop.orders[0]!.shipment = { status: 'awaiting' };
     await reload('/orders/o1');
     await screen.findByRole('timer');
-    expect(reads()).toBe(0);
+    await waitFor(() => expect(reads()).toBe(1));
+    expect(main().queryByRole('region', { name: 'Shipment' })).toBeNull();
     shop.orders[0]!.state = 'paid';
     await says('Being prepared');
-    expect(reads()).toBe(1);
+    expect(reads()).toBe(2);
   });
 });
 

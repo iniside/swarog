@@ -167,8 +167,8 @@ render: () => {
   };
 
   // ---------- store: extras ----------
-  const extrasClosed = "no extra can be switched on yet, because refunds, returns, mails and the shop page do not count extras in this release";
-  const extrasNote = `An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. A customer adds it to the product in the cart. You can set extras up now, but ${extrasClosed}.`;
+  const extrasWarning = "Before an extra is switched on, every store, erp, loyalty and shipping process and the shop page must run this version: an older one does not count the price of an extra.";
+  const extrasNote = `An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. A customer adds it to the product in the cart. ${extrasWarning}`;
   P.extraForm = key => {
 const e = S.extras.find(x => x.key === key);
 const v = (value, empty = "") => e ? String(value(e) || empty) : empty;
@@ -187,7 +187,7 @@ UI.modal(`${frag({ module: "store", point: "page", prim: "Form" }, `<div class="
   { label: "Categories", type: "textarea", typeName: "text", value: v(x => x.names), help: "All of them, one per line: a category's reference, id or name, at most 50. A product that joins a category later is covered." },
   { label: "Add products", type: "textarea", typeName: "text", value: "", help: "One per line, a product's reference or id. An extra names at most 500." },
   { label: "Add all variants of families", type: "textarea", typeName: "text", value: "", help: "One per line, a family's reference or id. Adds the variants it has now; one that joins later is not covered." },
-  { label: "On", type: "bool", value: false, disabled: true, help: `Closed: ${extrasClosed}.` },
+  { label: "On", type: "bool", value: !!e && e.on, help: `Customers can add an extra that is on. ${extrasWarning}` },
 ] })}${e ? `<div class="muted" style="font-size:12px;margin-top:10px">An edit changes no order already made. An extra is never deleted: switch it off.</div>` : ""}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('Extra saved')">${e ? "Save extra" : "Add extra"}</button></div>`);
   };
   P.storeExtras = {
@@ -196,9 +196,9 @@ render: () => {
   const list = qs().get("extras") === "none" ? [] : S.extras;
   const applies = e => e.names ? `${e.names.split("\n").length} categories` : e.applies;
   const t = panel({ c: pg("store", "DataTable"), flush: true, title: "Extras", tools: `<button class="btn sm primary" onclick="PAGES.extraForm('')">${icon("plus")} New extra…</button>`,
-    body: list.length ? `<div class="banner warn">${icon("alert")} ${extrasNote}</div>` + table({
+    body: list.length ? `<div class="banner info">${icon("info")} ${extrasNote}</div>` + table({
       cols: [{ label: "Extra" }, { label: "State" }, { label: "Price of a piece", num: true }, { label: "Customer's text" }, { label: "Applies to" }, { label: "Return" }, { label: "ERP product" }, { label: "Edited (UTC)" }, { label: "" }],
-      rows: list.map(e => ["PL " + esc(e.name[0]) + sub("EN " + esc(e.name[1])) + sub(mono(e.key)), badge("off", ""), `<span class="mono">${m(e.price, e.currency)}</span>` + sub(`VAT ${(e.vat / 100).toFixed(2)} %`),
+      rows: list.map(e => ["PL " + esc(e.name[0]) + sub("EN " + esc(e.name[1])) + sub(mono(e.key)), e.on ? badge("on", "ok") : badge("off", ""), `<span class="mono">${m(e.price, e.currency)}</span>` + sub(`VAT ${(e.vat / 100).toFixed(2)} %`),
         e.textMax ? `up to ${e.textMax} characters` : dash, applies(e), e.noReturn ? badge("only when faulty", "warn") : badge("as usual", ""), mono(e.erp), dim(e.at) + sub(esc(e.by)),
         `<span class="row" style="justify-content:flex-end"><button class="btn sm" onclick="PAGES.extraForm('${e.key}')">${icon("edit")} Edit extra…</button></span>`]),
       total: `${list.length} extras`, page: "1 / 1" }) : UI.stateBlock("empty", { title: "No extras yet", detail: extrasNote, actions: "" }) });

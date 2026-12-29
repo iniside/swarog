@@ -8,9 +8,9 @@ import { checkoutText } from './text';
 
 export const emailError = (email: string, x: { emailRequired: string; emailInvalid: string }) => (!email.trim() ? x.emailRequired : !isOrderEmail(email) ? x.emailInvalid : undefined);
 
-export function EmailField({ value, error, onChange }: { value: string; error?: string; onChange: (value: string) => void }) {
+export function EmailField({ value, hint, error, onChange }: { value: string; hint?: string; error?: string; onChange: (value: string) => void }) {
   const x = useText(checkoutText);
-  return <Input id="checkout-email" type="email" autoComplete="email" required label={x.email} hint={x.emailHint} value={value} error={error} onChange={(e) => onChange(e.target.value)} />;
+  return <Input id="checkout-email" type="email" autoComplete="email" required label={x.email} hint={hint ?? x.emailHint} value={value} error={error} onChange={(e) => onChange(e.target.value)} />;
 }
 
 export function ContactFields({ recipient, phone, errors, onChange }: { recipient: string; phone: string; errors: Errors; onChange: (part: { recipient?: string; phone?: string }) => void }) {

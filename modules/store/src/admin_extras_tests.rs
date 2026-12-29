@@ -110,22 +110,21 @@ fn wrap() -> Input {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_page_shows_the_closed_switch_and_why_and_no_form_opens_it() {
+async fn the_forms_switch_an_extra_on_and_off_and_warn_of_older_processes() {
     let Some(shared) = test_pool().await else { return };
     let (database, pool) = own_database(&shared).await;
     let svc = service(&pool).await;
     let a = admin(&svc, &pool);
     match page(&a).await.primitive {
-        Primitive::Empty { detail, .. } => assert!(detail.contains(SWITCH_CLOSED), "{detail}"),
+        Primitive::Empty { detail, .. } => assert!(detail.contains(SWITCH_WARNING), "{detail}"),
         other => panic!("expected an empty page, got {other:?}"),
     }
-    assert_eq!(
-        errors(send(&a, None, None, &with(&wrap(), &[("active", "true")])).await),
-        ["active"]
-    );
+    svc.upsert_own_products(vec![decl("board", 100)]).await.unwrap();
+    let product = id_of(&pool, storeapi::SOURCE_OWN, "board").await;
     saved(send(&a, None, None, &wrap()).await);
     assert_eq!(errors(send(&a, None, None, &wrap()).await), ["key"], "the key is taken");
-    assert!(page(&a).await.banner.unwrap().text.contains(SWITCH_CLOSED));
+    assert!(page(&a).await.banner.unwrap().text.contains(SWITCH_WARNING));
+    assert!(offered(&svc, &product).await.is_empty(), "off until it is switched on");
     assert_eq!(
         row(&a).await[..7],
         [
@@ -141,17 +140,25 @@ async fn the_page_shows_the_closed_switch_and_why_and_no_form_opens_it() {
 
     let form = opened(&a, "wrap").await;
     let switch = form.fields.iter().find(|f| f.key == "active").unwrap();
-    assert!(switch.readonly && switch.help.as_ref().unwrap().contains(SWITCH_CLOSED));
+    assert!(!switch.readonly && switch.help.as_ref().unwrap().contains(SWITCH_WARNING));
     let on = with(&values(&form), &[("active", "true")]);
-    assert_eq!(errors(send(&a, Some("wrap"), Some(1), &on).await), ["active"]);
+    saved(send(&a, Some("wrap"), Some(1), &on).await);
+    assert_eq!(row(&a).await[1], "on");
+    assert_eq!(offered(&svc, &product).await.len(), 1);
+    let off = with(&on, &[("active", "false")]);
+    saved(send(&a, Some("wrap"), Some(2), &off).await);
     assert_eq!(row(&a).await[1], "off");
+    assert!(offered(&svc, &product).await.is_empty());
+    let new_and_on = with(&wrap(), &[("key", "ribbon"), ("active", "true")]);
+    saved(send(&a, None, None, &new_and_on).await);
+    assert_eq!(offered(&svc, &product).await.len(), 1, "a new one can be on at once");
 
     svc.upsert_products("erp".into(), vec![decl("knife", 100)])
         .await
         .unwrap();
     let mut nameless = with(&values(&form), &[("price", "0")]);
     nameless.remove("erp_ref");
-    assert_eq!(errors(send(&a, Some("wrap"), Some(1), &nameless).await), ["erp_ref"]);
+    assert_eq!(errors(send(&a, Some("wrap"), Some(3), &nameless).await), ["erp_ref"]);
     drop_database(&shared, &database, pool).await;
 }
 

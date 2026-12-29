@@ -8,14 +8,20 @@ import { ADDRESS_KEYS, addressOf, AddressFields, contactOf, fieldErrors, fieldsO
 import { listAddresses, MAX_ADDRESSES } from '../account/addresses';
 import type { SavedAddress } from '../account/addresses';
 import { useSaveForm } from '../account/Form';
+import type { Errors } from '../account/Form';
 import { pagesText } from '../account/pagesText';
 import { loadProfile } from '../account/profile';
 import { useAccount } from '../account/session';
+import { getShipment } from '../orders';
+import { PresentFields } from '../PresentParts';
+import { draftOf, presentErrors } from '../presents';
+import { presentText } from '../presentText';
 import { useCheckoutPaths } from '../requestOrder';
 import { useCartRows } from '../useCartRows';
+import type { CartRows } from '../useCartRows';
 import { ContactFields, EmailField, emailError } from './ContactFields';
 import { setDraft, useDraft } from './draft';
-import { CheckoutLayout, Gate, retrying } from './Frame';
+import { CheckoutLayout, Gate, retrying, useAddressed } from './Frame';
 import { lockerText } from './lockerText';
 import { checkoutText } from './text';
 import { useDelivery } from './useDelivery';
@@ -32,12 +38,50 @@ export function AddressStep() {
   const cart = useCartRows();
   const { pricing, delivery } = useDelivery(cart);
   const { status, userId } = useAccount();
+  const present = usePresent(cart, pricing.companyId !== undefined);
+  const form = { member: status === 'signedIn', present };
   return (
     <Gate step="address" cart={cart}>
       <CheckoutLayout step="address" title={toLocker ? p.contactTitle : x.addressTitle} cart={cart} pricing={pricing} delivery={delivery}>
-        {toLocker ? <ContactForm key={userId} member={status === 'signedIn'} /> : <AddressForm key={userId} member={status === 'signedIn'} />}
+        {toLocker ? <ContactForm key={userId} {...form} /> : <AddressForm key={userId} {...form} />}
       </CheckoutLayout>
     </Gate>
+  );
+}
+
+interface StepForm {
+  member: boolean;
+  present: ReturnType<typeof usePresent>;
+}
+
+/** What the step shows and sends on about a present: what was said here, else what the order already made for this cart has. */
+function usePresent(cart: CartRows, forCompany: boolean) {
+  const x = useText(presentText);
+  const { present } = useDraft();
+  const made = useAddressed(cart);
+  const id = made?.orderId;
+  const read = useAsync(async () => (id !== undefined ? (await getShipment(id, made!.userId))?.present : undefined), [id, made?.userId]);
+  const held = read.status === 'ready' ? read.data : undefined;
+  const value = present ?? draftOf(held);
+  return {
+    value,
+    forCompany,
+    loading: present === undefined && id !== undefined && read.status === 'loading',
+    unread: present === undefined && id !== undefined && read.status === 'error',
+    check: () => (forCompany ? {} : presentErrors(value, held, x)),
+  };
+}
+
+function PresentPart({ present: { value, forCompany, loading, unread }, errors }: { present: StepForm['present']; errors: Errors }) {
+  const x = useText(presentText);
+  const c = useText(checkoutText);
+  if (forCompany) return value?.on ? <Banner tone="warning" title={x.company} /> : null;
+  if (loading) return <Skeleton className="h-12 w-full" label={c.loading} />;
+  return (
+    <>
+      <PresentFields value={value} errors={errors} onChange={(present) => setDraft({ present, address: undefined })} />
+      {unread && <p className="type-small text-warning">{x.unread}</p>}
+    </>
   );
 }
 
@@ -65,7 +109,7 @@ function StepButtons({ busy }: { busy: boolean }) {
 }
 
 /** For a parcel locker: who collects the parcel and how to reach them. */
-function ContactForm({ member }: { member: boolean }) {
+function ContactForm({ member, present }: StepForm) {
   const x = useText(checkoutText);
   const p = useText(lockerText);
   const account = useText(pagesText);
@@ -84,10 +128,11 @@ function ContactForm({ member }: { member: boolean }) {
       'checkout-email': emailError(email, x),
       ...fieldErrors(fields, ['recipient', 'phone'], account),
       ...(!fields.phone.trim() && { 'address-phone': p.phoneRequired }),
+      ...present.check(),
     }),
     // What differs from the default stays as typed, else opening the step again would fill in the default's.
     save: async () =>
-      setDraft({ email: email.trim(), savedId: undefined, save: undefined, address: contactOf(fields), ...((fields.recipient !== usual?.recipient || fields.phone !== usual?.phone) && { typed: fields }) }),
+      setDraft({ email: email.trim(), savedId: undefined, save: undefined, present: present.value, address: contactOf(fields), ...((fields.recipient !== usual?.recipient || fields.phone !== usual?.phone) && { typed: fields }) }),
     saved: () => void navigate(`${start}/review`),
     refused: () => {},
   });
@@ -116,12 +161,13 @@ function ContactForm({ member }: { member: boolean }) {
         </div>
       )}
       <ContactFields recipient={fields.recipient} phone={fields.phone} errors={form.errors} onChange={change} />
+      <PresentPart present={present} errors={form.errors} />
       <StepButtons busy={form.busy} />
     </form>
   );
 }
 
-function AddressForm({ member }: { member: boolean }) {
+function AddressForm({ member, present }: StepForm) {
   const x = useText(checkoutText);
   const account = useText(pagesText);
   const navigate = useNavigate();
@@ -139,11 +185,13 @@ function AddressForm({ member }: { member: boolean }) {
     check: () => ({
       'checkout-email': emailError(email, x),
       ...(picked ? {} : fieldErrors(typed, ADDRESS_KEYS, account)),
+      ...present.check(),
     }),
     save: async () =>
       setDraft({
         email: email.trim(),
         savedId: picked?.id,
+        present: present.value,
         address: picked ? picked.address : addressOf(typed),
       }),
     saved: () => void navigate(`${start}/review`),
@@ -192,6 +240,7 @@ function AddressForm({ member }: { member: boolean }) {
         </fieldset>
       )}
       {!picked && member && book.status === 'ready' && (full ? <p className="type-small text-muted">{x.bookFull}</p> : <Checkbox label={x.saveToBook} checked={draft.save ?? false} onChange={(e) => setDraft({ save: e.target.checked })} />)}
+      <PresentPart present={present} errors={form.errors} />
       <StepButtons busy={form.busy} />
     </form>
   );

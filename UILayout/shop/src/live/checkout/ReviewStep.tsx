@@ -23,6 +23,10 @@ import type { LockerWord } from '../lockers';
 import { getShipment, listPaymentProviders, lockerOf } from '../orders';
 import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
 import type { CartPrice, OrderLimit } from '../quote';
+import { PresentShown } from '../PresentParts';
+import { presentToSend } from '../presents';
+import type { PresentWord } from '../presents';
+import { presentText } from '../presentText';
 import { useApprovalReason } from '../RequestNotice';
 import { useCheckoutPaths, useRequestOrder } from '../requestOrder';
 import { inSetNotes, loweredNotes, setText } from '../setText';
@@ -34,7 +38,7 @@ import { AskApproval } from './AskApproval';
 import { strayAttempt, useAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { useDraft } from './draft';
-import { CheckoutLayout, focusHeading, Gate, retrying, useResumed } from './Frame';
+import { CheckoutLayout, focusHeading, Gate, retrying, useAddressed, useResumed } from './Frame';
 import { CardSplit, GiftCardPicker } from './GiftCardParts';
 import { giftCardText } from './giftCardText';
 import { leave } from './leave';
@@ -47,7 +51,7 @@ import { checkoutText } from './text';
 import { useDelivery } from './useDelivery';
 
 /** The last press, as the page tells about it. */
-type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'card' | 'methodRefused' | 'lockerRefused'> | MethodRefusal | LockerWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string; limit?: OrderLimit; price?: CartPrice };
+type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'card' | 'methodRefused' | 'lockerRefused' | 'presentRefused'> | MethodRefusal | LockerWord | PresentWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string; limit?: OrderLimit; price?: CartPrice };
 
 export function ReviewStep() {
   const x = useText(checkoutText);
@@ -102,6 +106,7 @@ function HeldLocker({ attempt, userId }: { attempt?: Attempt; userId: string }) 
 function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; pricing: Pricing; chosen?: DeliveryMethod; delivery?: number | null; methods: { status: 'loading' | 'error' | 'ready'; reload: () => void } }) {
   const x = useText(checkoutText);
   const p = useText(lockerText);
+  const g = useText(presentText);
   const k = useText(codeText);
   const s = useText(setText);
   const { lang, moneyIn } = useI18n();
@@ -120,7 +125,8 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   const navigate = useNavigate();
   const { status, userId } = useAccount();
   const { attempt } = useAttempt();
-  const { address, email, method, toLocker, locker } = useDraft();
+  const { address, email, method, toLocker, locker, present } = useDraft();
+  const addressed = useAddressed(cart);
   const resumed = useResumed(cart);
   const providers = useAsync(listPaymentProviders, []);
   const [picked, setPicked] = useState<string>();
@@ -220,11 +226,11 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       void navigate(`/orders/${encodeURIComponent(outcome.id)}`, { state: { refused: outcome.word } });
       return;
     }
-    if (outcome.kind === 'companyIgnored' || outcome.kind === 'extrasIgnored') {
+    if (outcome.kind === 'companyIgnored' || outcome.kind === 'extrasIgnored' || outcome.kind === 'presentIgnored') {
       setTold({ kind: outcome.kind, total: '', orderId: outcome.id });
       return;
     }
-    if (outcome.kind === 'lockerRefused') {
+    if (outcome.kind === 'lockerRefused' || outcome.kind === 'presentRefused') {
       setTold({ kind: outcome.word, total: '', orderId: outcome.id });
       return;
     }
@@ -261,6 +267,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     addressRefused: [x.addressRefused, x.addressRefusedBody],
     companyIgnored: [y.ignored, y.ignoredBody],
     extrasIgnored: [e.ignored, e.ignoredBody],
+    presentIgnored: [g.ignored, g.ignoredBody],
     addressNeeded: [x.addressNeeded, x.addressNeededBody],
     otherUser: [x.otherUser, x.otherUserBody],
     payFailed: [x.payFailed, x.payFailedBody],
@@ -271,6 +278,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     session_still_open: [x.notChanged, told?.namesEarlier ? x.stillOpenBody : x.stillOpenUnnamedBody],
     session_no_answer: [x.notChanged, x.noAnswerBody],
     ...p.refused,
+    ...g.refused,
   }[told?.kind ?? 'lost'];
   const word = told?.code !== undefined && told.word?.startsWith('code_') ? told.word : undefined;
   const extraWord = told?.word?.startsWith('extra_') ? told.word : undefined;
@@ -301,6 +309,9 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       case 'addressRefused':
       case 'addressNeeded':
       case 'locker_phone_needed':
+      case 'present_not_allowed':
+      case 'present_message_refused':
+      case 'present_day_refused':
         return away(`${start}/address`, x.toAddress);
       case 'locker_code_needed':
       case 'unknown_locker':
@@ -311,6 +322,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
         return away(`${start}/delivery`, p.otherDelivery);
       case 'companyIgnored':
       case 'extrasIgnored':
+      case 'presentIgnored':
         return (
           <div className="flex flex-wrap gap-2">
             {attempt?.orderId === told.orderId && (
@@ -322,6 +334,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           </div>
         );
       case 'locker_fixed':
+      case 'present_fixed':
         return away(`/orders/${encodeURIComponent(told.orderId!)}`, p.toOrder);
       default:
         return extraWord ? away(products, x.toCart) : takeOff || undefined;
@@ -406,6 +419,13 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           <p>{toLocker ? p.heldContact : x.addressHeld}</p>
         )}
       </Part>
+      {companyId === undefined ? (
+        <Part title={g.title} change={g.change} to={resumed?.orderId ? `/orders/${encodeURIComponent(resumed.orderId)}` : toLocker && !locker ? `${start}/delivery` : `${start}/address`}>
+          {present?.on ? <PresentShown present={presentToSend(present)!} /> : <p>{addressed && !present ? g.onPage : g.not}</p>}
+        </Part>
+      ) : (
+        present?.on && <p className="text-warning">{g.company}</p>
+      )}
       {companyId !== undefined && (
         <AskApproval
           key={userId}

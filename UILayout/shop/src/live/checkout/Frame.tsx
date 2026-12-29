@@ -76,20 +76,26 @@ export function Known({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-/**
- * The order of exactly this cart, code, method and company that this user has sent and that already holds its address
- * and locker, while no other address, email or locker is begun here: a change counts from the first keystroke or pick, and is
- * passed only by sending it on from the address step.
- */
-export function useResumed(cart: CartRows) {
+/** The order of exactly this cart, code, method and company that this user has sent and that already holds its address and locker. */
+export function useAddressed(cart: CartRows) {
   const { attempt } = useAttempt();
   const { userId } = useAccount();
-  const { method, address, email, typed, savedId, locker } = useDraft();
+  const { method } = useDraft();
   const code = useCartCode();
   const { companyId } = useCompany();
   const requestId = useRequestOrder()?.id;
-  const unsent = !address && (typed !== undefined || savedId !== undefined || email !== undefined || locker !== undefined);
-  return attempt?.addressed && !unsent && attempt.userId === userId && sameOrder(attempt, { lines: linesOf(cart), method, code, companyId, requestId }) ? attempt : undefined;
+  return attempt?.addressed && attempt.userId === userId && sameOrder(attempt, { lines: linesOf(cart), method, code, companyId, requestId }) ? attempt : undefined;
+}
+
+/**
+ * That order while no other address, email, locker or present is begun here: a change counts from the first keystroke or
+ * pick, and is passed only by sending it on from the address step.
+ */
+export function useResumed(cart: CartRows) {
+  const attempt = useAddressed(cart);
+  const { address, email, typed, savedId, locker, present } = useDraft();
+  const unsent = !address && [typed, savedId, email, locker, present].some((part) => part !== undefined);
+  return unsent ? undefined : attempt;
 }
 
 /** Opened without what comes before it, a step leads back to the first missing thing. */

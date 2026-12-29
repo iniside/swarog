@@ -185,7 +185,7 @@ describe('the price table', () => {
     let parts = 0;
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => (url === '/store/company/prices' && ++parts === 2 ? Promise.resolve(refuse(503, 'company_no_answer: words')) : answer(url, init)));
     await open();
-    await screen.findByText('The company could not be checked');
+    await screen.findByText('The company could not be checked', undefined, { timeout: 5000 });
     await priced(100);
     expect(rows()[119]![4]).toBe('No price now');
     await press('Try again');

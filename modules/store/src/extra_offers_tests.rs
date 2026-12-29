@@ -36,9 +36,8 @@ fn on(applies_to: AppliesTo) -> ExtraSettings {
     }
 }
 
-/// Saves past the closed switch.
 pub(crate) async fn put(svc: &Service, key: &str, expected: Option<u64>, settings: &ExtraSettings) {
-    let saved = svc.write_extra_offer(key, expected, settings, BY).await.unwrap();
+    let saved = svc.save_extra_offer(key, expected, settings, BY).await.unwrap();
     assert_eq!(saved, ExtraSaved::Saved);
 }
 
@@ -96,7 +95,7 @@ async fn every_offer_needs_an_erp_product_while_the_shop_sells_goods_of_an_erp()
             ..nameless.clone()
         };
         for (key, expected) in [("card", None), ("wrap", Some(1))] {
-            let saved = svc.write_extra_offer(key, expected, &refused, BY).await.unwrap();
+            let saved = svc.save_extra_offer(key, expected, &refused, BY).await.unwrap();
             assert_eq!(saved, ExtraSaved::NoErpProduct, "{key} {price} {active}");
         }
     }
@@ -196,7 +195,7 @@ async fn an_offer_is_for_its_category_or_its_products_in_its_currency_while_it_i
         AppliesTo::Categories(vec![knives, "nobody".into()]),
         AppliesTo::Products(vec!["nobody".into()]),
     ] {
-        let e = svc.write_extra_offer("engraving", Some(4), &on(applies_to), BY).await;
+        let e = svc.save_extra_offer("engraving", Some(4), &on(applies_to), BY).await;
         assert_eq!(e.unwrap_err().status, Status::Invalid);
     }
     assert_eq!(
@@ -254,8 +253,8 @@ async fn an_offer_is_added_once_and_of_two_edits_of_one_state_the_second_is_refu
     );
     for expected in [None, Some(1), Some(2)] {
         let (a, b) = tokio::join!(
-            svc.write_extra_offer("engraving", expected, &first, BY),
-            svc.write_extra_offer("engraving", expected, &second, BY)
+            svc.save_extra_offer("engraving", expected, &first, BY),
+            svc.save_extra_offer("engraving", expected, &second, BY)
         );
         let (kept, refused) = match (a.unwrap(), b.unwrap()) {
             (ExtraSaved::Saved, other) => (&one, other),
@@ -272,7 +271,7 @@ async fn an_offer_is_added_once_and_of_two_edits_of_one_state_the_second_is_refu
             "the products are those of the save that won"
         );
     }
-    let e = svc.write_extra_offer("nobody", Some(1), &first, BY).await.unwrap_err();
+    let e = svc.save_extra_offer("nobody", Some(1), &first, BY).await.unwrap_err();
     assert_eq!(e.status, Status::NotFound);
     drop_database(&shared, &database, pool).await;
 }
@@ -305,11 +304,9 @@ async fn a_setting_outside_its_rule_a_closed_switch_and_an_offer_past_the_most_a
         let mut e = settings(100);
         change(&mut e);
         assert_eq!(e.problems().into_keys().collect::<Vec<_>>(), [field]);
-        let refused = svc.write_extra_offer("wrap", None, &e, BY).await.unwrap_err();
+        let refused = svc.save_extra_offer("wrap", None, &e, BY).await.unwrap_err();
         assert_eq!(refused.status, Status::Invalid, "{field}");
     }
-    let refused = svc.save_extra_offer("wrap", None, &on(AppliesTo::All), BY).await;
-    assert_eq!(refused.unwrap_err().status, Status::Conflict, "the switch is closed");
     let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM store.extra_offers")
         .fetch_one(&pool)
         .await

@@ -16,6 +16,8 @@ import { loadCompanies } from '../company';
 import { lockerWord } from '../lockers';
 import type { LockerWord } from '../lockers';
 import { newKey } from '../newKey';
+import { presentDropped, presentToSend, presentWord } from '../presents';
+import type { PresentWord } from '../presents';
 import { beginPayment, cancelOrder, getOrder, listPaymentProviders, payOrderWithCard, putCardOnOrder, setOrderAddress, startCheckout, takeCardOffOrder } from '../orders';
 import type { LiveOrder, OrderLine, PaymentOption } from '../orders';
 import { COMPANY_NO_ANSWER, COMPANY_NOT_ALLOWED, limitIn } from '../companyPrices';
@@ -79,6 +81,10 @@ export type Outcome =
   | { kind: 'addressChanged' | 'addressGone' | 'addressRefused' }
   /** The order waits, but it did not take the locker; `word` says why. */
   | { kind: 'lockerRefused'; word: LockerWord; id: string }
+  /** The order waits, and neither its address nor its present was taken; `word` says why. */
+  | { kind: 'presentRefused'; word: PresentWord; id: string }
+  /** The order waits with its address, and an older service did not keep that it is a present; it is not paid. */
+  | { kind: 'presentIgnored'; id: string }
   /** The shop made a private order where one for a company was asked; it is not paid. */
   | { kind: 'companyIgnored'; id: string }
   /** The shop made the order without the extras asked for, or with others; it is not paid. */
@@ -222,11 +228,16 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
   let booked: Promise<unknown> = Promise.resolve();
   if (to) {
     if (session.state.getState().userId === userId) dropStreet();
+    const present = shown.companyId === undefined ? presentToSend(draft.present) : undefined;
+    let dropped: boolean;
     try {
-      await setOrderAddress(id, to.address, to.email, useSettings.getState().lang, userId, to.lockerCode);
+      dropped = presentDropped(present, await setOrderAddress(id, to.address, to.email, useSettings.getState().lang, userId, to.lockerCode, present));
     } catch (error) {
-      const word = error instanceof Refused ? lockerWord(error.reason) : undefined;
+      const reason = error instanceof Refused ? error.reason : '';
+      const word = lockerWord(reason);
       if (word) return { kind: 'lockerRefused', word, id };
+      const about = presentWord(reason);
+      if (about) return { kind: 'presentRefused', word: about, id };
       if (statusOf(error) === 400) return { kind: 'addressRefused' };
       // The order is not this user's to send any more, or it is past sending.
       if (statusOf(error) === 404 || statusOf(error) === 409) return { kind: 'order', id };
@@ -236,8 +247,9 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
     booked = keepOrderEmail(id, to.email, userId);
     const now = useDraft.getState();
     // What was changed while this was sent is not what the order holds, so it stays and is asked about.
-    if (session.state.getState().userId === userId && now.address === draft.address && now.locker === draft.locker && now.email === draft.email) clearPersonal();
+    if (session.state.getState().userId === userId && now.address === draft.address && now.locker === draft.locker && now.email === draft.email && now.present === draft.present) clearPersonal();
     if (to.bookLabel !== undefined) booked = Promise.all([booked, book(to.bookLabel, to.address, userId)]);
+    if (dropped) return { kind: 'presentIgnored', id };
   } else if (!attempt.addressed) return { kind: 'addressNeeded' };
 
   const held = await withCard(placed.order, shown, userId);

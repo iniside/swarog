@@ -12,7 +12,7 @@ use crate::catalog::on_sale;
 use crate::delivery::check_key;
 use crate::extra_offers::{
     AppliesTo, ExtraSaved, ExtraSettings, MAX_ENGRAVED_CHARS, MAX_EXTRA_CATEGORIES, MAX_EXTRA_NAME_BYTES,
-    MAX_EXTRA_PRODUCTS, MAX_EXTRA_TEXT_BYTES, SWITCH_CLOSED, SWITCH_IS_OPEN,
+    MAX_EXTRA_PRODUCTS, MAX_EXTRA_TEXT_BYTES,
 };
 
 pub(super) const EXTRAS_PAGE: &str = "extras";
@@ -34,6 +34,9 @@ const NAMED_PRODUCTS: &str = "named products";
 
 const EXTRAS_NOTE: &str = "An extra is something done to a piece of a product for a price, such as an engraving or a \
                            gift wrap. A customer adds it to the product in the cart.";
+const SWITCH_WARNING: &str =
+    "Before an extra is switched on, every store, erp, loyalty and shipping process and the shop \
+                              page must run this version: an older one does not count the price of an extra.";
 const EDIT_NOTE: &str = "An edit changes no order already made. An extra is never deleted: switch it off.";
 const ERP_NEEDED: &str = "the shop sells products of an ERP, so every extra needs an ERP product, a free one too";
 
@@ -168,12 +171,8 @@ pub(super) fn extra_actions() -> [ActionDecl; 2] {
     ]
 }
 
-/// What the page says over its table, with the reason while the switch is closed.
 fn page_note() -> String {
-    if SWITCH_IS_OPEN {
-        return EXTRAS_NOTE.to_string();
-    }
-    format!("{EXTRAS_NOTE} You can set extras up now, but {SWITCH_CLOSED}.")
+    format!("{EXTRAS_NOTE} {SWITCH_WARNING}")
 }
 
 fn extra_form(current: Option<&Current>) -> FormSpec {
@@ -337,19 +336,12 @@ fn extra_form(current: Option<&Current>) -> FormSpec {
             "One per line, a reference or id from the list above.".to_string(),
         ));
     }
-    fields.push(Field {
-        readonly: !SWITCH_IS_OPEN,
-        ..flag(
-            FIELD_ACTIVE,
-            "On",
-            now.is_some_and(|e| e.active),
-            if SWITCH_IS_OPEN {
-                "Customers can add an extra that is on.".to_string()
-            } else {
-                format!("Closed: {SWITCH_CLOSED}.")
-            },
-        )
-    });
+    fields.push(flag(
+        FIELD_ACTIVE,
+        "On",
+        now.is_some_and(|e| e.active),
+        format!("Customers can add an extra that is on. {SWITCH_WARNING}"),
+    ));
 
     let note = current.map(|c| {
         let mut note = EDIT_NOTE.to_string();
@@ -402,9 +394,6 @@ fn settings_of(input: &BTreeMap<String, String>, errors: &mut BTreeMap<String, S
         }
     };
     let (no_return, active) = (flag("no_return"), flag(FIELD_ACTIVE));
-    if active && !SWITCH_IS_OPEN {
-        errors.insert(FIELD_ACTIVE.to_string(), SWITCH_CLOSED.to_string());
-    }
     ExtraSettings {
         name_pl: text("name_pl"),
         name_en: text("name_en"),
@@ -518,7 +507,7 @@ impl StoreAdmin {
             item_noun: Some(Noun::new("extra", "extras")),
         }));
         body.banner = Some(Banner {
-            tone: if SWITCH_IS_OPEN { Tone::Info } else { Tone::Warn },
+            tone: Tone::Info,
             text: page_note(),
         });
         Ok(body)

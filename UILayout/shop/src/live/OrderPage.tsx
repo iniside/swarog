@@ -45,6 +45,7 @@ import { useMyCards } from './giftCards';
 import { soldExtras } from './quote';
 import { History, Shipment } from './OrderHistory';
 import { OrderProblem } from './OrderProblem';
+import { PresentOnOrder } from './PresentOnOrder';
 import { OrderReviews } from './OrderReviews';
 import { checkoutOf } from './requestOrder';
 import { orderText, stateName } from './orderText';
@@ -177,6 +178,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
   useArrival(order, shipment.shipment, read.again);
   const locker = lockerState(order, shipment);
   const kept = useRef<Kept>(undefined);
+  const [presentLost, setPresentLost] = useState(false);
   const points = useOrderPoints(order, userId);
   const guest = me.status === 'ready' && me.data.guest;
 
@@ -197,8 +199,8 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
         <Banner tone="warning" title={x.stale} action={<Button variant="secondary" size="sm" onClick={read.again}>{x.again}</Button>} />
       )}
       <OrderProblem order={order} userId={userId} shipment={shipment} again={read.again} />
-      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} guest={guest} />}
-      {order.state === 'paid' && !order.refunding && locker === 'missing' && <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={mine} kept={kept} again={read.again} />}
+      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} guest={guest} onPresent={setPresentLost} />}
+      {order.state === 'paid' && !order.refunding && locker === 'missing' && <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={mine} kept={kept} again={read.again} onPresent={setPresentLost} />}
       {!paid && !order.payable && !order.subscription && !late && (
         <>
           {order.approvalId !== undefined && order.company && (
@@ -211,6 +213,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
           </Link>
         </>
       )}
+      <PresentOnOrder order={order} userId={userId} shipment={shipment} dropped={presentLost} onSaved={setPresentLost} again={read.again} />
       <Summary order={order} />
       {points && <OrderPointsLine order={points} note={guest && (guestsCannotRegister ? l.guest : `${l.guest} ${l.guestKeep}`)} />}
       <History order={order} shipment={shipment.shipment ?? undefined} />
@@ -237,14 +240,14 @@ function lockerState(order: LiveOrder, { shipment, failed }: ShipmentRead) {
   return shipment === null || (!shipment.locker && shipment.status === 'awaiting') ? 'missing' : 'held';
 }
 
-/** A change of address or locker begun in the checkout for this very order and not sent. */
+/** A change of address, locker or present begun in the checkout for this very order and not sent. */
 function useUnsentChange(attempt: Attempt | undefined) {
   const lines = useCart((s) => s.lines);
   const code = useCartCode();
   const { companyId } = useCompany();
-  const { method, address, email, typed, savedId, locker, requestId: begunFor } = useDraft();
+  const { method, address, email, typed, savedId, locker, present, requestId: begunFor } = useDraft();
   const requestId = attempt?.requestId;
-  const begun = address !== undefined || email !== undefined || typed !== undefined || savedId !== undefined || locker !== undefined;
+  const begun = [address, email, typed, savedId, locker, present].some((part) => part !== undefined);
   // The checkout of a request starts from what was sent, for its own company, and not from the cart.
   if (!begun || !attempt?.addressed || begunFor !== requestId || !sameOrder(attempt, requestId !== undefined ? { ...attempt, code: undefined, companyId: attempt.companyId, requestId, method } : { lines: lines.map(orderLineOf), method, code, companyId, requestId })) return undefined;
   return `${checkoutOf(attempt)}/${address && email ? 'review' : 'address'}`;
@@ -253,7 +256,7 @@ function useUnsentChange(attempt: Attempt | undefined) {
 /** The last press, as the page tells about it. */
 type Told = Extract<Outcome['kind'], 'payFailed' | 'payElsewhere' | 'providers' | 'otherUser' | 'lost'> | MethodRefusal | 'choose' | 'cancelFailed';
 
-function Unpaid({ order, userId, attempt, read, shipment, kept, guest }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead; shipment: ShipmentRead; kept: { current?: Kept }; guest: boolean }) {
+function Unpaid({ order, userId, attempt, read, shipment, kept, guest, onPresent }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead; shipment: ShipmentRead; kept: { current?: Kept }; guest: boolean; onPresent: (dropped: boolean) => void }) {
   const p = useText(lockerText);
   const locker = lockerState(order, shipment);
   const unsent = useUnsentChange(attempt);
@@ -432,7 +435,7 @@ function Unpaid({ order, userId, attempt, read, shipment, kept, guest }: { order
             {ignored.ignoredBody}
           </Banner>
         ) : locker === 'missing' ? (
-          <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={attempt} kept={kept} again={again} />
+          <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={attempt} kept={kept} again={again} onPresent={onPresent} />
         ) : locker === 'loading' ? (
           <Skeleton className="h-12 w-full" label={c.loading} />
         ) : unaddressed ? (

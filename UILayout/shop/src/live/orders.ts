@@ -8,6 +8,8 @@ import { Refused, send } from './account/api';
 import type { Ask } from './account/api';
 import type { LocalText } from './catalog';
 import { connect } from './client';
+import { readPresent } from './presents';
+import type { Present } from './presents';
 import { present, vatOf } from './quote';
 import type { SetSaving } from './quote';
 import type { Page } from './useOrderPages';
@@ -277,10 +279,11 @@ const shipping = (id: string) => `/shipping/orders/${encodeURIComponent(id)}`;
 
 /**
  * `language` is that of the order's mails. With a `lockerCode` only the name and the phone of the address
- * are read. Each call replaces everything, so it can be repeated.
+ * are read. Each call replaces these, so it can be repeated; the `gift` stays as it is when it is left out. Answers the
+ * present the order has now: none also from an older server, which does not keep it.
  */
-export const setOrderAddress = (id: string, address: Address, email: string, language: Lang, as: string, lockerCode?: string) =>
-  send('PUT', `${shipping(id)}/address`, { address, email, language, locker_code: lockerCode }, as);
+export const setOrderAddress = async (id: string, address: Address, email: string, language: Lang, as: string, lockerCode?: string, gift?: Present) =>
+  readPresent(fields(await send('PUT', `${shipping(id)}/address`, { address, email, language, locker_code: lockerCode, present: gift }, as)).present);
 
 /** Repeatable: the same choice sent again changes nothing. What became of it is read from the order. */
 export const chooseOnProblem = (id: string, choice: ProblemChoice, as: string) => send('POST', `${shipping(id)}/problem-choice`, { choice }, as);
@@ -300,6 +303,8 @@ export interface LiveShipment {
   locker?: { carrier: string; code: string; name: string };
   /** What the carrier told; absent without a parcel and from an older server. */
   parcel?: LiveParcel;
+  /** Absent for an order that is none, and from an older server. */
+  present?: Present;
 }
 
 const PARCEL_STATES = ['registered', 'accepted', 'in_transit', 'out_for_delivery', 'ready_to_collect', 'delivered', 'attempt_failed', 'returning', 'returned'] as const;
@@ -373,6 +378,7 @@ export async function getShipment(id: string, as: string): Promise<LiveShipment 
     address: body.address as Address,
     ...(body.locker !== undefined && body.locker !== null && { locker: toOrderLocker(body.locker) }),
     parcel: toParcel(body.parcel),
+    present: readPresent(body.present),
   };
 }
 

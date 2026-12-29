@@ -12,6 +12,8 @@ import { session } from '../account/session';
 import type { AccountState } from '../account/session';
 import { isLockerShape } from '../lockers';
 import type { Locker } from '../lockers';
+import { isPresentDraft } from '../presents';
+import type { PresentDraft } from '../presents';
 
 export const DRAFT_KEY = 'kovan-live-checkout';
 
@@ -40,6 +42,8 @@ export interface Draft {
   toLocker?: boolean;
   /** The locker picked, kept while a courier is looked at and sent only with a method that goes to one. */
   locker?: Locker;
+  /** Absent while nothing was said here about the order being a present, which an order already made can be. */
+  present?: PresentDraft;
 }
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -62,7 +66,8 @@ export function parseDraft(stored: string | null): Draft {
       (value.address === undefined || strings(value.address, ADDRESS_KEYS)) &&
       (value.method === null || optional(value.method, 'string')) &&
       optional(value.toLocker, 'boolean') &&
-      (value.locker === undefined || isLockerShape(value.locker))
+      (value.locker === undefined || isLockerShape(value.locker)) &&
+      (value.present === undefined || isPresentDraft(value.present))
     )
       return value as unknown as Draft;
   } catch {
@@ -94,7 +99,7 @@ function replace(draft: Draft) {
 
 export const setDraft = (part: Partial<Draft>) => replace({ ...useDraft.getState(), ...part });
 export const clearDraft = (owner = '') => replace({ owner });
-/** The address, the email and the locker go; who orders and the delivery method stay. */
+/** The address, the email, the locker and the present go; who orders and the delivery method stay. */
 export function clearPersonal() {
   const { owner, guest, requestId, method, toLocker } = useDraft.getState();
   replace({ owner, guest, ...(requestId !== undefined && { requestId }), method, ...(toLocker && { toLocker }) });

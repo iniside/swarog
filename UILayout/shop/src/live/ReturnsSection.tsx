@@ -252,7 +252,7 @@ function Ask({ order, userId, left, close, sent, refused }: AskProps) {
           </option>
         ))}
       </Select>
-      {order.lines.some(onlyFaulty) && <p className="type-small text-muted">{x.oneByOne}</p>}
+      {left.reduce((sum, count) => sum + count, 0) > 1 && <p className="type-small text-muted">{x.oneByOne}</p>}
       <Textarea id={noteId} label={x.note} hint={x.noteHint} error={long ? x.noteLong : undefined} rows={3} value={note} onChange={(event) => setNote(event.target.value)} />
       {failure && (
         <div ref={alert} tabIndex={-1} className="focus-ring rounded-skin">
