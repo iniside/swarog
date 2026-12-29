@@ -1,7 +1,9 @@
 import { clearSoldOut, useSessionStore } from '../../api/checkout';
+import type { Text } from '../../api/contract/catalog';
+import type { ParcelTurn } from '../../api/contract/orders';
 import type { CheckoutSession, PaymentOutcome } from '../../api/contract/checkout';
 import { RESERVATION_MS } from '../../api/contract/checkout';
-import { savedAddresses } from '../../api/mock/seed/orders';
+import { savedAddresses, trackingFor } from '../../api/mock/seed/orders';
 import { patchOrder, resetOrders } from '../../api/orders';
 import { FREE_SHIPPING_FROM, quote, useCart } from '../../state/cart';
 import type { CartItem } from '../../state/cart';
@@ -10,6 +12,8 @@ import { clock } from '../../state/clock';
 import { useSession } from '../../state/session';
 import { useSettings } from '../../state/settings';
 import type { DemoState } from '../types';
+
+const HOUR = 60 * 60 * 1000;
 
 const group = { en: 'Checkout and orders', pl: 'Zamówienie i płatność' };
 
@@ -99,6 +103,32 @@ const s = (id: string, en: string, pl: string, path: string, setup?: () => void 
 
 const orderState = (id: string, en: string, pl: string, after?: () => void) => s(`order-${id}`, `Order: ${en}`, `Zamówienie: ${pl}`, `/account/orders/${id}`, signedIn('c-anna', after));
 
+/** A shipped order whose parcel took a turn: `last` is what the carrier told. */
+function parcelTurn(id: string, parcel: ParcelTurn, last: Text[], place?: string) {
+  return signedIn('c-anna', () => {
+    patchOrder(id, (o) => {
+      const { kind, locker_id } = o.shipment;
+      // Two days earlier than seeded, so that all of it is past.
+      const earlier = (at: number) => at - 48 * HOUR;
+      const shippedAt = earlier(o.placed_at) + 20 * HOUR;
+      const events = trackingFor(kind, 'shipped', shippedAt, o.address.city, locker_id);
+      const from = events.at(-1)!.at;
+      const turns = last.map((label, nth) => ({ at: from + (nth + 1) * HOUR / 2, label, place: place ?? o.address.city }));
+      const history = o.history.filter((entry) => entry.technical !== 'shipment.shipped').map((entry) => ({ ...entry, at: earlier(entry.at) }));
+      return {
+        ...o,
+        placed_at: earlier(o.placed_at),
+        payment: { ...o.payment, confirmed_at: o.payment.confirmed_at && earlier(o.payment.confirmed_at) },
+        history: [...history, { at: shippedAt, label: { en: 'Shipped', pl: 'Wysłane' }, technical: 'shipment.shipped' }],
+        shipment: { ...o.shipment, state: 'shipped', tracking_number: o.shipment.tracking_number ?? '0000 3141 5926 5358', eta: undefined, events: [...events, ...turns], parcel },
+      };
+    });
+  });
+}
+
+const failed: Text = { en: 'Delivery not successful', pl: 'Nieudane doręczenie' };
+const sentBack: Text = { en: 'Sent back to us', pl: 'Odesłana do nas' };
+
 export const checkoutStates: DemoState[] = [
   s('checkout-guest', 'Checkout, sign in or continue as guest', 'Zamówienie, logowanie lub zakup bez konta', '/checkout', () => prepare({})),
   s('checkout-empty', 'Checkout with an empty cart', 'Zamówienie z pustym koszykiem', '/checkout', () => prepare({ customer: 'c-anna', items: [] })),
@@ -145,6 +175,10 @@ export const checkoutStates: DemoState[] = [
   s('order-o-1003-no-tracking', 'Order: shipped without a tracking number', 'Zamówienie: wysłane bez numeru przesyłki', '/account/orders/o-1003', signedIn('c-anna', () => {
     patchOrder('o-1003', (o) => ({ ...o, shipment: { ...o.shipment, tracking_number: undefined } }));
   })),
+  s('order-o-1002-ready', 'Order: parcel ready to collect from the locker', 'Zamówienie: paczka czeka w paczkomacie', '/account/orders/o-1002', parcelTurn('o-1002', 'ready_to_collect', [{ en: 'Ready to collect', pl: 'Gotowa do odbioru' }], 'KRA12M')),
+  s('order-o-1003-attempt-failed', 'Order: failed delivery attempt', 'Zamówienie: nieudana próba doręczenia', '/account/orders/o-1003', parcelTurn('o-1003', 'attempt_failed', [failed])),
+  s('order-o-1003-returning', 'Order: parcel on its way back to the shop', 'Zamówienie: paczka wraca do sklepu', '/account/orders/o-1003', parcelTurn('o-1003', 'returning', [failed, sentBack])),
+  s('order-o-1003-returned', 'Order: parcel back in the shop', 'Zamówienie: paczka wróciła do sklepu', '/account/orders/o-1003', parcelTurn('o-1003', 'returned', [failed, sentBack, { en: 'Returned to us', pl: 'Zwrócona do nas' }])),
   orderState('o-1004', 'delivered', 'doręczone'),
   orderState('o-1005', 'refunded', 'zwrócone pieniądze'),
   orderState('o-1006', 'payment disputed by the bank', 'płatność zakwestionowana przez bank'),

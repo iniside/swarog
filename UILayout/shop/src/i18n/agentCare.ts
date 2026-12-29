@@ -33,6 +33,10 @@ export type NextKey =
   | 'awaiting'
   | 'shipped_tracking'
   | 'shipped_plain'
+  | 'parcel_ready'
+  | 'parcel_failed'
+  | 'parcel_returning'
+  | 'parcel_returned'
   | 'delivered'
   | 'ship_cancelled'
   | 'refunded'
@@ -45,7 +49,7 @@ export type NextKey =
   | 'refund_in_progress'
   | 'mismatch_open'
   | 'chosen';
-export type TodoKey = 'nothing' | 'pending' | 'delivered' | 'chargeback' | 'cancelled' | 'oos_open' | 'mismatch_open' | 'refund';
+export type TodoKey = 'nothing' | 'parcel_ready' | 'parcel_failed' | 'pending' | 'delivered' | 'chargeback' | 'cancelled' | 'oos_open' | 'mismatch_open' | 'refund';
 
 export type ReasonId = 'mind' | 'damaged' | 'described' | 'wrong' | 'fit' | 'late';
 
@@ -188,6 +192,10 @@ const en: AgentCareText = {
       awaiting: (c) => `We are packing ${c.items}. ${c.carrier} picks the parcel up next and it should reach you by ${c.eta}.`,
       shipped_tracking: (c) => `It left the forge with ${c.carrier}, tracking number ${c.tracking}. Expected by ${c.eta}.`,
       shipped_plain: (c) => `It left the forge with ${c.carrier}. The carrier has not given us a tracking number yet; it appears here as soon as it does.`,
+      parcel_ready: (c) => `${c.carrier} has your parcel waiting for you.`,
+      parcel_failed: (c) => `${c.carrier} could not hand the parcel over. They try again or leave it where you can collect it.`,
+      parcel_returning: (c) => `${c.carrier} is bringing the parcel back to us. When it is back, we decide about returning your money.`,
+      parcel_returned: () => 'The parcel came back to us. We decide about returning your money.',
       delivered: (c) => `${c.carrier} delivered it on ${c.delivered}. Nothing else is planned.`,
       ship_cancelled: (c) => `The shipment was cancelled, so we return ${c.paid} to your ${c.method}.`,
       refunded: (c) => `The money is on its way back to your ${c.method}. Banks usually show it within 3 to 5 working days.`,
@@ -203,6 +211,8 @@ const en: AgentCareText = {
     },
     todoText: {
       nothing: () => 'Nothing. We will write if anything changes.',
+      parcel_ready: () => 'Collect it. How, and until when it waits, is in the message from the carrier.',
+      parcel_failed: () => 'Look for a message or a note from the carrier: it says when they try again or where the parcel waits.',
       pending: () => 'Nothing, unless the payment page was closed before paying. Then pay again from this order.',
       delivered: (c) => `Nothing. If something is not right, you can return it until ${c.returnBy}.`,
       chargeback: () => 'If the dispute was a mistake, tell your bank. Otherwise, nothing.',
@@ -314,6 +324,10 @@ const pl: AgentCareText = {
       awaiting: (c) => `Pakujemy: ${c.items}. Paczkę odbierze ${c.carrier}; powinna dotrzeć do ${c.eta}.`,
       shipped_tracking: (c) => `Paczka wyjechała z kuźni z ${c.carrier}, numer przesyłki ${c.tracking}. Spodziewana do ${c.eta}.`,
       shipped_plain: (c) => `Paczka wyjechała z kuźni z ${c.carrier}. Przewoźnik nie podał jeszcze numeru przesyłki; pojawi się tutaj, gdy tylko go dostaniemy.`,
+      parcel_ready: (c) => `Paczka czeka na odbiór, dostarcza ją ${c.carrier}.`,
+      parcel_failed: (c) => `${c.carrier} nie mógł przekazać paczki. Spróbuje ponownie albo zostawi ją w miejscu, z którego można ją odebrać.`,
+      parcel_returning: (c) => `Paczka wraca do nas z ${c.carrier}. Gdy będzie na miejscu, zdecydujemy o zwrocie pieniędzy.`,
+      parcel_returned: () => 'Paczka wróciła do nas. Zdecydujemy o zwrocie pieniędzy.',
       delivered: (c) => `${c.carrier} doręczył paczkę ${c.delivered}. Nic więcej nie jest zaplanowane.`,
       ship_cancelled: (c) => `Wysyłkę anulowano, więc ${c.paid} wraca tą samą metodą płatności (${c.method}).`,
       refunded: (c) => `Pieniądze wracają tą samą metodą płatności (${c.method}). Banki pokazują je zwykle w ciągu 3–5 dni roboczych.`,
@@ -329,6 +343,8 @@ const pl: AgentCareText = {
     },
     todoText: {
       nothing: () => 'Nic. Napiszemy, jeśli coś się zmieni.',
+      parcel_ready: () => 'Odbierz paczkę. Jak to zrobić i do kiedy czeka, podaje wiadomość od przewoźnika.',
+      parcel_failed: () => 'Poszukaj wiadomości lub kartki od przewoźnika: podaje, kiedy będzie następna próba albo gdzie czeka paczka.',
       pending: () => 'Nic, chyba że strona płatności została zamknięta przed zapłatą. Wtedy wystarczy zapłacić ponownie z poziomu tego zamówienia.',
       delivered: (c) => `Nic. Jeśli coś jest nie tak, zwrot jest możliwy do ${c.returnBy}.`,
       chargeback: () => 'Jeśli reklamacja to pomyłka, wystarczy dać znać bankowi. W przeciwnym razie nic.',

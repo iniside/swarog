@@ -133,7 +133,10 @@ history and the shop's texts, and withdraws one not answered yet (`src/live/Retu
 returns operations shows none of it. When a paid order is short of stock its customer waits or takes all the money back there, and asks for a
 mismatched payment of an unpaid order back (`src/live/OrderProblem.tsx`). The product page shows a family's public reviews and lets a signed-in customer write, change and
 delete theirs (`src/live/ReviewsSection.tsx`, `src/live/OwnReview.tsx`), as does a delivered order's page; a server without the
-reviews operations shows none of it. The server must list the app's
+reviews operations shows none of it. While the server follows a parcel the page tells its carrier, state, expected day and way
+(`src/live/ParcelParts.tsx`), with the time of the carrier's last answer, and reads the shipment again every 20 seconds
+(`src/live/useShipment.ts`): not in a hidden tab, and no more once it is delivered or back, after three reads without an answer or half an hour without
+news, when a button goes on. The server must list the app's
 origin in `STORE_RETURN_ORIGINS`. What the storefront key needs is in `docs/reference/shop.md`.
 
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
@@ -197,7 +200,7 @@ Features the backend does not have yet are marked **Planned** in the event strea
 | `/account` | Overview |
 | `/account/profile`, `/account/addresses`, `/account/notifications` | Profile and settings |
 | `/account/orders` | Order history |
-| `/account/orders/:id` | Order detail in every order and shipment state, live tracking, the four edge cases, the agent's plain-words explanation |
+| `/account/orders/:id` | Order detail in every order and shipment state, the way of the parcel with what to do when it waits, was not handed over or comes back, the four edge cases, the agent's plain-words explanation |
 | `/account/orders/:id/return` | Return request: guided conversation or classic form |
 | `/account/returns/:id` | Refund status |
 | `/account/loyalty` | Points and tiers |

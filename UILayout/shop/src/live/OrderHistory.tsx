@@ -1,5 +1,5 @@
 /** The order page's timeline and shipment. */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { Icon } from '@kovan/ds/icons';
@@ -13,46 +13,11 @@ import { wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
 import { isLocker } from './delivery';
 import { orderEvents } from './orderEvents';
-import { getShipment, lockerOf } from './orders';
+import { lockerOf } from './orders';
 import type { LiveOrder, LiveShipment } from './orders';
 import { orderText } from './orderText';
-
-export interface ShipmentRead {
-  /** Null: there is none. Absent until a read answers. */
-  shipment?: LiveShipment | null;
-  /** The last read got no answer. */
-  failed: boolean;
-  reload: () => void;
-  forget: () => void;
-}
-
-/** Read with every read of an order that got past payment or goes to a locker; the last answer stays while the next is on its way. */
-export function useShipment(order: LiveOrder, userId: string): ShipmentRead {
-  const [state, setState] = useState<Omit<ShipmentRead, 'reload' | 'forget'>>({ failed: false });
-  const [round, setRound] = useState(0);
-  // A parcel ships, or is cancelled, without the order's state changing: each order read is a reason to ask.
-  useEffect(() => {
-    if (!wasPaid(order) && !isLocker(order.delivery)) return;
-    let live = true;
-    getShipment(order.id, userId).then(
-      (found) => live && setState({ shipment: found ?? null, failed: false }),
-      () => live && setState((before) => ({ ...before, failed: true })),
-    );
-    return () => {
-      live = false;
-    };
-  }, [order, userId, round]);
-  const reload = () => {
-    setState((before) => ({ ...before, failed: false }));
-    setRound((n) => n + 1);
-  };
-  /** For after a write: the last answer no longer says what the order holds. */
-  const forget = () => {
-    setState({ failed: false });
-    setRound((n) => n + 1);
-  };
-  return { ...state, reload, forget };
-}
+import { ParcelNow, ParcelWay } from './ParcelParts';
+import type { ShipmentRead } from './useShipment';
 
 /** The method with the provider; only the provider when the store does not know the method. */
 function paidBy(provider: string, method: LiveOrder['paidMethod'], c: { payFake: string; methodNames: Record<NonNullable<LiveOrder['paidMethod']>, string> }) {
@@ -82,7 +47,7 @@ export function History({ order, shipment }: { order: LiveOrder; shipment?: Live
   );
 }
 
-export function Shipment({ order, read: { shipment, failed, reload } }: { order: LiveOrder; read: ShipmentRead }) {
+export function Shipment({ order, read: { shipment, failed, stopped, reload } }: { order: LiveOrder; read: ShipmentRead }) {
   const x = useText(orderText);
   const c = useText(checkoutText);
   const p = useText(lockerText);
@@ -93,6 +58,7 @@ export function Shipment({ order, read: { shipment, failed, reload } }: { order:
   // Money gone back: the parcel is not being prepared, whether or not shipping has heard of it yet.
   const stale = shipment?.status === 'awaiting' && (order.state === 'refunded' || order.state === 'chargeback');
   const locker = shipment ? lockerOf(shipment) : undefined;
+  const parcel = paid ? shipment?.parcel : undefined;
   return (
     <>
       {failed && (
@@ -103,8 +69,9 @@ export function Shipment({ order, read: { shipment, failed, reload } }: { order:
       {shipment && (paid || locker) && (
         <section aria-label={paid ? x.shipment : p.title} className="flex flex-col gap-3 border-t border-line pt-4">
           <h2 className="type-title">{paid ? x.shipment : p.title}</h2>
-          {paid && !stale && <p className="font-semibold">{x.shipmentState[shipment.status]}</p>}
+          {parcel && shipment.status === 'shipped' ? <ParcelNow order={order} parcel={parcel} /> : paid && !stale && <p className="font-semibold">{x.shipmentState[shipment.status]}</p>}
           {shipment.tracking && <Tracking number={shipment.tracking} />}
+          {parcel && <ParcelWay shipment={shipment} parcel={parcel} stopped={stopped} reload={reload} />}
           {paid && <h3 className="type-small text-muted">{locker ? p.title : x.address}</h3>}
           {locker ? (
             <>

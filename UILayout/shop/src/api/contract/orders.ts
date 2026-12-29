@@ -29,6 +29,9 @@ export interface OrderLine {
   gift_wrap?: boolean;
 }
 
+/** What a shipped parcel asks to be told apart from being on its way. */
+export type ParcelTurn = 'ready_to_collect' | 'attempt_failed' | 'returning' | 'returned';
+
 export interface TrackingEvent {
   at: number;
   label: Text;
@@ -43,7 +46,7 @@ export interface Shipment {
   locker_id?: string;
   eta?: number;
   events: TrackingEvent[];
-  progress: number;
+  parcel?: ParcelTurn;
 }
 
 export interface OrderTotals {

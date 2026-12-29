@@ -66,6 +66,9 @@ function keysFor(order: Order): [HappenedKey, NextKey, TodoKey] {
       const s = order.shipment;
       if (s.state === 'delivered') return [happened, 'delivered', 'delivered'];
       if (s.state === 'cancelled') return [happened, 'ship_cancelled', 'nothing'];
+      if (s.parcel === 'ready_to_collect') return [happened, 'parcel_ready', 'parcel_ready'];
+      if (s.parcel === 'attempt_failed') return [happened, 'parcel_failed', 'parcel_failed'];
+      if (s.parcel) return [happened, s.parcel === 'returned' ? 'parcel_returned' : 'parcel_returning', 'nothing'];
       if (s.state === 'shipped') return [happened, s.tracking_number ? 'shipped_tracking' : 'shipped_plain', 'nothing'];
       return [happened, 'awaiting', 'nothing'];
     }

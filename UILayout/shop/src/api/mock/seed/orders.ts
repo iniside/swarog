@@ -108,7 +108,6 @@ function make(def: Def): Order {
   history.push(...(def.extra ?? []).map((e) => ({ ...e, at: placed + e.at })));
   history.sort((a, b) => a.at - b.at);
   const locker = kind === 'locker' ? 'KRA12M' : undefined;
-  const progress = def.ship === 'delivered' ? 1 : def.ship === 'shipped' ? 0.55 : 0;
   return {
     id: def.id,
     number: `KV-${def.id.slice(2)}`,
@@ -124,7 +123,6 @@ function make(def: Def): Order {
       locker_id: locker,
       eta: def.ship === 'shipped' ? shippedAt + 30 * HOUR : def.ship === 'awaiting' ? placed + 2 * DAY : undefined,
       events: trackingFor(kind, def.ship, shippedAt, address.city, locker),
-      progress,
     },
     lines: def.lines,
     totals: { lines_total, discount: 0, delivery, amount_due, amount_paid: paid ? amount_due : (def.received ?? 0), amount_refunded: def.refunded ?? 0 },

@@ -31,14 +31,19 @@ export function showsShipment(order: Order) {
   return order.shipment.state === 'cancelled' || order.state === 'paid' || order.state === 'fulfilled';
 }
 
+export function ShipmentPill({ order }: { order: Order }) {
+  const tx = useText(ordersText);
+  const { state, parcel } = order.shipment;
+  if (parcel) return <StatusPill tone={parcel === 'ready_to_collect' ? 'accent' : 'warning'} label={tx.parcel[parcel].title} />;
+  return <StatusPill tone={shipmentTone[state]} label={tx.shipment[state]} live={state === 'shipped'} />;
+}
+
 export function OrderPills({ order }: { order: Order }) {
   const tx = useText(ordersText);
   return (
     <>
       <StatusPill tone={stateTone[order.state]} label={tx.state[order.state]} live={order.state === 'pending'} />
-      {showsShipment(order) ? (
-        <StatusPill tone={shipmentTone[order.shipment.state]} label={tx.shipment[order.shipment.state]} live={order.shipment.state === 'shipped'} />
-      ) : null}
+      {showsShipment(order) ? <ShipmentPill order={order} /> : null}
     </>
   );
 }

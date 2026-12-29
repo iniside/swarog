@@ -21,7 +21,7 @@ import { wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
 import { lockerWord } from './lockers';
 import type { Locker, LockerWord } from './lockers';
-import type { ShipmentRead } from './OrderHistory';
+import type { ShipmentRead } from './useShipment';
 import { setOrderAddress } from './orders';
 import type { LiveOrder } from './orders';
 import { checkoutOf } from './requestOrder';

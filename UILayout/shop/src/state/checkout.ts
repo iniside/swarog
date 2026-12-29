@@ -145,7 +145,7 @@ function buildOrder(session: CheckoutSession, method: PaymentMethod): Order {
     checkout_id: session.id,
     placed_at: now,
     state: 'pending',
-    shipment: { state: 'awaiting', kind, carrier: session.delivery?.carrier ?? 'DPD', locker_id: session.delivery?.locker_id, eta: session.delivery?.eta, events: [], progress: 0 },
+    shipment: { state: 'awaiting', kind, carrier: session.delivery?.carrier ?? 'DPD', locker_id: session.delivery?.locker_id, eta: session.delivery?.eta, events: [] },
     lines: items.map((i) => {
       const line = seedLine(i.product_id, i.quantity, { engraving: i.engraving, gift_wrap: i.gift_wrap });
       return session.b2b ? { ...line, unit_price: pieceGross(line.unit_price, i.quantity) } : line;
@@ -269,7 +269,7 @@ export function advanceOrder(orderId: string): Order | undefined {
   if (order.state === 'paid' && order.shipment.state === 'awaiting') {
     const tracking = order.shipment.kind === 'pickup' ? undefined : `0000 ${String(now).slice(-12).replace(/(\d{4})(?=\d)/g, '$1 ')}`;
     const events = trackingFor(order.shipment.kind, 'shipped', now - 3 * 3600 * 1000, order.address.city, order.shipment.locker_id).slice(0, 2);
-    const next = patchOrder(orderId, (o) => withHistory({ ...o, shipment: { ...o.shipment, state: 'shipped', tracking_number: tracking, events, progress: 0.35, eta: estimateArrival(o.shipment.kind, now) } }, { at: now, label: { en: 'Shipped', pl: 'Wysłane' }, technical: 'shipment.shipped' }));
+    const next = patchOrder(orderId, (o) => withHistory({ ...o, shipment: { ...o.shipment, state: 'shipped', tracking_number: tracking, events, eta: estimateArrival(o.shipment.kind, now) } }, { at: now, label: { en: 'Shipped', pl: 'Wysłane' }, technical: 'shipment.shipped' }));
     emit({ name: 'erp.picking_done', plain: { en: 'The warehouse packed and handed over the parcel', pl: 'Magazyn spakował i przekazał paczkę' }, source: 'odoo', destination: 'swarog', path: ['odoo', 'swarog'], payload: { order_id: orderId, erp_ref: order.erp_ref }, proposed: false });
     emit({ name: 'shipment.shipped', plain: { en: 'Shipment is on its way', pl: 'Przesyłka jest w drodze' }, source: 'swarog', destination: 'shop', path: ['swarog', 'shop'], payload: { order_id: orderId, carrier: order.shipment.carrier, tracking_number: tracking ?? null }, proposed: false });
     emit({ name: 'notification.shipped', plain: { en: 'Email with the tracking link sent', pl: 'Wysłano e-mail z linkiem do śledzenia' }, source: 'swarog', destination: 'shop', path: ['swarog', 'shop'], payload: { order_id: orderId, channel: 'email' }, proposed: false });
@@ -277,7 +277,7 @@ export function advanceOrder(orderId: string): Order | undefined {
   }
   if (order.shipment.state === 'shipped') {
     const events = trackingFor(order.shipment.kind, 'delivered', now - 26 * 3600 * 1000, order.address.city, order.shipment.locker_id);
-    const next = patchOrder(orderId, (o) => withHistory({ ...o, state: o.state === 'paid' ? 'fulfilled' : o.state, shipment: { ...o.shipment, state: 'delivered', events, progress: 1, eta: undefined } }, { at: now, label: { en: 'Delivered', pl: 'Doręczone' }, technical: 'shipment.delivered' }));
+    const next = patchOrder(orderId, (o) => withHistory({ ...o, state: o.state === 'paid' ? 'fulfilled' : o.state, shipment: { ...o.shipment, state: 'delivered', events, parcel: undefined, eta: undefined } }, { at: now, label: { en: 'Delivered', pl: 'Doręczone' }, technical: 'shipment.delivered' }));
     emit({ name: 'shipment.tracking_updated', plain: { en: 'The carrier reported the delivery', pl: 'Przewoźnik zgłosił doręczenie' }, source: 'swarog', destination: 'swarog', path: ['swarog'], payload: { order_id: orderId, status: 'delivered' }, proposed: true });
     emit({ name: 'order.fulfilled', plain: { en: 'Order completed', pl: 'Zamówienie zrealizowane' }, source: 'swarog', destination: 'odoo', path: ['swarog', 'odoo'], payload: { order_id: orderId, state: 'fulfilled' }, proposed: false });
     return next;

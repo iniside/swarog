@@ -57,7 +57,15 @@ export interface LiveOrder {
   /** The sum of the lines. */
   linesTotal: number;
   /** `kind` is absent for a courier, as on a `DeliveryMethod`. */
-  delivery?: { key: string; names: LocalText; price: number; net?: number; kind?: string };
+  delivery?: {
+    key: string;
+    names: LocalText;
+    price: number;
+    net?: number;
+    kind?: string;
+    /** Counted from the payment, as they were when it was ordered; absent for an older order. */
+    estimatedDays?: number;
+  };
   createdAt?: number;
   /** When each of these happened, as the store keeps it; absent while it did not. */
   paidAt?: number;
@@ -161,7 +169,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     }),
     ...(typeof body.approval_id === 'string' && { approvalId: body.approval_id }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
-    ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0, net: amount(delivery.net_price), ...(typeof delivery.kind === 'string' && { kind: delivery.kind }) } }),
+    ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0, net: amount(delivery.net_price), ...(typeof delivery.kind === 'string' && { kind: delivery.kind }), estimatedDays: amount(delivery.estimated_days) } }),
     createdAt: made,
     paidAt: time(body.paid_at),
     ...(typeof body.paid_provider === 'string' && { paidProvider: body.paid_provider }),
@@ -244,6 +252,44 @@ export interface LiveShipment {
   address: Address;
   /** Absent for a courier, and for an order to a locker that has none yet. */
   locker?: { carrier: string; code: string; name: string };
+  /** What the carrier told; absent without a parcel and from an older server. */
+  parcel?: LiveParcel;
+}
+
+const PARCEL_STATES = ['registered', 'accepted', 'in_transit', 'out_for_delivery', 'ready_to_collect', 'delivered', 'attempt_failed', 'returning', 'returned'] as const;
+export type ParcelState = (typeof PARCEL_STATES)[number];
+
+/** `status` of the shipment alone says whether the order is delivered: `state` can differ from it for a moment. */
+export interface LiveParcel {
+  carrier: string;
+  /** The last one told, however long ago (`answeredAt`); absent before the first, and for a word this page does not know. */
+  state?: ParcelState;
+  /** It can be past. */
+  estimatedAt?: number;
+  answeredAt?: number;
+  /** The carrier's own page of it. */
+  pageUrl?: string;
+  /** The newest first. `place` can be empty. */
+  events: { state: ParcelState; place: string; at: number }[];
+}
+
+const parcelState = (word: unknown) => PARCEL_STATES.find((name) => name === word);
+
+function toParcel(value: unknown): LiveParcel | undefined {
+  const { carrier, state, estimated_at: estimated, answered_at: answered, page_url: page, events } = fields(value);
+  if (typeof carrier !== 'string') return undefined;
+  return {
+    carrier,
+    state: parcelState(state),
+    estimatedAt: time(estimated),
+    answeredAt: time(answered),
+    ...(typeof page === 'string' && /^https:\/\//i.test(page) && { pageUrl: page }),
+    events: list(events).flatMap((event) => {
+      const known = parcelState(event.state);
+      const at = time(event.at);
+      return known && at !== undefined ? [{ state: known, place: typeof event.place === 'string' ? event.place : '', at }] : [];
+    }),
+  };
 }
 
 /** A locker this page cannot read is no answer, not an order without one. */
@@ -280,6 +326,7 @@ export async function getShipment(id: string, as: string): Promise<LiveShipment 
     cancelledAt: time(body.cancelled_at),
     address: body.address as Address,
     ...(body.locker !== undefined && body.locker !== null && { locker: toOrderLocker(body.locker) }),
+    parcel: toParcel(body.parcel),
   };
 }
 

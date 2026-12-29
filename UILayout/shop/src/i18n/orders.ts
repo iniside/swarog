@@ -1,4 +1,4 @@
-import type { OrderState, PaymentMethod, ShipmentState, DeliveryKind } from '../api/contract/orders';
+import type { OrderState, ParcelTurn, PaymentMethod, ShipmentState, DeliveryKind } from '../api/contract/orders';
 
 interface OrdersDict {
   historyTitle: string;
@@ -46,10 +46,7 @@ interface OrdersDict {
   copyFailed: string;
   carrier: string;
   eta: (date: string) => string;
-  mapLabel: string;
-  pinForge: string;
-  pinParcel: string;
-  pinHome: string;
+  parcel: Record<ParcelTurn, { title: string; body: string }>;
   stepPacking: string;
   stepPackingDetail: string;
   stepOnTheWay: string;
@@ -177,10 +174,12 @@ const en: OrdersDict = {
   copyFailed: 'Copying is blocked here. Select the number and copy it by hand.',
   carrier: 'Carrier',
   eta: (date) => `Expected ${date}`,
-  mapLabel: 'Map with the route of the parcel',
-  pinForge: 'Forge',
-  pinParcel: 'Your parcel',
-  pinHome: 'Delivery address',
+  parcel: {
+    ready_to_collect: { title: 'Ready to collect', body: 'Collect the parcel. How, and until when it waits, is in the message from the carrier.' },
+    attempt_failed: { title: 'The delivery did not succeed', body: 'The carrier could not hand the parcel over. Look for a message or a note from the carrier: it says when they try again or where the parcel waits.' },
+    returning: { title: 'On its way back to us', body: 'You do not have to do anything. When it is back, we decide about returning your money. A refund shows on this page.' },
+    returned: { title: 'Back with us', body: 'You do not have to do anything. We decide about returning your money. A refund shows on this page.' },
+  },
   stepPacking: 'Packing at the forge',
   stepPackingDetail: 'We check the edge, oil the steel and wrap it.',
   stepOnTheWay: 'On the way',
@@ -308,10 +307,12 @@ const pl: OrdersDict = {
   copyFailed: 'Kopiowanie jest tu zablokowane. Zaznacz numer i skopiuj go ręcznie.',
   carrier: 'Przewoźnik',
   eta: (date) => `Spodziewana dostawa: ${date}`,
-  mapLabel: 'Mapa z trasą przesyłki',
-  pinForge: 'Kuźnia',
-  pinParcel: 'Twoja paczka',
-  pinHome: 'Adres dostawy',
+  parcel: {
+    ready_to_collect: { title: 'Gotowa do odbioru', body: 'Odbierz paczkę. Jak to zrobić i do kiedy czeka, podaje wiadomość od przewoźnika.' },
+    attempt_failed: { title: 'Nie udało się doręczyć paczki', body: 'Przewoźnik nie mógł przekazać paczki. Poszukaj wiadomości lub kartki od przewoźnika: podaje, kiedy będzie następna próba albo gdzie czeka paczka.' },
+    returning: { title: 'Wraca do nas', body: 'Nie musisz nic robić. Gdy paczka wróci, zdecydujemy o zwrocie pieniędzy. Zwrot będzie widać na tej stronie.' },
+    returned: { title: 'Wróciła do nas', body: 'Nie musisz nic robić. Zdecydujemy o zwrocie pieniędzy. Zwrot będzie widać na tej stronie.' },
+  },
   stepPacking: 'Pakowanie w kuźni',
   stepPackingDetail: 'Sprawdzamy ostrze, oliwimy stal i owijamy.',
   stepOnTheWay: 'W drodze',

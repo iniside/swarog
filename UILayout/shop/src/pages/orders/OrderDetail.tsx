@@ -39,7 +39,7 @@ function Detail({ order }: { order: Order }) {
   const hood = useSettings((s) => s.hood);
   const toast = useToast();
   const reorder = useReorder();
-  const canAdvance = hood && (order.state === 'paid' || order.state === 'fulfilled') && (order.shipment.state === 'awaiting' || order.shipment.state === 'shipped');
+  const canAdvance = hood && (order.state === 'paid' || order.state === 'fulfilled') && (order.shipment.state === 'awaiting' || order.shipment.state === 'shipped') && order.shipment.parcel !== 'returning' && order.shipment.parcel !== 'returned';
 
   const advance = () => {
     const next = advanceOrder(order.id);

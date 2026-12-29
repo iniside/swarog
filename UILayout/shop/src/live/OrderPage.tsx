@@ -33,8 +33,7 @@ import { checkoutText } from './checkout/text';
 import { localized } from './family';
 import { listPaymentProviders, shopPrice } from './orders';
 import type { LiveOrder } from './orders';
-import { History, Shipment, useShipment } from './OrderHistory';
-import type { ShipmentRead } from './OrderHistory';
+import { History, Shipment } from './OrderHistory';
 import { OrderProblem } from './OrderProblem';
 import { OrderReviews } from './OrderReviews';
 import { checkoutOf } from './requestOrder';
@@ -43,6 +42,8 @@ import { Returns } from './ReturnsSection';
 import { setRows, setText } from './setText';
 import { now, useOrder } from './useOrder';
 import type { OrderRead } from './useOrder';
+import { useArrival, useShipment } from './useShipment';
+import type { ShipmentRead } from './useShipment';
 
 /** How long the store holds an order's stock, for drawing how much of it is gone. */
 const HOLD_MS = 35 * 60_000;
@@ -137,6 +138,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
           pending: { body: x.expiredBody, seal: 'failed' as const },
         }[order.state];
   const shipment = useShipment(order, userId);
+  useArrival(order, shipment.shipment, read.again);
   const locker = lockerState(order, shipment);
   const kept = useRef<Kept>(undefined);
 

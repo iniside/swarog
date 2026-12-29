@@ -7,7 +7,7 @@ import { Modal } from '@kovan/ds/components/Overlay';
 import { useI18n, useText } from '../i18n/core';
 import { Refused } from './account/api';
 import { wasPaid } from './checkout/settle';
-import type { ShipmentRead } from './OrderHistory';
+import type { ShipmentRead } from './useShipment';
 import { chooseOnProblem } from './orders';
 import type { LiveOrder, ProblemChoice } from './orders';
 import { problemText } from './problemText';
