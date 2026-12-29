@@ -95,7 +95,8 @@ impl Webhooks {
             WebhookFact::Saving { .. }
             | WebhookFact::MethodRemoved { .. }
             | WebhookFact::CustomerRemoved { .. }
-            | WebhookFact::MethodUpdated { .. } => return Ok(true),
+            | WebhookFact::MethodUpdated { .. }
+            | WebhookFact::Payout(_) => return Ok(true),
             WebhookFact::Charge(held) => (&held.payment_ref, held.charge_id.as_deref()),
             WebhookFact::Refund(held) => (&held.payment_ref, None),
             WebhookFact::Dispute(held) => (&held.payment_ref, None),

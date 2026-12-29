@@ -3,6 +3,7 @@ use testdb::test_pool;
 
 use super::*;
 use crate::border::*;
+use crate::payouts::tests::Book;
 use crate::secrets::{save_secrets, Saved};
 use crate::settings::save_setting;
 use crate::test_support::{migrated, unique};
@@ -19,6 +20,8 @@ pub(crate) fn kek(raw: &str) -> Kek {
 pub(crate) struct Acquirer {
     pub name: &'static str,
     pub pretended: bool,
+    /// The payouts it tells of.
+    pub book: Arc<Book>,
 }
 
 #[async_trait]
@@ -71,6 +74,7 @@ impl Kind for Acquirer {
     fn connect(&self, set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
         Some(Arc::new(Teller {
             hook: set.secrets["hook"].clone(),
+            book: self.book.clone(),
         }))
     }
 }
@@ -87,6 +91,7 @@ pub(crate) fn told(event_id: &str, fact: &WebhookFact) -> Vec<u8> {
 /// held, `refused/…`, `away/…` and `silent/…` give no answer. Anything else asked is a failure of the test.
 struct Teller {
     hook: String,
+    book: Arc<Book>,
 }
 
 #[async_trait]
@@ -142,6 +147,12 @@ impl PaymentProvider for Teller {
     async fn remove_customer(&self, _: &str) -> Result<(), ProviderError> {
         unreachable!()
     }
+    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
+        self.book.list(since, after)
+    }
+    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, ProviderError> {
+        self.book.page(payout_ref, after).await
+    }
     fn read_webhook(&self, headers: &[(String, String)], body: &[u8]) -> Result<Option<WebhookEvent>, ProviderError> {
         if !headers.contains(&(HOOK_HEADER.to_owned(), self.hook.clone())) {
             return Err(ProviderError::Refused("bad signature".into()));
@@ -160,7 +171,11 @@ pub(crate) async fn registry(pool: &PgPool, raw_kek: &str, pretended: bool) -> R
     migrated(pool).await;
     let name: &'static str = Box::leak(unique(pool).await.into_boxed_str());
     Registry {
-        kinds: vec![Arc::new(Acquirer { name, pretended })],
+        kinds: vec![Arc::new(Acquirer {
+            name,
+            pretended,
+            book: Arc::default(),
+        })],
         current_setting: unique(pool).await,
         origins_setting: unique(pool).await,
         ..Registry::built_in(pool.clone(), Some(kek(raw_kek)))

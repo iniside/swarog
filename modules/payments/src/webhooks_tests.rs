@@ -142,12 +142,26 @@ async fn an_event_is_kept_once_as_what_it_told_with_its_account() {
     };
     assert_eq!(w.tell("e1", &removed).await, 200);
     assert_eq!(w.tell("e2", &removed).await, 200);
+    let payout = WebhookFact::Payout(HeldPayout {
+        payout_ref: "po1".into(),
+        net: -5,
+        currency: "PLN".into(),
+        arrives_at: 1,
+        state: PayoutState::Ready,
+        by_hand: false,
+    });
+    assert_eq!(w.tell("e3", &payout).await, 200);
     let row = |id: &str, fact: Value| (id.to_owned(), "a".to_owned(), "live".to_owned(), fact);
     assert_eq!(
         w.kept().await,
         [
             row("e1", json!({"saving": {"saving_ref": "s1"}})),
             row("e2", json!({"method_removed": {"method_ref": "m1"}})),
+            row(
+                "e3",
+                json!({"payout": {"payout_ref": "po1", "net": -5, "currency": "PLN", "arrives_at": 1, "state": "ready",
+                                  "by_hand": false}}),
+            ),
         ]
     );
 }

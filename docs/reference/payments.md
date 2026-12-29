@@ -374,7 +374,7 @@ stored now, then the webhook is read; its body is never kept.
 **Whose payment.** A charge held here, by its id in the mark or by the provider's reference, is ours (`HELD_CHARGE_SQL`). Otherwise the mark decides. A charge brings its own; for a refund or a dispute the provider is asked
 about the payment once, for at most 5 s. Without the mark the event is received and not kept. The same with the mark of a charge that is not held here,
 which is also logged: another installation may use the account. No clear answer gives 503. Events about a saving, a
-method or a customer are always kept; the label of a card goes from the fact once it is taken.
+method, a customer or a payout are always kept; the label of a card goes from the fact once it is taken.
 
 **Facts.** What an event told is kept in `payments.webhook_facts` once per event, with its account and mode, for 90 days
 (`modules/payments/src/facts.rs`). A job gives each fact to `Taking::take_on`, the one place where a part of the module
@@ -382,6 +382,26 @@ takes it; its effect and the end of the fact are committed together. A fact nobo
 doubles from 1 s to an hour, also one whose charge is open, `waits_for` says why, and after 90 days it is deleted with a line in the log, but never one of a paid payment that nothing has taken. Savings and charges take theirs; those of a removed method take it out of use; those of a refund or a dispute have the paid charge looked up. A fact
 tells the state at the time of its event; where it disagrees with what is kept, a lookup at the provider decides, made by
 the job of the thing it speaks of.
+
+## Payouts
+
+What a provider paid out to the bank account, read line by line (`modules/payments/src/payouts.rs`) so that another module can find
+the payments behind a transfer. **No provider tells of its payouts yet**: the pretended one and Stripe list none, so the tables
+stay empty. No page shows them and no contract gives them out yet.
+
+- **A payout** gets its row from a webhook that says its contents are final, or from a sweep of the last 30 days, which also finds one that failed. The
+  sweep runs at the start of the process, once a day, and within a minute after a key of another account is entered; a long list goes on where it was. One made by hand is left out, as the provider never tells what is in it.
+- **Its lines** are read page by page by a job, each page in one transaction with the place to go on. A line is known by the
+  provider's id of it; one that comes again with other contents takes them on.
+  Every start from the beginning is a new reading with a number, and a line has the number of the reading that saw it last. A line names the charge of this module its payment is of, with caller and key.
+- **`closed`** only when the last page is in and the nets of the lines of that reading add up to the net of the payout. Lines only earlier
+  readings saw are deleted with it, so **the lines of a closed payout are exactly what the provider listed**. Only those may be given out: of a payout
+  that is closed, or failed after it had closed (`closed_at` is set). Until then it is `reading`, and
+  `reason` says why it does not close: `not_adding_up` and `no_end` (the pages go round in a circle, or are more than 1000), both read
+  again from the beginning, `no_answer`, or `no_key`. The pauses double from a minute to 6 hours, without an end; a page that is read ends those after `no_answer`.
+- **`failed`** when the bank did not take it or it was cancelled, also after `closed`, and for good. The lines of a closed one stay.
+- **Another account.** A payout does not keep the provider's account from being changed, as nothing of ours is under way with it. It waits
+  with `no_key` and is read on when a key of its account is entered again.
 
 ## Settings
 
@@ -399,6 +419,6 @@ admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `refunds`, `disputes`, `charge_returns` (`modules/payments/src/refunds_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `refunds`, `disputes`, `charge_returns` (`modules/payments/src/refunds_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `payouts`, `payout_lines` (`modules/payments/src/payouts_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

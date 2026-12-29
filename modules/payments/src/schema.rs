@@ -21,6 +21,7 @@
 //! - `charges`: what other modules asked to charge, described in `charges_schema`.
 //! - `refunds`, `disputes`, `charge_returns`: the money of charges that goes back, described in `refunds_schema`.
 //! - `schedules`: the dates other modules are told of, described in `schedules_schema`.
+//! - `payouts`, `payout_lines`: what the provider has paid out, described in `payouts_schema`.
 //! - `removal_tries`: how often a provider was asked to remove something, described in `methods_schema`.
 //! - `given_up_removals`: the removals an operator ended without the provider, described in `given_up`.
 //! - `fake_*`: what the pretended provider knows, described in `fake_schema`. Nothing of the module reads them.
@@ -29,7 +30,8 @@ use lifecycle::Ddl;
 use sqlx::PgPool;
 
 use crate::{
-    charges_schema, facts, fake_schema, given_up, methods_schema, refunds_schema, savings_schema, schedules_schema,
+    charges_schema, facts, fake_schema, given_up, methods_schema, payouts_schema, refunds_schema, savings_schema,
+    schedules_schema,
 };
 
 const SCHEMA_DDL: &str = r#"
@@ -75,6 +77,6 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     let ddl = facts::with_table(Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL));
     let ddl = methods_schema::with_table(savings_schema::with_tables(ddl));
     let ddl = refunds_schema::with_tables(charges_schema::with_table(ddl));
-    let ddl = schedules_schema::with_table(ddl);
+    let ddl = payouts_schema::with_tables(schedules_schema::with_table(ddl));
     fake_schema::with_tables(given_up::with_table(ddl))
 }

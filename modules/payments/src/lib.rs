@@ -5,7 +5,7 @@
 //! them can be used. A person saves a card on the provider's page (`savings`, asked about by `savings_job`) after agreeing
 //! to a text (`consent`), and removes it again (`methods`, `removals`); an operator ends a removal the provider
 //! never answers (`given_up`). Another module charges a saved card once per key, can cancel the charge
-//! (`charges`) and gives its money back (`charges::refunds`), and is told when the next period of a schedule is due (`schedules`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe
+//! (`charges`) and gives its money back (`charges::refunds`), and is told when the next period of a schedule is due (`schedules`). What a provider paid out is read line by line (`payouts`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe
 //! (`stripe`). The secrets of a provider are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. A provider tells what happened by webhooks
 //! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted`
@@ -27,6 +27,8 @@ mod given_up;
 mod job;
 mod methods;
 mod methods_schema;
+mod payouts;
+mod payouts_schema;
 mod pretended;
 mod purge;
 mod refunds_schema;
@@ -61,6 +63,7 @@ use crate::fake::Fake;
 use crate::fake_sender::FakeSender;
 use crate::job::Job;
 use crate::methods::Lookup;
+use crate::payouts::Payouts;
 use crate::registry::Registry;
 use crate::removals::Removals;
 use crate::savings::Savings;
@@ -305,6 +308,9 @@ impl Module for PaymentsModule {
             webhooks: self.webhooks(),
         };
         let (savings, charging, scheduling) = (self.savings(), self.charging(), self.scheduling());
+        let payouts = Payouts {
+            registry: registry.clone(),
+        };
         let removals = Removals { registry };
         let died = &self.jobs_died;
         self.jobs.lock().unwrap().extend([
@@ -313,6 +319,7 @@ impl Module for PaymentsModule {
             Job::spawn("charges", died.clone(), move |stop| charges::run(charging, stop)),
             Job::spawn("schedules", died.clone(), move |stop| schedules::run(scheduling, stop)),
             Job::spawn("removals", died.clone(), move |stop| removals::run(removals, stop)),
+            Job::spawn("payouts", died.clone(), move |stop| payouts::run(payouts, stop)),
         ]);
         Ok(())
     }

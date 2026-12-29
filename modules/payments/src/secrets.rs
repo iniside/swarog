@@ -57,7 +57,8 @@ pub(crate) enum Saved {
 ///
 /// Every table with savings, charges, refunds or removals that wait for the provider is asked here. A writer of such a row
 /// holds the provider's row of `payments.secrets` `FOR SHARE`, at the version it read the account from: then either
-/// this question sees the row or the writer sees the new version.
+/// this question sees the row or the writer sees the new version. A payout that is being read is no such row: nothing
+/// of ours is under way with it, and it is read on when a key of its account is back.
 pub(crate) const OPEN_ELSEWHERE_SQL: &str = concat!(
     "\
 SELECT what FROM ( \

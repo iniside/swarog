@@ -213,6 +213,86 @@ pub enum DisputeState {
     Lost,
 }
 
+/// A sum the provider has paid out to the bank account, as it holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPayout {
+    pub payout_ref: String,
+    /// Negative when the provider takes money back.
+    pub net: i64,
+    pub currency: String,
+    /// When it is to arrive, in seconds since 1970; only its day in UTC counts.
+    pub arrives_at: i64,
+    pub state: PayoutState,
+    /// Somebody asked for it by hand: the provider never tells what is in it.
+    #[serde(default)]
+    pub by_hand: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PayoutState {
+    /// What is in it can still change.
+    NotReady,
+    /// What is in it is final and can be read.
+    Ready,
+    /// The bank did not take it or it was cancelled, whatever was said of it before.
+    Failed,
+}
+
+/// A page of the payouts of an account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PayoutList {
+    pub payouts: Vec<HeldPayout>,
+    /// Where the next page starts; `None` only when this is surely the last.
+    pub next: Option<String>,
+}
+
+/// A page of what is in a payout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PayoutPage {
+    pub lines: Vec<PayoutLine>,
+    /// Where the next page starts; `None` only when this is surely the last.
+    pub next: Option<String>,
+}
+
+/// One movement of money in a payout. `amount`, `fee` and `net` are in the currency of the payout and signed: what
+/// goes away from us is negative, but a fee that is taken is positive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PayoutLine {
+    /// The provider's id of the movement.
+    pub line_ref: String,
+    pub kind: PayoutLineKind,
+    /// The provider's own words for the kind, without any data of a person.
+    pub provider_kind: String,
+    pub amount: i64,
+    pub fee: i64,
+    pub net: i64,
+    /// The amount of the payment, refund or dispute itself, in `own_currency`.
+    pub own_amount: Option<i64>,
+    pub own_currency: Option<String>,
+    /// The payment it is about, also for a refund or a dispute.
+    pub payment_ref: Option<String>,
+    pub refund_ref: Option<String>,
+    /// Our mark on the payment, when the provider tells it.
+    pub charge_id: Option<String>,
+    /// Seconds since 1970.
+    pub made_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PayoutLineKind {
+    Payment,
+    Refund,
+    /// The money of a refund that failed is back.
+    RefundFailed,
+    Dispute,
+    /// The money of a dispute is back.
+    DisputeReturned,
+    Fee,
+    Other,
+}
+
 /// What a checked webhook tells.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebhookEvent {
@@ -249,6 +329,7 @@ pub enum WebhookFact {
         method_ref: String,
         card: CardLabel,
     },
+    Payout(HeldPayout),
 }
 
 #[async_trait]
@@ -292,6 +373,21 @@ pub trait PaymentProvider: Send + Sync {
     /// provider will not search or delete for this key.
     async fn remove_lost_customer(&self, _saving_id: &str) -> Result<bool, ProviderError> {
         Ok(true)
+    }
+
+    /// A page of the payouts made at `since` (seconds since 1970) or later, in any state. `after` is `next` of the
+    /// page before. A provider whose payouts cannot be read here lists none.
+    async fn list_payouts(&self, _since: i64, _after: Option<&str>) -> Result<PayoutList, ProviderError> {
+        Ok(PayoutList::default())
+    }
+
+    /// A page of the lines of a payout that is `Ready`; `after` is `next` of the page before. Only what moved the
+    /// balance payments are paid out from is a line, so not the other side of a reserve, and the transaction of the
+    /// payout itself is none. The nets of all lines add up to the net of the payout. `Refused` also when `after` is not taken.
+    async fn payout_page(&self, _payout_ref: &str, _after: Option<&str>) -> Result<PayoutPage, ProviderError> {
+        Err(ProviderError::Unclear(
+            "payouts of this provider cannot be read yet".into(),
+        ))
     }
 
     /// Checks the signature over the raw bytes, then reads them without asking the provider. `None` for an event the

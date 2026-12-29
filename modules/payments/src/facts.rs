@@ -1,7 +1,7 @@
 //! What the webhooks told: kept once per event for 90 days, and worked off by a job. One of a paid payment that nothing here
 //! has taken stays until it is taken, as it is the trace of the money.
 //!
-//! [`Taking::take_on`] is the one place a fact reaches the savings, charges, refunds and disputes it speaks of.
+//! [`Taking::take_on`] is the one place a fact reaches the savings, charges, refunds, disputes and payouts it speaks of.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::border::{Mode, ProviderAccount, RefundState, WebhookEvent, WebhookFact};
 use crate::charges::refunds;
 use crate::registry::internal;
-use crate::{charges, methods, savings};
+use crate::{charges, methods, payouts, savings};
 
 /// `attempts` counts the claims, so it also tells the holder of the latest one. A fact without `done_at` waits.
 const TABLE_DDL: &str = r#"
@@ -177,6 +177,10 @@ impl TakeFact for Taking {
             }
             WebhookFact::Dispute(held) => {
                 refunds::told(conn, &kept.provider, &kept.account, &held.payment_ref, None).await
+            }
+            WebhookFact::Payout(held) => {
+                payouts::told(conn, &kept.provider, &kept.account, held).await?;
+                Ok(Taken::Done)
             }
             WebhookFact::MethodRemoved { method_ref } => {
                 methods::gone_at_provider(conn, &self.bus, &kept.provider, &kept.account, method_ref).await
