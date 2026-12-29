@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use bus::{AnyTx, EventType};
 use lifecycle::Context;
-use loyaltyapi::{HistoryPage, MyPoints, OrderAnswer, Points};
+use loyaltyapi::{HistoryPage, MovementKind, OrderAnswer, OrderPoints, Points};
 use opsapi::{Caller, Identity, Status};
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
@@ -144,7 +144,9 @@ async fn loyalty_svc_boots_alone_and_hears_of_orders_and_deleted_accounts() {
             .expect("remote_factories provides the points");
         let mine = points.my_points(Identity::user(BOB)).await;
         let mine = mine.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
-        assert_eq!(mine, MyPoints { standing: None });
+        // Switched on during the first run; BOB has bought nothing.
+        let standing = mine.standing.map(|s| (s.balance, s.waiting.len(), s.level));
+        assert_eq!(standing, gone.contains(&BOB).then_some((0, 0, 0)));
         let order = points.order_points(Identity::user(BOB), ORDER.into()).await.unwrap();
         assert_eq!(order, OrderAnswer { points: None });
         let history = async |limit| points.my_history(Identity::user(BOB), String::new(), limit).await;
@@ -162,6 +164,7 @@ async fn loyalty_svc_boots_alone_and_hears_of_orders_and_deleted_accounts() {
             wait_order(&pool, LATER_ORDER, (Some(199), Some(31)), &svc).await;
             give_a_part_back(&pool, LATER_ORDER).await;
             wait_points(&pool, LATER_ORDER, vec![199, -50], &svc).await;
+            reads(points.as_ref()).await;
             let whole = storeevents::OrderRefunded {
                 order_id: LATER_ORDER.into(),
                 reason: storeevents::RefundReason::Refund,
@@ -177,6 +180,35 @@ async fn loyalty_svc_boots_alone_and_hears_of_orders_and_deleted_accounts() {
     pool.close().await;
     drop_database(&shared, &database).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// CAT's points over the edge: 199 for LATER_ORDER, 50 of them taken back, and nothing for ORDER.
+async fn reads(points: &dyn Points) {
+    let standing = points.my_points(Identity::user(CAT)).await.unwrap().standing.unwrap();
+    assert_eq!((standing.balance, standing.year_points), (0, 149));
+    let [waiting] = &standing.waiting[..] else {
+        panic!("{:?}", standing.waiting)
+    };
+    assert_eq!(waiting.points, 149);
+    let order = async |user: &str, id: &str| points.order_points(Identity::user(user), id.into()).await.unwrap();
+    let expected = OrderPoints {
+        points: 149,
+        taken_back: 50,
+        usable: false,
+        usable_from: waiting.usable_from.clone(),
+        days_after_delivery: 30,
+    };
+    assert!(expected.usable_from.is_some());
+    assert_eq!(order(CAT, LATER_ORDER).await, OrderAnswer { points: Some(expected) });
+    assert_eq!(order(BOB, LATER_ORDER).await, OrderAnswer { points: None });
+    assert_eq!(order(CAT, ORDER).await, OrderAnswer { points: None });
+
+    let page = async |cursor: String| points.my_history(Identity::user(CAT), cursor, 1).await.unwrap();
+    let first = page(String::new()).await;
+    let second = page(first.next_cursor.clone()).await;
+    let shown = [&first, &second].map(|p| (p.items[0].kind, p.items[0].points));
+    assert_eq!(shown, [(MovementKind::TakenBack, -50), (MovementKind::Earned, 199)]);
+    assert_eq!(second.next_cursor, "");
 }
 
 /// Logs an event, as its publisher does.

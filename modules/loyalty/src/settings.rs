@@ -56,24 +56,34 @@ impl Settings {
         Ok(())
     }
 
-    /// The level of a person who earned `year_points` in the last 12 months.
+    /// The place in `levels` of a person who earned `year_points` in the last 12 months.
+    pub(crate) fn level_at(&self, year_points: i64) -> usize {
+        let reached = self.levels.iter().rposition(|l| l.from_points <= year_points);
+        reached.unwrap_or(0)
+    }
+
     pub(crate) fn level(&self, year_points: i64) -> &Level {
-        let reached = self.levels.iter().rev().find(|l| l.from_points <= year_points);
-        reached.unwrap_or(&self.levels[0])
+        &self.levels[self.level_at(year_points)]
     }
 }
 
-/// The settings that hold now. Ones that make no sense are an error and never "switched off".
+/// The settings of a stored value, `None` when nothing is stored. Ones that make no sense are an error and never
+/// "switched off".
+pub(crate) fn parse(stored: Option<&str>) -> Result<Settings, serde_json::Error> {
+    let Some(stored) = stored else {
+        return Ok(Settings::start());
+    };
+    let settings: Settings = serde_json::from_str(stored)?;
+    settings.check().map_err(serde_json::Error::custom)?;
+    Ok(settings)
+}
+
+/// The settings that hold now.
 pub(crate) async fn load(conn: &mut PgConnection) -> Result<Settings, bus::Error> {
     let stored: Option<String> = sqlx::query_scalar("SELECT value::text FROM loyalty.settings WHERE name = $1")
         .bind(NAME)
         .fetch_optional(conn)
         .await
         .map_err(bus::Error::transport)?;
-    let Some(stored) = stored else {
-        return Ok(Settings::start());
-    };
-    let settings: Settings = serde_json::from_str(&stored)?;
-    settings.check().map_err(serde_json::Error::custom)?;
-    Ok(settings)
+    Ok(parse(stored.as_deref())?)
 }

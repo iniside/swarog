@@ -5,8 +5,8 @@ deleted accounts through events only and asks no other module; the shop works th
 [2026-12-29-0520-loyalty-points-plan.md](../plans/2026-12-29-0520-loyalty-points-plan.md).
 
 **What works now.** The module starts, in the monolith and as `cmd/loyalty-svc`. Once points are switched on, paid orders
-earn them and refunds take them back. They start switched off, only a row in `loyalty.settings` changes that, and there is
-no admin page. The calls below do not read the points yet: they always answer that points are switched off.
+earn them and refunds take them back, and the calls below tell the person. They start switched off, only a row in
+`loyalty.settings` changes that, and there is no admin page and no page of the shop.
 
 | Call, signed in, a guest too | What it answers | Wire method |
 |---|---|---|
@@ -15,7 +15,13 @@ no admin page. The calls below do not read the points yet: they always answer th
 | `GET /loyalty/orders/{id}` | `points`: what the order brings; `null` while switched off, until its payment is heard of, for an order that earns nothing, and for one that is not the caller's | `loyalty.orderPoints` |
 
 The fields are described in `api/loyalty/api/src/lib.rs`. An error, a 404 of an older process included, is no answer and never
-"switched off" or "no points"; a page then leaves the points out. No dev role but the full one holds the operations yet.
+"switched off" or "no points"; a page then leaves the points out. The database being away is a 503. No dev role but the full one holds the operations yet.
+
+- Each call is one statement (`modules/loyalty/src/reading.rs`), so the balance and the waiting points together are the whole
+  ledger of the person. The balance counts corrections and spending and can be below zero.
+- `GET /loyalty/mine` reads all movements of the person and the row of the order of each, so it grows in line with
+  the number of their orders; nothing of it is kept ready. The history reads only its page.
+- The cursor of the history is the movement a page ended with, and is refused when it is anything else than a page wrote.
 
 ## What the points follow
 

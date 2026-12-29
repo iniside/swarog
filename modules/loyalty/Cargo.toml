@@ -29,6 +29,8 @@ serde_json = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time"] }
+tracing = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

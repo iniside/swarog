@@ -1,13 +1,16 @@
 //! `loyalty` — points for what a person bought in the shop. It hears of orders and deliveries through events only, and
 //! no other module asks it.
 //!
-//! `Points` tells a person how they stand; it reads nothing yet, so the answer is always "switched off". `earning` keeps
+//! `Points` tells a person how they stand (`reading`), or that points are switched off. `earning` keeps
 //! the points of paid orders by what `settings` says, and `refunds` takes them back with the money. `user.deleted` marks
 //! the account and clears its points (`purge`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
+#[doc(hidden)]
+pub mod conformance;
 mod earning;
 mod purge;
+mod reading;
 mod refunds;
 mod schema;
 mod settings;
@@ -18,28 +21,50 @@ use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use loyaltyapi::{HistoryPage, MyPoints, OrderAnswer, Points};
 use opsapi::{Error, Identity};
+use sqlx::pool::PoolConnection;
+use sqlx::{PgPool, Postgres};
 
-struct Service;
+struct Service {
+    pool: PgPool,
+}
+
+impl Service {
+    fn of(ctx: &Context) -> anyhow::Result<Arc<Service>> {
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("loyalty requires a DB pool"))?;
+        Ok(Arc::new(Service { pool: pool.clone() }))
+    }
+
+    async fn conn(&self) -> Result<PoolConnection<Postgres>, Error> {
+        self.pool.acquire().await.map_err(reading::unavailable)
+    }
+}
+
+fn caller(identity: &Identity) -> Result<&str, Error> {
+    identity
+        .user_id()
+        .ok_or_else(|| Error::invalid("points need the caller's identity"))
+}
 
 #[async_trait]
 impl Points for Service {
-    async fn my_points(&self, _identity: Identity) -> Result<MyPoints, Error> {
-        Ok(MyPoints::default())
+    async fn my_points(&self, identity: Identity) -> Result<MyPoints, Error> {
+        let user = caller(&identity)?;
+        reading::my_points(&mut *self.conn().await?, user).await
     }
 
-    async fn my_history(&self, _identity: Identity, cursor: String, limit: i64) -> Result<HistoryPage, Error> {
-        // No page gives a cursor yet.
-        if !cursor.is_empty() {
-            return Err(Error::invalid("malformed cursor"));
-        }
-        if limit < 0 {
-            return Err(Error::invalid("limit must not be negative"));
-        }
-        Ok(HistoryPage::default())
+    async fn my_history(&self, identity: Identity, cursor: String, limit: i64) -> Result<HistoryPage, Error> {
+        let user = caller(&identity)?;
+        let before = reading::decode_cursor(&cursor)?;
+        let limit = reading::page_limit(limit)?;
+        reading::my_history(&mut *self.conn().await?, user, before, limit).await
     }
 
-    async fn order_points(&self, _identity: Identity, _order_id: String) -> Result<OrderAnswer, Error> {
-        Ok(OrderAnswer::default())
+    async fn order_points(&self, identity: Identity, order_id: String) -> Result<OrderAnswer, Error> {
+        let user = caller(&identity)?;
+        if !reading::can_be_an_order(&order_id) {
+            return Ok(OrderAnswer::default());
+        }
+        reading::order_points(&mut *self.conn().await?, user, &order_id).await
     }
 }
 
@@ -64,7 +89,7 @@ impl Module for LoyaltyModule {
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         ctx.registry()
-            .provide::<dyn Points>(loyaltyapi::points_rpc::REGISTRY_KEY, Arc::new(Service));
+            .provide::<dyn Points>(loyaltyapi::points_rpc::REGISTRY_KEY, Service::of(ctx)?);
         Ok(())
     }
 
@@ -134,7 +159,7 @@ impl Module for LoyaltyModule {
                 })
             },
         );
-        let svc = Arc::new(Service);
+        let svc = Service::of(ctx)?;
         for op in loyaltyapi::points_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);

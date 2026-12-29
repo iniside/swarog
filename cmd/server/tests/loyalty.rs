@@ -1,5 +1,5 @@
 //! The real monolith against an empty database of its own: it gets ready with the loyalty module in it and answers a guest
-//! through its front door that points are switched off.
+//! through its front door: first that points are switched off, then what the guest has, also after they got a login.
 #![cfg(feature = "loyalty")]
 
 mod support;
@@ -7,7 +7,7 @@ mod support;
 use serde_json::{json, Value};
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_monolith_boots_with_points_switched_off() {
+async fn a_guest_is_told_of_their_points_and_keeps_them_with_a_login() {
     let Some(monolith) = support::Monolith::boot("loyalty").await else {
         return;
     };
@@ -36,5 +36,36 @@ async fn the_monolith_boots_with_points_switched_off() {
     assert_eq!(history, (200, json!({"items": [], "next_cursor": ""})));
     let nobody = ask(http.get(at("mine"))).await;
     assert_eq!(nobody.0, 401);
+
+    let user = guest["user_id"].as_str().unwrap();
+    let level = json!({"name": {"pl": "Czeladnik", "en": "Apprentice"}, "from_points": 0, "points_per_100_zl": 100});
+    let settings = json!({"enabled": true, "days_after_delivery": 30, "levels": [level]});
+    for (sql, value) in [
+        (
+            "INSERT INTO loyalty.settings (name, value, updated_by) VALUES ('points', $1::jsonb, 'test')",
+            settings.to_string(),
+        ),
+        (
+            "INSERT INTO loyalty.movements (key, user_id, kind, points) VALUES ('a gift', $1, 'correction', 7)",
+            user.to_owned(),
+        ),
+    ] {
+        sqlx::query(sql).bind(value).execute(&monolith.pool).await.unwrap();
+    }
+    let has = json!({"standing": {
+        "balance": 7, "waiting": [], "days_after_delivery": 30, "levels": [level], "level": 0, "year_points": 0,
+    }});
+    assert_eq!(ask(http.get(at("mine")).bearer_auth(token)).await, (200, has.clone()));
+
+    // What linking a login writes, without a provider to prove it to.
+    sqlx::query("INSERT INTO accounts.identities (provider, subject, user_id) VALUES ('epic', 'a subject', $1::uuid)")
+        .bind(user)
+        .execute(&monolith.pool)
+        .await
+        .unwrap();
+    let me = format!("{}/accounts/me", monolith.origin);
+    let (_, me) = ask(http.get(me).bearer_auth(token)).await;
+    assert!(me.to_string().contains("epic") && me.to_string().contains(user), "{me}");
+    assert_eq!(ask(http.get(at("mine")).bearer_auth(token)).await, (200, has));
     monolith.down().await;
 }
