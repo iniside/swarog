@@ -2,6 +2,7 @@
 //! opened with, and its history.
 //! No panel is cached, so the portal keeps no text of a deleted user.
 
+use super::return_order::{extras_of, EXTRAS_UNREAD, EXTRA_TEXTS_GONE};
 use super::return_refund::RETURN_REFUNDS;
 use super::returns::{offered_on_page, price, return_ref, user_cell, words, ReturnRow, ERP_NOTE, RETURN_KIND};
 use super::*;
@@ -226,24 +227,32 @@ impl ShippingAdmin {
 
     pub(super) async fn return_lines(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let r = self.shown_return(req).await?;
-        let lines: Vec<LineRow> = sqlx::query_as(LINES_SQL)
-            .bind(&r.id)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
+        let lines = sqlx::query_as(LINES_SQL).bind(&r.id).fetch_all(&self.svc.pool);
+        let (lines, order) = tokio::join!(lines, self.order_behind(&r));
+        let lines: Vec<LineRow> = lines.map_err(internal)?;
         let rows = lines
             .into_iter()
-            .map(|l| Row {
-                entity: None,
-                cells: vec![
-                    text(CellKind::Number, l.line_index.to_string()),
-                    text(CellKind::Text, l.title),
-                    text(CellKind::Number, thousands(l.quantity)),
-                    text(CellKind::Mono, price(l.unit_price, &r.currency)),
-                ],
-                highlight: false,
-                item: None,
-                actions: Vec::new(),
+            .map(|l| {
+                let extras = match &order {
+                    None => text(CellKind::Text, "not known now"),
+                    Some(order) => match extras_of(order, &r, l.line_index) {
+                        none if none.is_empty() => dash(),
+                        extras => text(CellKind::Text, extras.join(", ")),
+                    },
+                };
+                Row {
+                    entity: None,
+                    cells: vec![
+                        text(CellKind::Number, l.line_index.to_string()),
+                        text(CellKind::Text, l.title),
+                        extras,
+                        text(CellKind::Number, thousands(l.quantity)),
+                        text(CellKind::Mono, price(l.unit_price, &r.currency)),
+                    ],
+                    highlight: false,
+                    item: None,
+                    actions: Vec::new(),
+                }
             })
             .collect();
         let columns = vec![
@@ -252,11 +261,21 @@ impl ShippingAdmin {
                 wrap: true,
                 ..column("product", "Product", CellKind::Text, Align::Left)
             },
+            Column {
+                wrap: true,
+                ..column("extras", "Extras of each piece", CellKind::Text, Align::Left)
+            },
             column("pieces", "Pieces", CellKind::Number, Align::Right),
             column("price", "Price of one", CellKind::Mono, Align::Right),
         ];
         let mut body = whole_table(columns, rows, Some(Noun::new("line", "lines")));
-        body.foot = Some("The price of one is what was paid for it with its extras, such as an engraving.".to_string());
+        let mut foot = vec!["The price of one is what was paid for it with its extras, such as an engraving."];
+        match &order {
+            None => foot.push(EXTRAS_UNREAD),
+            Some(o) if r.user_gone && o.extras_total.is_some() => foot.push(EXTRA_TEXTS_GONE),
+            Some(_) => {}
+        }
+        body.foot = Some(foot.join(" "));
         Ok(body)
     }
 

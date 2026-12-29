@@ -23,6 +23,8 @@ use crate::service::{internal, Service};
 mod parcel_actions;
 #[path = "admin_return_open.rs"]
 mod return_open;
+#[path = "admin_return_order.rs"]
+mod return_order;
 #[path = "admin_return_page.rs"]
 mod return_page;
 #[path = "admin_return_refund.rs"]

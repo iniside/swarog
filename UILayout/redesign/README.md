@@ -38,6 +38,7 @@ Topbar controls (mockup only):
 | Subscriptions (list with what needs attention, one subscription with its deliveries, orders, mails, schedule and the operators' changes; paused by an operator; a deleted account) | `shop-subscriptions.html`, `shop-subscriptions.html?s=sub-41`, `?s=sub-38`, `?s=sub-22` |
 | Gift cards (the switch, the list, one card with its ledger and the operators' changes; the forms to issue, block and correct; `?issued=1` = a code shown once) | `gift-cards.html`, `gift-cards.html?c=gc-2`, `?c=gc-3`, `?issued=1` |
 | Shipping (mark shipped with tracking, mark delivered) | `shipping.html` |
+| Returns (list, one return with the extras and the customer's texts beside each line; its forms name them too, and the refund form says what was already given back of the order; `&store=away` = store does not answer) | `shop-returns.html`, `shop-returns.html?r=ret-31`, `?r=ret-30`, `?r=ret-31&store=away` |
 | ERP (connection, write-only API key `?key=unset`, sync, attention, skipped products, the fake provider is the default and shows the fake ERP controls; `?provider=odoo` shows the Odoo connection and hides them) | `erp.html`, `erp.html?provider=odoo` |
 | Storefront, buyer view (catalog, product, cart, checkout with address, my orders with shipment status; `?state=` variants listed at each page foot) | `shop-catalog.html`, `shop-product.html?p=KVN-PAN-26`, `shop-cart.html`, `shop-checkout.html`, `shop-orders.html` |
 | **Primitive catalog** (API driver) | `catalog.html` |

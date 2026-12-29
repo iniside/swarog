@@ -1,4 +1,5 @@
 /** An order that is a present (`api/shipping`: `Present`), what the checkout holds of it, and why an order does not take one. */
+import { hasUnseen } from './account/rules';
 import { refusalWord } from './quote';
 
 /** The fixed words a refusal about a present starts with (`api/shipping`: `PRESENT_*`). */
@@ -51,6 +52,9 @@ export function presentToSend(draft?: PresentDraft): Present | undefined {
 
 const isEmpty = ({ message, wished_day: day, hide_prices: hide }: Present) => message === '' && !day && !hide;
 
+/** Whether what is typed is not what the order has. */
+export const presentDiffers = (draft: PresentDraft, held?: Present) => JSON.stringify(presentToSend(draft)) !== JSON.stringify(presentToSend(draftOf(held) ?? NO_PRESENT));
+
 /** An older service takes the address, passes over the present and answers none. */
 export const presentDropped = (sent: Present | undefined, kept: Present | undefined) => sent !== undefined && !isEmpty(sent) && kept === undefined;
 
@@ -62,11 +66,11 @@ function warsawDay(ahead: number): string {
 export const wishDays = () => ({ first: warsawDay(1), last: warsawDay(MAX_DAYS) });
 
 /** The message of each wrong field by its input's id, in page order. The day the order already `held` is taken also when it has come. */
-export function presentErrors(draft: PresentDraft | undefined, held: Present | undefined, x: { nothing: string; tooLong: string; dayWrong: string }) {
+export function presentErrors(draft: PresentDraft | undefined, held: Present | undefined, x: { nothing: string; tooLong: string; unseen: string; dayWrong: string }) {
   if (!draft?.on) return {};
   const { first, last } = wishDays();
   return {
-    'present-message': isEmpty(presentToSend(draft)!) ? x.nothing : lettersLeft(draft) < 0 ? x.tooLong : undefined,
+    'present-message': isEmpty(presentToSend(draft)!) ? x.nothing : lettersLeft(draft) < 0 ? x.tooLong : hasUnseen(messageOf(draft)) ? x.unseen : undefined,
     'present-day': draft.day && draft.day !== held?.wished_day && (draft.day < first || draft.day > last) ? x.dayWrong : undefined,
   };
 }

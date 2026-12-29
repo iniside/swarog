@@ -22,6 +22,9 @@ const UNSEEN = /[\p{Cc}\u{ad}\u{61c}\u{180e}\u{200b}-\u{200f}\u{2028}-\u{202e}\u
 /** As the server accepts a text field: tabs and line breaks become spaces, control and hidden characters go. */
 export const clean = (value: string) => value.replace(/[\t\n\r]+/g, ' ').replace(UNSEEN, '').trim();
 
+/** Whether the server refuses the lines for a character nobody sees, as the joiner inside an emoji made of several; tabs and line breaks stand. */
+export const hasUnseen = (lines: string) => lines.replace(/[\t\n]/g, '').search(UNSEEN) >= 0;
+
 const bytes = (value: string) => new TextEncoder().encode(value).length;
 
 /** Whether an order's email looks like one mail can be sent to (shared/email-address). A hint: the server decides, and it also judges the name an international domain maps to. */

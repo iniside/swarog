@@ -416,6 +416,12 @@ async fn a_store_that_does_not_answer_refuses_nothing_and_blocks_nobody() {
     drop_database(&shared, database, pool).await;
 }
 
+/// The states of the order's return as its customer reads them.
+async fn told_states(k: &Kit, owner: &Identity, order_id: &str) -> Vec<ReturnState> {
+    let told = read(k, owner, order_id).await.returns.remove(0);
+    told.changes.iter().map(|c| c.state).collect()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_takes_the_return_back_and_a_new_press_has_a_new_key() {
     let Some(shared) = test_pool().await else { return };
@@ -433,8 +439,10 @@ async fn a_refusal_takes_the_return_back_and_a_new_press_has_a_new_key() {
         ),
     ];
     for (answer, why) in answers {
-        let r = received(&k, &user()).await;
-        let first = press(&k, &r.id).await;
+        let owner = user();
+        let r = received(&k, &owner).await;
+        press_as(&k, &r.id, 1, 150, 0, Some("a worn handle")).await.unwrap();
+        let first = format!("return:{}:1", r.id);
         k.refunds.answers.lock().unwrap().insert(r.order_id.clone(), answer);
         work(&k, &first).await;
         assert_eq!(state(&pool, &r.id).await, ("received".into(), 3));
@@ -443,6 +451,13 @@ async fn a_refusal_takes_the_return_back_and_a_new_press_has_a_new_key() {
             causes(&pool, &r.id).await,
             [("received".to_string(), "refund_refused".to_string())]
         );
+        // The customer is told of no refund: neither on the page nor by mail.
+        let told = read(&k, &owner, &r.order_id).await.returns.remove(0);
+        assert_eq!(told.state, ReturnState::Received);
+        assert_eq!(told.changes, r.changes);
+        let mails = "SELECT count(*) FROM shipping.return_mail_jobs WHERE return_id = $1";
+        let mails: i64 = sqlx::query_scalar(mails).bind(&r.id).fetch_one(&pool).await.unwrap();
+        assert_eq!(mails, 0);
         // A refused key is never asked for again.
         work(&k, &first).await;
         assert_eq!(k.refunds.asked_for(&r.order_id).len(), 1);
@@ -451,8 +466,19 @@ async fn a_refusal_takes_the_return_back_and_a_new_press_has_a_new_key() {
         let second = press(&k, &r.id).await;
         assert_ne!(first, second);
         work(&k, &second).await;
-        settle(&k, &r.order_id, &second, Made).await;
-        assert_eq!(state(&pool, &r.id).await, ("refunded".into(), 5));
+        // A refund that failed at the provider is told, before and after a refusal.
+        settle(&k, &r.order_id, &second, Failed).await;
+        let failed = [ReturnState::Requested, ReturnState::RefundAsked, ReturnState::Received];
+        assert_eq!(told_states(&k, &owner, &r.order_id).await, failed);
+        let third = press(&k, &r.id).await;
+        let refused = PartialRefundAnswer::Refused(RefundRefusal::LinesAmount);
+        k.refunds.answers.lock().unwrap().insert(r.order_id.clone(), refused);
+        work(&k, &third).await;
+        assert_eq!(told_states(&k, &owner, &r.order_id).await, failed);
+        k.refunds.answers.lock().unwrap().clear();
+        let fourth = press(&k, &r.id).await;
+        settle(&k, &r.order_id, &fourth, Made).await;
+        assert_eq!(state(&pool, &r.id).await, ("refunded".into(), 9));
         cleanup(&pool, &r.order_id).await;
     }
     drop_database(&shared, database, pool).await;

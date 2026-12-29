@@ -80,7 +80,8 @@ pub struct ReturnChange {
     pub text: Option<String>,
 }
 
-/// One return. `changes` holds every state it took, the oldest first.
+/// One return. `changes` holds the states it took, the oldest first, without a refund that store refused to ask the
+/// payment provider for; an older process shows that one as `RefundAsked` and `Received` again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderReturn {
     pub id: String,

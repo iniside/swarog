@@ -119,8 +119,8 @@ async fn the_page_shows_the_lines_the_note_and_who_did_what() {
             assert_eq!(
                 rows,
                 [
-                    ["0", "Pan 0", "2", &price(100, "PLN")],
-                    ["1", "Pan 1", "1", &price(50, "PLN")]
+                    ["0", "Pan 0", "—", "2", &price(100, "PLN")],
+                    ["1", "Pan 1", "—", "1", &price(50, "PLN")]
                 ]
             );
         }

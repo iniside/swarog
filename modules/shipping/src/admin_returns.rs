@@ -1,9 +1,12 @@
 //! The Returns page: the queue of returns and the operator's moves, which the page of one return offers too. The
 //! queue's Ref links to that page.
 
+use super::return_order::{extras_of, EXTRAS_UNREAD, EXTRA_TEXTS_GONE};
 use super::return_page::RETURN_MOVES;
 use super::return_refund::{refund_action, refund_text, takes_refund, RefundOf, REFUND_RETURN};
 use super::*;
+use storeapi::Order;
+
 use crate::order_mail_text::money;
 use crate::returns::checked_text;
 use crate::returns_operator::{Moved, ReturnMove, SeenReturn, MAX_RETURN_TEXT_BYTES};
@@ -76,7 +79,7 @@ const RETURNS_SQL: &str = return_rows!(
 const RETURN_SQL: &str = return_rows!("WHERE r.id = $1");
 
 const LINES_SQL: &str = "\
-SELECT title, quantity FROM shipping.return_lines WHERE return_id = $1 ORDER BY line_index";
+SELECT line_index, title, quantity FROM shipping.return_lines WHERE return_id = $1 ORDER BY line_index";
 
 #[derive(sqlx::FromRow)]
 pub(super) struct ReturnRow {
@@ -404,12 +407,13 @@ impl ShippingAdmin {
         Ok(body)
     }
 
-    /// The return behind a form that `takes` its state, and the field that shows its products.
+    /// The return behind a form that `takes` its state, the field that shows its products with their extras, and the
+    /// order as store has it, `None` when store does not tell.
     pub(super) async fn return_for_form(
         &self,
         item: Option<&str>,
         takes: impl Fn(&str) -> bool,
-    ) -> Result<(ReturnRow, Field), Error> {
+    ) -> Result<(ReturnRow, Field, Option<Order>), Error> {
         let id = picked_item(item)?;
         let r = self
             .find_return(id)
@@ -421,14 +425,15 @@ impl ShippingAdmin {
                 words(&r.state)
             )));
         }
-        let lines: Vec<(String, i64)> = sqlx::query_as(LINES_SQL)
-            .bind(id)
-            .fetch_all(&self.svc.pool)
-            .await
-            .map_err(internal)?;
+        let lines = sqlx::query_as(LINES_SQL).bind(id).fetch_all(&self.svc.pool);
+        let (lines, order) = tokio::join!(lines, self.order_behind(&r));
+        let lines: Vec<(i32, String, i64)> = lines.map_err(internal)?;
         let mut products = lines
             .iter()
-            .map(|(title, quantity)| format!("{quantity} × {title}"))
+            .map(|(index, title, quantity)| {
+                let extras = order.as_ref().map_or(Vec::new(), |o| extras_of(o, &r, *index));
+                [vec![format!("{quantity} × {title}")], extras].concat().join(", ")
+            })
             .collect::<Vec<_>>()
             .join("\n");
         if products.len() > MAX_PRODUCTS_BYTES {
@@ -438,13 +443,18 @@ impl ShippingAdmin {
         let shown = Field {
             readonly: true,
             default: Some(products),
+            help: match &order {
+                None => Some(EXTRAS_UNREAD.to_string()),
+                Some(o) if r.user_gone && o.extras_total.is_some() => Some(EXTRA_TEXTS_GONE.to_string()),
+                Some(_) => None,
+            },
             ..field(FIELD_PRODUCTS, "Products", FieldKind::Text)
         };
-        Ok((r, shown))
+        Ok((r, shown, order))
     }
 
     pub(super) async fn move_form(&self, what: ReturnMove, item: Option<&str>) -> Result<FormSpec, Error> {
-        let (r, products) = self.return_for_form(item, |state| what.takes(state)).await?;
+        let (r, products, _) = self.return_for_form(item, |state| what.takes(state)).await?;
         let mut fields = vec![products];
         if what.needs_text() && !r.user_gone {
             fields.push(customer_text(what));

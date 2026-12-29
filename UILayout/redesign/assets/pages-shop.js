@@ -374,6 +374,52 @@ render: () => {
 },
   };
 
+  // ---------- returns ----------
+  const returnTone = { requested: "warn", accepted: "info", received: "warn" };
+  const EXTRAS_UNREAD = "Store did not tell about the order now, so extras such as an engraving are not shown here.";
+  const storeAway = () => qs().get("store") === "away";
+  const returnWorth = r => r.lines.reduce((sum, l) => sum + l[3] * l[4], 0);
+  const returnProducts = r => r.lines.map(l => [`${l[3]} × ${l[1]}`, ...(storeAway() ? [] : l[2])].join(", ")).join("\n");
+  const RETURN_MOVES = {
+accept: ["Accept", "check", "The customer is asked to send the parcel."],
+receive: ["Parcel received", "download", "Confirms that the parcel is back. No money moves. The ERP is not told about a return: make its return and its credit note by hand in the ERP."],
+refund: ["Refund", "coins", "The money goes back to the customer the way they paid. The return is refunded once the payment provider confirms it."],
+  };
+  P.returnForm = (what, id) => {
+const r = S.returns.find(x => x.id === id);
+const [label, ic, told] = RETURN_MOVES[what];
+const worth = m(returnWorth(r), S.currency);
+const outside = what !== "refund" ? "" : storeAway() ? " Store did not tell about the order now, so it is not known here whether a part of it was already given back: look at its partial refunds on Shop → Orders."
+  : r.outside ? ` ${m(r.outside, S.currency)} of this order was already given back outside its returns: look at its partial refunds on Shop → Orders. If it was for these products or their extras, give back that much less: store refuses the full price.` : "";
+const fields = [{ label: "Products", type: "textarea", typeName: "text", readonly: true, value: returnProducts(r), help: storeAway() ? EXTRAS_UNREAD : "" }];
+if (what === "accept") fields.push({ label: "How and where to send the parcel", type: "textarea", typeName: "text", required: true, value: "", help: "The customer reads this text with the return. At most 2000 bytes." });
+if (what === "refund") fields.push({ label: "For the products", typeName: "money", value: worth, help: `At most ${worth}, what the products cost with their extras.` },
+  { label: "For the delivery", typeName: "money", value: "", help: `The customer paid ${m(r.delivery, S.currency)} for the delivery. Leave it empty to give none of it back.` },
+  { label: "Reason for a lower amount", type: "textarea", typeName: "text", value: "", help: `Required when the amount for the products is lower than ${worth}. The customer reads this text with the return. At most 2000 bytes.` });
+UI.modal(`${frag({ module: "shipping", point: "table.row", prim: "Form" }, `<div class="modal-head"><div class="modal-icon info">${icon(ic)}</div><div><h2>${label}</h2><div class="muted" style="font-size:12px">${told}${outside}</div></div></div><div class="modal-body">${UI.form({ actions: false, fields })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('${label}: done')">${label}</button></div>`);
+  };
+  const returnButtons = r => ({ requested: ["accept"], accepted: ["receive"], received: ["refund"] })[r.state].map(w => `<button class="btn sm" onclick="PAGES.returnForm('${w}','${r.id}')">${icon(RETURN_MOVES[w][1])} ${RETURN_MOVES[w][0]}…</button>`).join("");
+  const returnDetail = r => {
+const at = prim => ({ module: "shipping", point: "entity.return.tab", prim });
+const state = panel({ c: at("DataTable"), flush: true, title: "State", body: table({ pager: false, cols: [{ label: "State" }, { label: "Since (UTC)" }, { label: "" }], rows: [[badge(r.state, returnTone[r.state]), dim(r.changed), `<span class="row" style="justify-content:flex-end">${returnButtons(r)}</span>`]] }) });
+const facts = panel({ c: at("PropertyList"), title: "Return", body: `<div style="padding:12px 14px">${props([["Order", mono(r.order)], ["Buyer", UI.userCell(r.user)], ["Reason", r.reason], ["Value of the products", m(returnWorth(r), S.currency)], ["Delivery price of the order", m(r.delivery, S.currency)], ["Asked", dim(r.asked)]])}</div>` });
+const lines = panel({ c: at("DataTable"), flush: true, title: "Products", body: table({ pager: false, cols: [{ label: "Order line" }, { label: "Product", wrap: true }, { label: "Extras of each piece", wrap: true }, { label: "Pieces", num: true }, { label: "Price of one", num: true }],
+  rows: r.lines.map(l => [String(l[0]), esc(l[1]), storeAway() ? none("not known now") : l[2].length ? esc(l[2].join(", ")) : dash, String(l[3]), m(l[4], S.currency)]) })
+  + `<div class="muted" style="font-size:12px;padding:8px 14px">The price of one is what was paid for it with its extras, such as an engraving.${storeAway() ? " " + EXTRAS_UNREAD : ""}</div>` });
+return P.head("Return", `order ${r.order} · asked ${r.asked} UTC`, badge(r.state, returnTone[r.state])) + `<div class="stack">${facts}${state}${lines}</div>`;
+  };
+  P.shopReturns = {
+meta: { nav: "returns", crumbs: [shop, ["Returns"]] },
+render: () => {
+  const one = S.returns.find(r => r.id === qs().get("r"));
+  if (one) return returnDetail(one);
+  const t = panel({ c: pg("shipping", "WorkQueue"), flush: true, title: "Returns", meta: String(S.returns.length), body: table({ searchPlaceholder: "Return id, order id or user",
+    cols: [{ label: "Return" }, { label: "State" }, { label: "Products" }, { label: "Value", num: true }, { label: "Reason" }, { label: "Order" }, { label: "Buyer" }, { label: "Asked" }, { label: "" }],
+    rows: S.returns.map(r => [`<a href="shop-returns.html?r=${r.id}">${mono(r.id)}</a>`, badge(r.state, returnTone[r.state]), `${r.lines.reduce((n, l) => n + l[3], 0)} pieces`, m(returnWorth(r), S.currency), r.reason, mono(r.order), UI.userCell(r.user), dim(r.asked), returnButtons(r)]), total: `${S.returns.length} returns`, page: "1 / 1" }) });
+  return P.head("Returns", "What customers send back: accept or reject, receive the parcel, then refund it.", "") + `<div class="stack">${t}</div>`;
+},
+  };
+
   // ---------- erp ----------
   P.erp = {
 meta: { nav: "erp", crumbs: [shop, ["ERP"]] },

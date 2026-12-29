@@ -44,6 +44,20 @@ pub(crate) fn check_reason(reason: ReturnReason, lines: &[&OrderLine]) -> Result
     }
 }
 
+/// The extras of one piece of the line by name, each with what the customer wrote when `with_texts`.
+pub(crate) fn extras_of_piece(line: &OrderLine, with_texts: bool) -> Vec<String> {
+    line.extras
+        .iter()
+        .map(|e| {
+            let name = extra_name(e, false);
+            match e.text.as_deref().filter(|t| with_texts && !t.is_empty()) {
+                Some(text) => format!("{name} \"{}\"", clean(text, MAX_WRITTEN_BYTES)),
+                None => name,
+            }
+        })
+        .collect()
+}
+
 /// The extras of a line as an operator reads them, each with its price and its text; empty without any.
 pub(crate) fn told_to_operator(line: &OrderLine, currency: &str) -> String {
     if line.extras.is_empty() {

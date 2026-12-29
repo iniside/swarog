@@ -131,7 +131,8 @@ LANGUAGE sql STABLE AS $fn$
 	 GROUP BY l.line_index
 $fn$;
 
--- A return as its customer reads it, the JSON of `shippingapi::OrderReturn`.
+-- A return as its customer reads it, the JSON of `shippingapi::OrderReturn`. A refund that store refused moved no
+-- money and is the operator's to put right, so its press, with the text, and the refusal are left out.
 CREATE OR REPLACE FUNCTION shipping.return_doc(p_return text) RETURNS jsonb
 LANGUAGE sql STABLE AS $fn$
 	SELECT jsonb_build_object(
@@ -147,7 +148,12 @@ LANGUAGE sql STABLE AS $fn$
 	                              'text', t.text) ORDER BY c.seq)
 	                     FROM shipping.return_changes c
 	                     LEFT JOIN shipping.return_texts t ON t.return_id = c.return_id AND t.seq = c.seq
-	                    WHERE c.return_id = r.id))
+	                    WHERE c.return_id = r.id
+	                      AND NOT (c.state = 'received' AND c.cause IS NOT DISTINCT FROM 'refund_refused')
+	                      AND NOT (c.state = 'refund_asked' AND EXISTS (
+	                          SELECT 1 FROM shipping.return_changes n
+	                           WHERE n.return_id = c.return_id AND n.seq = c.seq + 1
+	                             AND n.state = 'received' AND n.cause = 'refund_refused'))))
 	  FROM shipping.returns r WHERE r.id = p_return
 $fn$;
 

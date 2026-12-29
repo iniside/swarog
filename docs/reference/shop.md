@@ -121,7 +121,7 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
 
 | Operation | Route | What it does |
 |---|---|---|
-| `shipping.myReturns` | `GET /shipping/orders/{id}/returns` | The last day to ask, whether another return can be asked for, the pieces held by returns, and the returns with every state and its text, the amount refunded and whether the shop opened it |
+| `shipping.myReturns` | `GET /shipping/orders/{id}/returns` | The last day to ask, whether another return can be asked for, the pieces held by returns, and the returns with their states and texts, the amount refunded and whether the shop opened it |
 | `shipping.askReturn` | `POST /shipping/orders/{id}/returns` | `{"request": {"lines": [{"index", "quantity"}], "reason", "note"}}`; the `index` is the order line's |
 | `shipping.withdrawReturn` | `POST /shipping/returns/{id}/withdraw` | Takes back a return still `requested` |
 
@@ -133,7 +133,9 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
   them; store parts the refund into goods and extras. A line with an extra that takes away the right to return comes back for its customer only
   as `damaged`, `wrong_item` or `not_as_described`; a return that names it with another reason is a 409 whose text starts with
   `return_only_faulty`, and the other lines go in a return of their own. An operator who opens the return is not held by it; the form names
-  the extras and the rule (`modules/shipping/src/return_extras.rs`).
+  the extras and the rule (`modules/shipping/src/return_extras.rs`). The page of a return and its forms name the extras of each line with the
+  customer's texts. They are read from store each time and never kept in `shipping`; after a second without an answer the page and the forms open without them and
+  say so. For a deleted account the texts are left out.
 - **What was bought and paid** comes from `Orders::find_order`. A store that is away or does not know the method is a 503, never a refusal.
 - **A refund or a chargeback of the whole order** stops a return that is `requested`, `accepted`, `received` or `refund_asked`. A partial refund
   stops none.
@@ -167,13 +169,15 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
 #### The refund of a return
 
 *Refund…* on a received return names an amount for the products, at most what they cost, and one for the delivery, at most its price, both
-without what a failed refund left on a gift card. An amount for the products below that needs a reason, which the customer reads. The press only stores these with a key and moves the return to
+without what a failed refund left on a gift card. The form says how much of the order was given back outside its returns, for example by a refund of an
+extra on Shop → Orders: `refunded_in_parts` of store's order without what the returns gave back. What it was for is not known here, so the full price stays
+proposed; only a return that holds all that was paid, without a delivery price, proposes what is left of the payment. An amount for the products below that needs a reason, which the customer reads. The press only stores these with a key and moves the return to
 `refund_asked` (`shipping.press_refund`); a worker then asks store (`modules/shipping/src/return_refund_worker.rs`).
 
 | What store says | The return |
 |---|---|
 | An error, no answer in 10 seconds, or `NotFound` of an older store | Stays `refund_asked`. Asked again under the same key, after 1 second and up to 5 minutes; other returns go on |
-| Refused, or an unknown order | Back to `received` with the reason on the Returns page and the return's own. A new press has a new key |
+| Refused, or an unknown order | Back to `received` with the reason on the Returns page and the return's own. A new press has a new key. The customer reads neither the press nor the refusal (`shipping.return_doc`) and gets no mail; an older process still answers both states |
 | Accepted | Stays `refund_asked`; read again every 5 minutes |
 | Parked | Stays `refund_asked`. Both pages say so: look it up on Shop → Orders, Partial refunds |
 | The event `store.partial_refund_settled` with `made` | `refunded`, with the amounts of the event |
@@ -1171,7 +1175,9 @@ The words are `PRESENT_*` of `api/shipping/api/src/present.rs`. None of these ch
   shipping dropped it: the page says so and opens no payment; the next press pays the order as an ordinary one.
 - The order's page shows it. Until the payment it can be changed or taken away there alone: the page reads the shipment again and sends its address back with
   the email, which it asks for, since the call replaces both. A locker chosen on that page takes the present along. For this the page reads
-  the shipment of an unpaid order by courier too, once.
+  the shipment of an unpaid order by courier too, once. A present typed there and not saved is told beside the payment, which still can be made. A locker
+  the shop could not check or no longer knows is told as such.
+- The form refuses the characters the server refuses, such as the joiner inside an emoji made of several, before the order is made.
 
 ### The carrier of a parcel
 

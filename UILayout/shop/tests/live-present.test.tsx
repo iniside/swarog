@@ -38,6 +38,8 @@ class Shop {
   calls: { route: string; body: Body }[] = [];
   /** The shipping is older than presents. */
   old = false;
+  /** The shipping does not answer what an order holds. */
+  down = false;
   /** The word the next address is refused with. */
   word?: string;
 
@@ -90,6 +92,7 @@ class Shop {
     const [, id, action] = /^\/(?:store|shipping)\/orders\/([^/]+)(?:\/(\w+))?$/.exec(url) ?? [];
     const order = this.orders.find((one) => one.id === id);
     if (!order) return refuse(404);
+    if (action === 'shipment' && this.down) return refuse(503);
     if (action === 'shipment') return order.address ? json({ order_id: id, status: 'awaiting', tracking: '', address: order.address, ...(order.locker && { locker: order.locker }), ...(order.present && { present: order.present }) }) : refuse(404);
     if (action === 'address') return this.address(order, body);
     if (action === 'cancel') order.state = 'cancelled';
@@ -105,6 +108,7 @@ async function load() {
     ...(await import('../src/live/routes')),
     ...(await import('../src/live/account/session')),
     ...(await import('../src/live/cart')),
+    ...(await import('../src/live/checkout/attempt')),
     ...(await import('../src/live/checkout/draft')),
     ...(await import('../src/live/checkout/placeOrder')),
     ...(await import('../src/state/settings')),
@@ -205,7 +209,11 @@ describe('a present in the checkout', () => {
     await type('Message for the recipient', 'ż'.repeat(301));
     await click('button', 'Review the order');
     await says('The message is too long. Shorten it.');
-    await type('Message for the recipient', 'ż'.repeat(300));
+    // Seen as one emoji, it holds a zero-width joiner, which the server refuses.
+    await type('Message for the recipient', 'For the \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}');
+    await click('button', 'Review the order');
+    await says(/^The message has a character that cannot be seen/);
+    await type('Message for the recipient', `${'ż'.repeat(296)}\n\t\u{1f467}ż`);
     for (const day of [inDays(0), inDays(61)]) {
       await type('Wished day of delivery', day);
       await click('button', 'Review the order');
@@ -278,6 +286,24 @@ describe('a present in the checkout', () => {
   });
 });
 
+describe('a present of the order already made that cannot be read', () => {
+  it.each([
+    ['en', /it keeps what it has, but a new order that replaces it is not a present\./],
+    ['pl', /zachowa to, co ma, ale nowe zamówienie, które je zastąpi, nie będzie prezentem\./],
+  ] as const)('is not promised to a new order (%s)', async (lang, unread) => {
+    app.useSettings.setState({ lang });
+    draft({ present: typed });
+    await app.placeOrder({ lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2500, currency: 'EUR', way: { provider: 'stripe' } });
+    shop.down = true;
+    draft();
+    open('/checkout/address');
+    await says(unread);
+    // The price of the delivery changed: the first order is cancelled and the new one says nothing of a present.
+    await app.placeOrder({ lines: [{ product_id: 'a', quantity: 1 }], method: 'courier', total: 2400, currency: 'EUR', way: { provider: 'stripe' } });
+    expect(shop.orders.map(({ state, present }) => [state, present])).toEqual([['cancelled', GIFT], ['pending', undefined]]);
+  });
+});
+
 describe('a locker refused in the checkout and chosen on the order page', () => {
   const contact = { recipient: 'Bea Smith', line1: '', line2: '', postal_code: '', city: '', country: '', phone: '600100200' };
 
@@ -342,6 +368,69 @@ describe('a present on the order page', () => {
     await type(email, 'ann@example.com');
     await click('button', save);
     await says(lost);
+  });
+
+  it.each([
+    ['en', 'Make it a present', 'Not now', /what makes it a present, and did not send it/, 'Finish the change', 'Pay again'],
+    ['pl', 'Oznacz jako prezent', 'Nie teraz', /prezentu w tym zamówieniu została rozpoczęta i nie wysłana/, 'Dokończ zmianę', 'Zapłać ponownie'],
+  ] as const)('begun and not sent is told beside the payment, which still goes on (%s)', async (lang, start, close, unsent, finish, pay) => {
+    app.useSettings.setState({ lang });
+    placed();
+    await main().findByRole('button', { name: pay }, LONG);
+    expect(main().queryByText(unsent)).toBeNull();
+    await click('button', start);
+    await says(unsent);
+    await click('button', finish);
+    expect(document.activeElement?.contains(main().getByRole('textbox', { name: /e-?mail/i }))).toBe(true);
+    await click('button', close);
+    await waitFor(() => expect(main().queryByText(unsent)).toBeNull());
+    await click('button', start);
+    await click('button', pay);
+    await gone();
+    expect(shop.made(ADDRESS)).toEqual([]);
+  });
+
+  it('opened and not changed is nothing to finish', async () => {
+    placed({ present: GIFT });
+    await click('button', 'Change the present');
+    await main().findByRole('button', { name: 'Save the present' }, LONG);
+    expect(main().queryByRole('button', { name: 'Finish the change' })).toBeNull();
+    await type('Message for the recipient', 'With love');
+    expect(await main().findByRole('button', { name: 'Finish the change' }, LONG)).toBeTruthy();
+    await type('Message for the recipient', GIFT.message);
+    await waitFor(() => expect(main().queryByRole('button', { name: 'Finish the change' })).toBeNull());
+  });
+
+  it.each([
+    ['no_locker_answer', /^The parcel locker of this order could not be checked now, so nothing was saved\./],
+    ['no_locker_provider', /^This shop cannot send to parcel lockers now, so nothing was saved\./],
+    ['unknown_locker', /can no longer be used, so nothing was saved\. Cancel this order and order again/],
+    ['locker_fixed', 'The order stands differently than this page shows. Check it again.'],
+  ])('refused with %s says what is wrong with the locker and keeps what was typed', async (word, told) => {
+    placed({ method: 'box', present: GIFT, locker: { carrier: 'fake', code: 'WAW01', name: LOCKER.name } });
+    await click('button', 'Change the present');
+    await type('Email', 'ann@example.com');
+    await type('Message for the recipient', 'With love');
+    shop.word = word;
+    await click('button', 'Save the present');
+    await says(told);
+    expect(main().queryByText(/may or may not/)).toBeNull();
+    expect(main().queryByText(/Check the email/)).toBeNull();
+    shop.word = undefined;
+    await click('button', 'Save the present');
+    await main().findByRole('button', { name: 'Change the present' }, LONG);
+    expect(shop.orders[0]!.present?.message).toBe('With love');
+  });
+
+  it('of an order this browser made sends to another locker when the shop no longer knows this one', async () => {
+    app.writeAttempt({ key: 'k', userId: 'ann', lines: [{ product_id: 'a', quantity: 1 }], method: 'box', at: 1, orderId: 'o1', addressed: true });
+    placed({ method: 'box', present: GIFT, locker: { carrier: 'fake', code: 'WAW01', name: LOCKER.name } });
+    await click('button', 'Change the present');
+    await type('Email', 'ann@example.com');
+    shop.word = 'unknown_locker';
+    await click('button', 'Save the present');
+    await says(/Choose another one, then save the present\./);
+    expect(main().getByRole('link', { name: 'Change the delivery or the parcel locker' }).getAttribute('href')).toBe('/checkout/delivery');
   });
 
   it('refused as fixed is read again', async () => {

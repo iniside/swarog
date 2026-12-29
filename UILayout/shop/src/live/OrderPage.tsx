@@ -45,7 +45,7 @@ import { useMyCards } from './giftCards';
 import { soldExtras } from './quote';
 import { History, Shipment } from './OrderHistory';
 import { OrderProblem } from './OrderProblem';
-import { PresentOnOrder } from './PresentOnOrder';
+import { PRESENT_FORM, PresentOnOrder } from './PresentOnOrder';
 import { OrderReviews } from './OrderReviews';
 import { checkoutOf } from './requestOrder';
 import { orderText, stateName } from './orderText';
@@ -179,6 +179,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
   const locker = lockerState(order, shipment);
   const kept = useRef<Kept>(undefined);
   const [presentLost, setPresentLost] = useState(false);
+  const [presentUnsent, setPresentUnsent] = useState(false);
   const points = useOrderPoints(order, userId);
   const guest = me.status === 'ready' && me.data.guest;
 
@@ -199,7 +200,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
         <Banner tone="warning" title={x.stale} action={<Button variant="secondary" size="sm" onClick={read.again}>{x.again}</Button>} />
       )}
       <OrderProblem order={order} userId={userId} shipment={shipment} again={read.again} />
-      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} guest={guest} onPresent={setPresentLost} />}
+      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} guest={guest} presentUnsent={presentUnsent} onPresent={setPresentLost} />}
       {order.state === 'paid' && !order.refunding && locker === 'missing' && <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={mine} kept={kept} again={read.again} onPresent={setPresentLost} />}
       {!paid && !order.payable && !order.subscription && !late && (
         <>
@@ -213,7 +214,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
           </Link>
         </>
       )}
-      <PresentOnOrder order={order} userId={userId} shipment={shipment} dropped={presentLost} onSaved={setPresentLost} again={read.again} />
+      <PresentOnOrder order={order} userId={userId} shipment={shipment} mine={mine} onUnsent={setPresentUnsent} dropped={presentLost} onSaved={setPresentLost} again={read.again} />
       <Summary order={order} />
       {points && <OrderPointsLine order={points} note={guest && (guestsCannotRegister ? l.guest : `${l.guest} ${l.guestKeep}`)} />}
       <History order={order} shipment={shipment.shipment ?? undefined} />
@@ -256,7 +257,7 @@ function useUnsentChange(attempt: Attempt | undefined) {
 /** The last press, as the page tells about it. */
 type Told = Extract<Outcome['kind'], 'payFailed' | 'payElsewhere' | 'providers' | 'otherUser' | 'lost'> | MethodRefusal | 'choose' | 'cancelFailed';
 
-function Unpaid({ order, userId, attempt, read, shipment, kept, guest, onPresent }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead; shipment: ShipmentRead; kept: { current?: Kept }; guest: boolean; onPresent: (dropped: boolean) => void }) {
+function Unpaid({ order, userId, attempt, read, shipment, kept, guest, presentUnsent, onPresent }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead; shipment: ShipmentRead; kept: { current?: Kept }; guest: boolean; /** The form below holds a present that is not sent. */ presentUnsent: boolean; onPresent: (dropped: boolean) => void }) {
   const p = useText(lockerText);
   const locker = lockerState(order, shipment);
   const unsent = useUnsentChange(attempt);
@@ -445,8 +446,10 @@ function Unpaid({ order, userId, attempt, read, shipment, kept, guest, onPresent
         ) : (
           <>
             {locker === 'unknown' && !attempt && <p className="type-small text-warning">{p.unreadUnknown}</p>}
-            {unsent && (
-              <Banner tone="warning" title={p.unsent} action={<Link to={unsent} className={buttonClass({ variant: 'secondary', size: 'sm' })}>{p.finish}</Link>} />
+            {presentUnsent ? (
+              <Banner tone="warning" title={p.unsent} action={<Button variant="secondary" size="sm" onClick={() => document.getElementById(PRESENT_FORM)?.focus()}>{p.finish}</Button>} />
+            ) : (
+              unsent && <Banner tone="warning" title={p.unsent} action={<Link to={unsent} className={buttonClass({ variant: 'secondary', size: 'sm' })}>{p.finish}</Link>} />
             )}
             <GiftCardOnOrder order={order} mine={mine} guest={guest} changing={busy === 'card'} busy={busy === 'pay' || busy === 'cancel'} onChange={(cardId) => void change(cardId)} />
             {(!card || card.state === 'on') && !covered && <PaymentChoice providers={providers} choice={choice} busy={busy !== undefined} cancelling={busy === 'cancel'} onPick={setPicked} onCancel={() => void cancel()} />}

@@ -5,7 +5,7 @@ use controlplane::{decode_money, encode_field, FieldValue};
 use super::return_page::whole_table;
 use super::returns::{customer_words, field, field_error, form, moved_outcome, price, seen_return, words, RETURNS};
 use super::*;
-use crate::order_mail_text::{minor_digits, money};
+use crate::order_mail_text::minor_digits;
 use crate::return_refunds::{RefundAmounts, REFUNDABLE};
 use crate::returns_operator::{Moved, MAX_RETURN_TEXT_BYTES};
 
@@ -14,6 +14,9 @@ pub(crate) const REFUND_RETURN: &str = "refund-return";
 pub(crate) const FIELD_AMOUNT: &str = "amount";
 pub(crate) const FIELD_DELIVERY: &str = "delivery";
 const SUBMIT: &str = "Refund";
+const GIVEN_BACK_UNREAD: &str =
+    " Store did not tell about the order now, so it is not known here whether a part of it \
+                                 was already given back: look at its partial refunds on Shop → Orders.";
 
 const PRESSES_SQL: &str = "\
 SELECT x.state, x.last_answer, x.last_error, x.lines_amount, x.delivery_amount, \
@@ -238,12 +241,25 @@ impl ShippingAdmin {
     }
 
     pub(super) async fn refund_form(&self, item: Option<&str>) -> Result<FormSpec, Error> {
-        let (r, products) = self.return_for_form(item, takes_refund).await?;
+        let (r, products, order) = self.return_for_form(item, takes_refund).await?;
         let kind = FieldKind::Money(vec![r.currency.clone()]);
         let (lines_left, delivery_left) = r.left_to_refund();
-        let worth = money(i128::from(lines_left), &r.currency, false);
-        let full = FieldValue::Money {
-            amount: worth.split(' ').next().unwrap_or_default().to_string(),
+        let outside = match &order {
+            Some(order) => self.given_back_outside(order).await?,
+            None => 0,
+        };
+        // A return of all that was paid, without a delivery price, can have only what is left of the payment. For any
+        // other one shipping does not know what the money given back was for.
+        let holds_all = order.as_ref().is_some_and(|o| o.total == r.value);
+        let proposed = if holds_all {
+            (lines_left - outside).max(0)
+        } else {
+            lines_left
+        };
+        let worth = price(lines_left, &r.currency);
+        let most = price(proposed, &r.currency);
+        let amount = FieldValue::Money {
+            amount: most.split(' ').next().unwrap_or_default().to_string(),
             currency: r.currency.clone(),
         };
         let already = if r.refund.card_lines + r.refund.card_delivery > 0 {
@@ -254,9 +270,9 @@ impl ShippingAdmin {
         let mut fields = vec![
             products,
             Field {
-                default: Some(encode_field(&kind, &full)),
+                default: Some(encode_field(&kind, &amount)),
                 help: Some(format!(
-                    "At most {worth}, what the products cost with their extras{already}."
+                    "At most {most}, what the products cost with their extras{already}."
                 )),
                 ..field(FIELD_AMOUNT, "For the products", kind.clone())
             },
@@ -274,10 +290,26 @@ impl ShippingAdmin {
             "The money goes back to the customer the way they paid. The return is refunded once the payment \
                         provider confirms it."
                 .to_string();
+        if order.is_none() {
+            note.push_str(GIVEN_BACK_UNREAD);
+        }
+        if outside > 0 {
+            note.push_str(&format!(
+                " {} of this order was already given back outside its returns: look at its partial refunds on \
+                 Shop → Orders.",
+                price(outside, &r.currency)
+            ));
+            note.push_str(if holds_all {
+                " The amount proposed for the products is what is left of the payment."
+            } else {
+                " If it was for these products or their extras, give back that much less: store refuses the full price."
+            });
+        }
         if r.user_gone {
             note.push_str(" The customer's account was deleted, so no text is kept or shown.");
         } else {
             fields.push(Field {
+                required: proposed < lines_left,
                 help: Some(format!(
                     "Required when the amount for the products is lower than {worth}. The customer reads this text \
                      with the return. At most {MAX_RETURN_TEXT_BYTES} bytes."

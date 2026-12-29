@@ -77,6 +77,8 @@ pub(crate) struct FakeOrders {
     pub(crate) asked: Mutex<Vec<String>>,
     /// What `find_order` answers; an order not here is unknown to store.
     pub(crate) found: Mutex<HashMap<String, Result<storeapi::Order, Error>>>,
+    /// Store takes the question and never answers.
+    pub(crate) silent: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
@@ -87,6 +89,9 @@ impl Orders for FakeOrders {
 
     async fn find_order(&self, order_id: String) -> Result<Option<storeapi::Order>, Error> {
         self.asked.lock().unwrap().push(order_id.clone());
+        if self.silent.load(std::sync::atomic::Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
         self.found.lock().unwrap().get(&order_id).cloned().transpose()
     }
 

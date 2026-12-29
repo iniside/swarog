@@ -105,6 +105,14 @@ DATA.shop = (() => {
 { order: "o-7955", user: "NightOwl_77", status: "cancelled", tracking: "", recipient: "Night Owl", city: "Krakow", country: "PL", paid: true, at: "2026-12-17 10:40" },
 { order: "o-78d0", user: "MiraVoss", status: "awaiting", tracking: "", recipient: "", city: "", country: "", paid: true, at: "2026-12-18 12:00", purged: true },
   ];
+  // shipping.returns with their lines; the extras and their texts are store's, read with the order. `outside`: what refunds from Shop, Orders gave back of it.
+  // lines: [order line, product, extras, pieces, paid for one with its extras].
+  const returns = [
+{ id: "ret-31", order: "o-7a31", user: "Volkhv", state: "received", reason: "damaged", delivery: 1900, asked: "2026-12-18 09:14", changed: "2026-12-20 12:02", outside: 4900,
+  lines: [[0, "Chef knife 200 mm", ["Gift wrap", 'Engraving "Ala i Jan"'], 1, 55700], [1, "Honing steel", [], 1, 14500]] },
+{ id: "ret-30", order: "o-7a90", user: "MiraVoss", state: "requested", reason: "not as described", delivery: 0, asked: "2026-12-20 08:40", changed: "2026-12-20 08:40", outside: 0,
+  lines: [[0, "Forged pan 26 cm", ['Engraving "Mira"'], 1, 36800]] },
+  ];
   // shipping.fulfil_jobs exist only for delivered shipments whose report to the store failed; none are parked here.
   const fulfilJobs = [];
   // erp module
@@ -139,5 +147,5 @@ fakeOrders: [
 ],
   };
   const money = (n, c) => (n / 100).toFixed(2) + " " + c;
-  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, payoutLook, missingPayouts, subscriptions, giftCards, shipments, fulfilJobs, erp, money };
+  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, payoutLook, missingPayouts, subscriptions, giftCards, shipments, returns, fulfilJobs, erp, money };
 })();
