@@ -631,6 +631,8 @@ store.beginPayment	order_id	external
 store.beginPayment	provider	external
 store.beginPayment	return_url	external
 store.cancelOrder	order_id	external
+store.chargeRecurringOrder	method_id	wire
+store.chargeRecurringOrder	order_id	wire
 store.checkProducts	product_ids	external
 store.chooseOnProblem	choice	wire
 store.chooseOnProblem	order_id	wire

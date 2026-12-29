@@ -403,7 +403,7 @@ impl Service {
 
     pub(crate) async fn attempt_partial_refund(&self, refund: &ClaimedRefund) -> Result<RefundAnswer, Error> {
         let sent = refund.state == PartialRefundState::Sent;
-        let Some(provider) = self.provider(&refund.provider) else {
+        let Some(provider) = self.holder(&refund.provider) else {
             let m = format!("payment provider {:?} is not registered", refund.provider);
             return Ok(if sent {
                 RefundAnswer::Unclear(m)
@@ -513,7 +513,7 @@ impl Service {
         let Some(refund) = row.map(claimed).transpose()? else {
             return Err(Error::conflict("only a parked refund is looked up again"));
         };
-        let found = match self.provider(&refund.provider) {
+        let found = match self.holder(&refund.provider) {
             Some(provider) => self.look_up(provider.as_ref(), &refund).await?,
             None => Lookup::Unknown(format!("payment provider {:?} is not registered", refund.provider)),
         };

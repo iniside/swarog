@@ -73,14 +73,63 @@ pub enum RecurringOrderAnswer {
     Refused(RecurringRefusal),
 }
 
+/// Why the bank declined a charge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeDecline {
+    NoFunds,
+    /// The card has run out.
+    Expired,
+    /// The bank gives no reason, or one without a word here.
+    Refused,
+}
+
+/// Why a saved method was not charged. The order is open as before, and another method can be charged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeRefusal {
+    /// Unknown, removed, or another person's.
+    NoSuchMethod,
+    MethodExpired,
+    AccountDeleted,
+    /// No saved method can be charged for this order, as when its total is too large.
+    NotChargeable,
+}
+
+/// Where the charge of a recurring order stands.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecurringCharge {
+    /// It is not known yet how the charge ended: ask again. The order and its stock are held for as long as that takes.
+    Charging,
+    /// The order was paid, by this charge or by the customer, whatever became of it since.
+    Paid,
+    /// The bank wants the customer. The charge is surely cancelled, and the customer can pay the order as any other until
+    /// its `payable_until`, three days from then.
+    ByHand,
+    /// Nothing is charged: the customer opened a checkout of the order.
+    CheckoutOpen,
+    /// The order ended unpaid; `declined` is there when the bank declined the charge. Before another order is made for the
+    /// same thing, `RecurringOrders::give_up_recurring_order` has to answer `RecurringGiveUp::GivenUp`.
+    GivenUp {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declined: Option<ChargeDecline>,
+    },
+    Refused(ChargeRefusal),
+    /// The store has no such recurring order.
+    UnknownOrder,
+}
+
 /// Where a recurring order stands after it was asked to be given up.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecurringGiveUp {
-    /// The order is cancelled and its checkout is closed.
+    /// The order is cancelled, and no charge or checkout can pay it any more.
     GivenUp,
-    /// The order is cancelled, but the provider has not confirmed that its checkout is closed: ask again.
+    /// The order can still be paid: its provider has not confirmed that its checkout is closed or its charge cancelled.
+    /// Ask again; the next answer may be `Paid`.
     Closing,
     /// The order was paid, whatever became of it since. Nothing changed.
     Paid,

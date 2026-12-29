@@ -24,6 +24,8 @@ use crate::service::Service;
 pub use crate::fulfillment::MAX_FULFILLER_BYTES;
 #[doc(hidden)]
 pub use crate::recurring::MAX_PERSON_BYTES;
+#[doc(hidden)]
+pub use crate::recurring_charges::MAX_METHOD_ID_BYTES;
 
 /// The byte cap the provider applies to every `cp.invoke` input value.
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
@@ -572,4 +574,11 @@ pub fn conformance_recurring_field_rejected(prices: bool, field: &str, len: usiz
     } else {
         rejected(|svc| async move { svc.open_recurring_order(&user, &key, cart, 1).await })
     }
+}
+
+/// Drives the method of `charge_recurring_order`.
+#[doc(hidden)]
+pub fn conformance_charged_method_rejected(len: usize) -> bool {
+    let method = text(len);
+    rejected(|svc| async move { svc.charge_recurring_order(PROBE_ID, &method).await })
 }

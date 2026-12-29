@@ -40,6 +40,16 @@ impl RecurringOrders for Recurring {
         })
     }
 
+    async fn charge_recurring_order(&self, _: String, method_id: String) -> Result<RecurringCharge, Error> {
+        Ok(match method_id.as_str() {
+            "declined" => RecurringCharge::GivenUp {
+                declined: Some(ChargeDecline::NoFunds),
+            },
+            "removed" => RecurringCharge::Refused(ChargeRefusal::NoSuchMethod),
+            _ => RecurringCharge::ByHand,
+        })
+    }
+
     async fn give_up_recurring_order(&self, _: String) -> Result<RecurringGiveUp, Error> {
         Ok(RecurringGiveUp::Closing)
     }
@@ -90,6 +100,19 @@ async fn every_answer_about_a_recurring_order_comes_back_as_an_ok() {
         open(99).await.unwrap(),
         RecurringOrderAnswer::Refused(RecurringRefusal::TotalHigher { total: 100 })
     );
+    for (method, told) in [
+        ("m", RecurringCharge::ByHand),
+        ("removed", RecurringCharge::Refused(ChargeRefusal::NoSuchMethod)),
+        (
+            "declined",
+            RecurringCharge::GivenUp {
+                declined: Some(ChargeDecline::NoFunds),
+            },
+        ),
+    ] {
+        let charged = client.charge_recurring_order("k".into(), method.into()).await;
+        assert_eq!(charged.unwrap(), told);
+    }
     assert_eq!(
         client.give_up_recurring_order("k".into()).await.unwrap(),
         RecurringGiveUp::Closing
@@ -102,8 +125,9 @@ async fn an_older_store_answers_these_calls_with_not_found() {
     let (client, running) = over_edge(false).await;
     let price = client.recurring_price(asked()).await.unwrap_err();
     let open = client.open_recurring_order("u".into(), "k".into(), asked(), 100).await;
+    let charged = client.charge_recurring_order("k".into(), "m".into()).await.unwrap_err();
     let given_up = client.give_up_recurring_order("k".into()).await.unwrap_err();
-    for said in [price, open.unwrap_err(), given_up] {
+    for said in [price, open.unwrap_err(), charged, given_up] {
         assert_eq!(said.status, Status::NotFound);
     }
     running.close();

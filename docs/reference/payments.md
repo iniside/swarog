@@ -21,7 +21,7 @@ known, the pretended one and Stripe, which cannot give money back yet. A charge 
 | No route, for another module: `paymentsapi::SavedMethods` | the method of an id with owner, provider, `state` (`active`, `expired`, `removed`), brand and last four digits; `None` when there never was one | `payments.savedMethod` |
 
 Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route. Charges and schedules have no route:
-see **Charging** and **Schedules**.
+see **Charging** and **Schedules**. `store` makes charges for the orders of subscriptions ([shop.md](shop.md)).
 
 ## Providers
 

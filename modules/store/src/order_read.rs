@@ -13,6 +13,7 @@ use storeapi::{
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
 use crate::order_choices::{mismatched, parse_decision};
 use crate::order_company::CompanyColumns;
+use crate::recurring_charges::CHARGED;
 use crate::service::{caller, internal, Service};
 use crate::vat::{breakdown, net_of, net_of_delivery, Taxed};
 
@@ -33,7 +34,7 @@ pub(crate) use ts;
 const ORDERS_SQL: &str = concat!(
     "SELECT o.id, o.user_id, o.source, o.state, o.currency, o.total, ",
     ts!("o.created_at"),
-    " AS created_at, CASE WHEN o.state = 'pending' AND o.expires_at > now() THEN ",
+    " AS created_at, CASE WHEN o.state = 'pending' AND o.expires_at > now() AND isfinite(o.expires_at) THEN ",
     ts!("o.expires_at"),
     " END AS payable_until, n.number, \
        d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, \
@@ -346,7 +347,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             created_at: row.created_at,
             payable_until: row.payable_until,
             paid_at: row.paid_at,
-            paid_provider: row.paid_provider,
+            paid_provider: row.paid_provider.filter(|provider| provider != CHARGED),
             paid_method: row.paid_method,
             cancelled_at: row.cancelled_at,
             refund_requested_at: row.refund_requested_at,

@@ -21,6 +21,9 @@ opsapi = { workspace = true }
 storeapi = { workspace = true }
 # Who may buy for a company, asked only when a request names one.
 companiesapi = { workspace = true }
+# The charges of recurring orders, and the event after which the store asks for one again.
+paymentsapi = { workspace = true }
+paymentsevents = { workspace = true }
 # The edge register_server faces of the five store contracts (its own glue).
 storerpc = { workspace = true }
 storeevents = { workspace = true }

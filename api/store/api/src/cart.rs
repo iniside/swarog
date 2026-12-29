@@ -41,6 +41,10 @@ pub const METHOD_CHANGE_STILL_OPEN: &str = "session_still_open";
 /// The provider gave no answer that tells how it stands.
 pub const METHOD_CHANGE_NO_ANSWER: &str = "session_no_answer";
 
+/// The order is being paid with a saved card, so it cannot be paid or cancelled until that has ended. The message of the
+/// `Status::Conflict` of `Storefront::begin_payment` and `Storefront::cancel_order` starts with the word.
+pub const ORDER_BEING_CHARGED: &str = "order_being_charged";
+
 /// A way to pay: `provider` is the name `Storefront::begin_payment` takes. `methods` are the methods the
 /// customer may choose there; absent when there is no choice, and from an older store. The provider's page
 /// then offers what it has.

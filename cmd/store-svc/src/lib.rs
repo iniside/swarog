@@ -10,5 +10,11 @@ pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
             wiring.peer_or("companies", "127.0.0.1:9028"),
             companiesrpc::remote_factories(),
         )),
+        // Optional: only charging the order of a subscription asks this peer.
+        Box::new(remote::Stub::optional(
+            "payments",
+            wiring.peer_or("payments", "127.0.0.1:9029"),
+            paymentsrpc::remote_factories(),
+        )),
     ]
 }

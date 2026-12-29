@@ -6,8 +6,8 @@ use storeapi::{
     FamilyFilter, FamilyPage, FamilySort, FamilyView, Fulfillment, MediaDecl, MediaListOutcome, Order, OrderPage,
     OrderProblems, Orders, PartialRefundAnswer, PartialRefunds, PaymentOption, PriceListDecl, PriceLists,
     PriceRunAnswer, ProblemAnswer, ProblemChoice, ProductCheck, ProductDecl, ProductPage, ProductView, ReceivedProduct,
-    RecurringCart, RecurringGiveUp, RecurringOrderAnswer, RecurringOrders, RecurringPriceAnswer, RefundPieces,
-    StockLevel, Storefront, WaitingApprovals,
+    RecurringCart, RecurringCharge, RecurringGiveUp, RecurringOrderAnswer, RecurringOrders, RecurringPriceAnswer,
+    RefundPieces, StockLevel, Storefront, WaitingApprovals,
 };
 
 use crate::company_approvals::ApprovalRequest;
@@ -414,6 +414,10 @@ impl RecurringOrders for Service {
         most_total: i64,
     ) -> Result<RecurringOrderAnswer, Error> {
         Service::open_recurring_order(self, &user_id, &key, cart, most_total).await
+    }
+
+    async fn charge_recurring_order(&self, order_id: String, method_id: String) -> Result<RecurringCharge, Error> {
+        Service::charge_recurring_order(self, &order_id, &method_id).await
     }
 
     async fn give_up_recurring_order(&self, order_id: String) -> Result<RecurringGiveUp, Error> {

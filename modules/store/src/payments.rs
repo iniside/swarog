@@ -14,6 +14,7 @@ use crate::method_change::{
 };
 use crate::orders::{VerifiedPayment, CHECKOUT_TTL};
 use crate::payment_methods::Method;
+use crate::recurring_charges::{being_charged, CHARGED};
 use crate::service::{caller, internal, Service};
 use crate::session_end::{MOVE_EXPIRY_SQL, SESSION_LIFE};
 
@@ -251,14 +252,16 @@ pub(crate) const TAKEOVER_GRACE: Duration = Duration::from_secs(120);
 #[derive(Default)]
 pub(crate) struct Providers {
     by_name: BTreeMap<String, Arc<dyn PaymentProvider>>,
+    /// Answers for the charges of recurring orders, and is no provider a customer can pay at.
+    pub(crate) internal: Option<Arc<dyn PaymentProvider>>,
 }
 
 impl Providers {
     fn add(&mut self, provider: Arc<dyn PaymentProvider>) -> Result<(), Error> {
         let name = provider.name().to_owned();
-        if name.is_empty() || self.by_name.contains_key(&name) {
+        if name.is_empty() || name == CHARGED || self.by_name.contains_key(&name) {
             return Err(Error::invalid(format!(
-                "payment provider {name:?} is empty or already registered"
+                "payment provider {name:?} is empty, reserved or already registered"
             )));
         }
         self.by_name.insert(name, provider);
@@ -274,7 +277,7 @@ pub(crate) fn provider_error(e: ProviderError) -> Error {
 }
 
 const BEGIN_ORDER_SQL: &str = "\
-SELECT user_id, state, currency, total, expires_at > now(), \
+SELECT user_id, state, currency, total, expires_at > now(), expires_at = 'infinity', \
        COALESCE((SELECT c.is_on FROM store.payment_method_choices c WHERE c.provider = $2), false) \
   FROM store.orders WHERE id = $1 FOR UPDATE";
 
@@ -375,7 +378,7 @@ enum Claim {
     },
 }
 
-type BeginRow = (String, String, String, i64, bool, bool);
+type BeginRow = (String, String, String, i64, bool, bool, bool);
 
 fn another_method() -> Error {
     Error::conflict("the order has a checkout open for another payment method")
@@ -386,8 +389,17 @@ impl Service {
         self.providers.write().map_err(internal)?.add(provider)
     }
 
+    /// A provider a customer can pay at.
     pub fn provider(&self, name: &str) -> Option<Arc<dyn PaymentProvider>> {
         self.providers.read().ok()?.by_name.get(name).cloned()
+    }
+
+    /// The provider that answers for a payment or session the store has recorded, the internal one included.
+    pub(crate) fn holder(&self, name: &str) -> Option<Arc<dyn PaymentProvider>> {
+        if name == CHARGED {
+            return self.providers.read().ok()?.internal.clone();
+        }
+        self.provider(name)
     }
 
     pub fn provider_names(&self) -> Vec<String> {
@@ -441,7 +453,7 @@ impl Service {
                     });
                 }
                 Claim::Closing { at, session_id, expire } => {
-                    let state = match self.provider(&at) {
+                    let state = match self.holder(&at) {
                         Some(holder) => ask_state(holder.as_ref(), &order_id, &session_id, expire).await,
                         None => SessionState::Unknown(format!("payment provider {at:?} is not registered")),
                     };
@@ -485,7 +497,7 @@ impl Service {
 
     /// Whether the session brought one of the order's mismatched payments, so it can take no other.
     async fn is_spent(&self, order_id: &str, at: &str, session_id: &str, mismatched: &[String]) -> Result<bool, Error> {
-        let Some(provider) = self.provider(at) else {
+        let Some(provider) = self.holder(at) else {
             return Ok(false);
         };
         let status = provider.session_status(order_id, session_id).await;
@@ -513,7 +525,7 @@ impl Service {
             .fetch_optional(&mut *tx)
             .await
             .map_err(internal)?;
-        let Some((owner, state, currency, total, open, choice_on)) = row else {
+        let Some((owner, state, currency, total, open, charging, choice_on)) = row else {
             return Err(Error::not_found("no such order"));
         };
         if owner != user {
@@ -521,6 +533,9 @@ impl Service {
         }
         if state != "pending" || !open {
             return Err(Error::conflict("the order is not pending"));
+        }
+        if charging {
+            return Err(being_charged());
         }
         if let Some(m) = method {
             if !choice_on || !chosen.methods().contains(&m) || !m.takes(&currency, total) {

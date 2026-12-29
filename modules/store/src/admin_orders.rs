@@ -130,7 +130,7 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
        pm.method AS paid_method, n.number, d.name_en AS delivery_name, d.price AS delivery_price, \
        sc.choice, to_char(sc.chosen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS chosen_at, \
        (SELECT sum(l.quantity * l.unit_price)::bigint FROM store.order_lines l WHERE l.order_id = o.id) AS lines_total, \
-       CASE WHEN o.state = 'pending' AND o.expires_at > now() \
+       CASE WHEN o.state = 'pending' AND o.expires_at > now() AND isfinite(o.expires_at) \
             THEN to_char(o.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') END AS payable_until, \
        pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
        ARRAY(SELECT format('%s -%s%% × %s', s.name_pl, s.percent, s.times) FROM store.order_sets s \

@@ -361,7 +361,7 @@ impl Service {
     }
 
     pub(crate) async fn attempt_job(&self, job: &ClaimedJob) -> JobOutcome {
-        let Some(provider) = self.provider(&job.provider) else {
+        let Some(provider) = self.holder(&job.provider) else {
             let m = format!("payment provider {:?} is not registered", job.provider);
             return if job.kind == "expire_checkout" {
                 JobOutcome::InFlight(m)

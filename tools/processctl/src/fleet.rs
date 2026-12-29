@@ -964,8 +964,10 @@ pub fn game_backend_fleet_with_environment(
     // Same push-backplane address and the same no-dependency reasoning as notifications-svc.
     peer(&mut party.env, "GATEWAY", GATEWAY_EDGE_PORT);
     let mut store = service("store-svc", 8105, Some(9022), vec![]);
-    // An optional stub, so no `deps` entry: only a request for a company asks companies-svc.
+    // Optional stubs, so no `deps` entry: only a request for a company asks companies-svc, and only charging the order of
+    // a subscription asks payments-svc.
     peer(&mut store.env, "COMPANIES", 9028);
+    peer(&mut store.env, "PAYMENTS", 9029);
     let mut shipping = service("shipping-svc", 8106, Some(9023), vec!["store-svc"]);
     peer(&mut shipping.env, "STORE", 9022);
     let mut opinions = service("opinions-svc", 8109, Some(9026), vec!["store-svc"]);

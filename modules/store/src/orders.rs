@@ -28,6 +28,7 @@ use crate::payments::VerifiedReversal;
 use crate::product_sets::{in_force, InForce, InForceJson};
 use crate::promo_codes::code_of;
 use crate::promo_rule::{list_total, Refusal};
+use crate::recurring_charges::being_charged;
 use crate::service::{caller, internal, Service};
 use crate::short_orders::{mark_below_committed_on, mark_order_on};
 use crate::stock::check_levels;
@@ -136,7 +137,8 @@ const MARK_PAID_SQL: &str = concat!(
 
 const PAID_ROW_SQL: &str = "\
 SELECT user_id, source, state, currency, total, paid_provider, payment_ref, \
-       (SELECT c.company_id FROM store.order_companies c WHERE c.order_id = orders.id) \
+       (SELECT c.company_id FROM store.order_companies c WHERE c.order_id = orders.id), \
+       EXISTS (SELECT 1 FROM store.recurring_orders r WHERE r.order_id = orders.id) \
   FROM store.orders WHERE id = $1 FOR UPDATE";
 
 /// The recorded session at another provider, and with the paid session `$3` the order's other known ones at this one.
@@ -223,6 +225,7 @@ type PaidRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    bool,
 );
 
 pub(crate) fn check_idempotency_key(key: &str) -> Result<(), Error> {
@@ -332,6 +335,52 @@ pub(crate) async fn flag_on(conn: &mut PgConnection, order_id: &str, reason: Att
     Ok(())
 }
 
+/// Keeps a payment that does not pay its order; with `give_back` its refund is queued with it, unless it went back already.
+pub(crate) async fn keep_mismatch_on(
+    conn: &mut PgConnection,
+    fact: &VerifiedPayment,
+    give_back: bool,
+) -> Result<(), Error> {
+    if give_back {
+        let returned: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM store.mismatch_returns WHERE provider = $1 AND payment_ref = $2)",
+        )
+        .bind(&fact.provider)
+        .bind(&fact.payment_ref)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(internal)?;
+        if returned {
+            return Ok(());
+        }
+    }
+    sqlx::query(RECORD_MISMATCH_SQL)
+        .bind(&fact.provider)
+        .bind(&fact.payment_ref)
+        .bind(&fact.order_id)
+        .bind(fact.amount)
+        .bind(&fact.currency)
+        .bind(fact.method.map(Method::word))
+        .execute(&mut *conn)
+        .await
+        .map_err(internal)?;
+    flag_on(conn, &fact.order_id, AttentionReason::PaymentMismatch).await?;
+    if give_back {
+        let queued: String = sqlx::query_scalar("SELECT store.queue_refund($1, $2, false)")
+            .bind(&fact.provider)
+            .bind(&fact.payment_ref)
+            .fetch_one(conn)
+            .await
+            .map_err(internal)?;
+        if !matches!(queued.as_str(), "queued" | "standing") {
+            return Err(internal(format!(
+                "a mismatched payment was not queued for its refund: {queued}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Service {
     /// A private checkout that names no delivery method, no shown total and no code.
     #[cfg(test)]
@@ -403,17 +452,18 @@ impl Service {
         order_id: &str,
     ) -> Result<Order, Error> {
         // The lock is a statement of its own: the next one then sees a session recorded while this one waited.
-        let row: Option<(String, String)> =
-            sqlx::query_as("SELECT user_id, state FROM store.orders WHERE id = $1 FOR UPDATE")
+        let row: Option<(String, String, bool)> =
+            sqlx::query_as("SELECT user_id, state, expires_at = 'infinity' FROM store.orders WHERE id = $1 FOR UPDATE")
                 .bind(order_id)
                 .fetch_optional(&mut *conn)
                 .await
                 .map_err(internal)?;
-        let state = match row {
-            Some((owner, state)) if owner == user => state,
+        let (state, charging) = match row {
+            Some((owner, state, charging)) if owner == user => (state, charging),
             _ => return Err(Error::not_found("no such order")),
         };
         match state.as_str() {
+            "pending" if charging => return Err(being_charged()),
             "pending" => {
                 sqlx::query(CANCEL_ORDER_SQL)
                     .bind(order_id)
@@ -456,24 +506,17 @@ impl Service {
             .fetch_optional(&mut *conn)
             .await
             .map_err(internal)?;
-        let Some((user_id, source, state, currency, total, paid_provider, payment_ref, company_id)) = row else {
+        let Some((user_id, source, state, currency, total, paid_provider, payment_ref, company_id, recurring)) = row
+        else {
             return Err(Error::not_found("no such order"));
         };
         let another_payment = payment_ref.is_some()
             && (paid_provider.as_deref() != Some(fact.provider.as_str())
                 || payment_ref.as_deref() != Some(fact.payment_ref.as_str()));
-        if fact.currency != currency || fact.amount != total || another_payment {
-            sqlx::query(RECORD_MISMATCH_SQL)
-                .bind(&fact.provider)
-                .bind(&fact.payment_ref)
-                .bind(&fact.order_id)
-                .bind(fact.amount)
-                .bind(&fact.currency)
-                .bind(fact.method.map(Method::word))
-                .execute(&mut *conn)
-                .await
-                .map_err(internal)?;
-            flag_on(conn, &fact.order_id, AttentionReason::PaymentMismatch).await?;
+        // The next try of a subscription is another order, so one that was given up is never sent.
+        let given_up = recurring && state == "cancelled";
+        if fact.currency != currency || fact.amount != total || another_payment || given_up {
+            keep_mismatch_on(conn, fact, recurring && state != "pending").await?;
             return Ok(PaidOutcome::Mismatch);
         }
         let outcome = match state.as_str() {

@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use tokio::task::JoinHandle;
 
 use crate::partial_refund_worker::lock_order_on;
 use crate::payments::{PaymentStatus, StatusQuery};
+use crate::recurring_charges::CHARGED;
 use crate::refunds::{backoff_secs, request_auto_refunds_on, JOB_LEASE, MAX_JOB_ATTEMPTS};
 use crate::service::{internal, Service};
 
@@ -27,10 +29,11 @@ const WORKER_BATCH: usize = 64;
 
 const WORKER_STOP_GRACE: Duration = Duration::from_secs(5);
 
+/// A charge, at the provider `$1`, is followed by a worker of its own.
 const QUEUE_CHECKS_SQL: &str = "\
 INSERT INTO store.payment_checks (order_id, provider) \
 SELECT o.id, s.provider FROM store.orders o JOIN store.payment_sessions s ON s.order_id = o.id \
- WHERE o.state = 'pending' AND s.session_id IS NOT NULL \
+ WHERE o.state = 'pending' AND s.session_id IS NOT NULL AND s.provider <> $1 \
 ON CONFLICT (order_id) DO NOTHING";
 
 const CLAIM_CHECK_SQL: &str = "\
@@ -90,7 +93,7 @@ pub(crate) async fn queue_reconcile_on(
     conn: &mut PgConnection,
     auto_refund_after: Option<Duration>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(QUEUE_CHECKS_SQL).execute(&mut *conn).await?;
+    sqlx::query(QUEUE_CHECKS_SQL).bind(CHARGED).execute(&mut *conn).await?;
     request_auto_refunds_on(conn, auto_refund_after).await?;
     Ok(())
 }
@@ -135,7 +138,7 @@ impl Service {
                 break;
             };
             // No transaction spans the provider call: the row is claimed, the call runs, then the answer is recorded.
-            let answer = match self.provider(&check.provider) {
+            let answer = match self.holder(&check.provider) {
                 None => Err(format!("payment provider {:?} is not registered", check.provider)),
                 Some(provider) => match &check.session_id {
                     // An earlier session, paid with a mismatch, would hide this one in the order's combined answer.
@@ -231,7 +234,7 @@ impl Service {
             if opening_again == Some(true) && attempts < MAX_JOB_ATTEMPTS {
                 continue;
             }
-            let listed = match self.provider(&provider_name) {
+            let listed = match self.holder(&provider_name) {
                 None => Err(format!("payment provider {provider_name:?} is not registered")),
                 Some(provider) => provider.open_checkouts(&order_id).await.map_err(|e| e.to_string()),
             };
@@ -271,23 +274,34 @@ impl Service {
     }
 }
 
-pub(crate) fn spawn_worker(svc: Arc<Service>, mut stop: watch::Receiver<bool>) -> JoinHandle<()> {
+/// The charges of recurring orders have passes of their own beside the others, so a `payments` that does not answer
+/// delays no refund, expiry or check of another order.
+pub(crate) fn spawn_worker(svc: Arc<Service>, stop: watch::Receiver<bool>) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(WORKER_TICK);
-        loop {
-            tokio::select! {
-                _ = ticker.tick() => {}
-                changed = stop.changed() => {
-                    if changed.is_err() || *stop.borrow() {
-                        return;
-                    }
+        tokio::join!(
+            every_tick(stop.clone(), || svc.reconcile_pass(WORKER_BATCH)),
+            every_tick(stop, || async {
+                svc.drain_recurring_charges(WORKER_BATCH).await.map(|_| ())
+            }),
+        );
+    })
+}
+
+async fn every_tick<F: Future<Output = Result<(), Error>>>(mut stop: watch::Receiver<bool>, pass: impl Fn() -> F) {
+    let mut ticker = tokio::time::interval(WORKER_TICK);
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {}
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    return;
                 }
             }
-            if let Err(e) = svc.reconcile_pass(WORKER_BATCH).await {
-                tracing::warn!(error = %e.msg, "store: a reconciliation pass failed");
-            }
         }
-    })
+        if let Err(e) = pass().await {
+            tracing::warn!(error = %e.msg, "store: a worker pass failed");
+        }
+    }
 }
 
 pub(crate) async fn stop_worker(stop: watch::Sender<bool>, task: JoinHandle<()>) {

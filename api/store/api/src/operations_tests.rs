@@ -70,7 +70,7 @@ fn method_names_are_distinct_across_the_eight_traits() {
     .iter()
     .sum();
     assert_eq!(wire_modes().len(), count);
-    assert_eq!(count, 25);
+    assert_eq!(count, 26);
 }
 
 #[test]
@@ -95,6 +95,7 @@ fn every_wire_only_method_is_retry_safe() {
         "store.chooseOnProblem",
         "store.recurringPrice",
         "store.openRecurringOrder",
+        "store.chargeRecurringOrder",
         "store.giveUpRecurringOrder",
     ] {
         assert_eq!(modes[method], RetryMode::OnceAfterReconnect, "{method}");

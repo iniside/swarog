@@ -933,8 +933,17 @@ pub trait RecurringOrders: Send + Sync {
         most_total: i64,
     ) -> Result<RecurringOrderAnswer, Error>;
 
-    /// Cancels the recurring order if it is still pending, frees its stock and has its open checkout closed. Retry-safe
-    /// because a repeat changes nothing and tells how the order stands now.
+    /// Charges the saved method `method_id` of the order's person for its total, without the person, and tells how that
+    /// stands. An order is charged at most once: while a charge stands, and after it ended, another `method_id` changes
+    /// nothing. Meanwhile the order cannot be paid or cancelled by the person.
+    ///
+    /// Retry-safe because the charge belongs to the order; repeat the call until the answer is not `Charging`.
+    /// `Status::Invalid` for a `method_id` that cannot be one.
+    #[retry_safe]
+    async fn charge_recurring_order(&self, order_id: String, method_id: String) -> Result<RecurringCharge, Error>;
+
+    /// Cancels the recurring order if it is still pending, frees its stock and has its open checkout closed. While a charge
+    /// stands, only that is asked to be cancelled: its end gives the order up, or pays it. Retry-safe because a repeat changes nothing and tells how the order stands now.
     #[retry_safe]
     async fn give_up_recurring_order(&self, order_id: String) -> Result<RecurringGiveUp, Error>;
 }

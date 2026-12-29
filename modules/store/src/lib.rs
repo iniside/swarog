@@ -4,7 +4,7 @@
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, the
 //! reconciliation worker, the price lists a feeder keeps for companies and what they make a cart cost, promo codes with the rule that prices a cart with one, product sets with theirs, and the customer's choice on an order with
-//! a problem, and the orders a subscription makes for a person.
+//! a problem, and the orders a subscription makes for a person, charged through `payments`.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
@@ -80,6 +80,7 @@ mod ratings;
 mod received;
 mod reconcile;
 mod recurring;
+mod recurring_charges;
 mod refund_problems;
 mod refunds;
 mod return_url;
@@ -118,6 +119,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use async_trait::async_trait;
 use companiesapi::CompanyDirectory;
 use lifecycle::{Context, Ddl, Module};
+use paymentsapi::Charges;
 use promo_rule::SMALLEST_PAYABLE_ENV;
 use sealing::Kek;
 use storeapi::{
@@ -429,7 +431,7 @@ impl Module for StoreModule {
     }
 
     fn requires(&self) -> Vec<String> {
-        vec!["companies".into()]
+        vec!["companies".into(), "payments".into()]
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -530,6 +532,13 @@ impl Module for StoreModule {
             .sql(company_approval_tables::APPROVAL_FUNCTIONS_DDL)
             .sql(recurring::RECURRING_TABLES_DDL)
             .sql(recurring::RECURRING_FUNCTIONS_DDL)
+            .sql(recurring_charges::RECURRING_CHARGES_DDL)
+            .sql(recurring_charges::RECURRING_CHARGES_FUNCTIONS_DDL)
+            .index(
+                "store.recurring_charges_due_idx",
+                "CREATE INDEX recurring_charges_due_idx ON store.recurring_charges (next_attempt_at) \
+                 WHERE next_attempt_at IS NOT NULL",
+            )
             .index(codes::CODE_INDEX, codes::CODE_INDEX_DDL)
             .index(
                 "store.payment_mismatches_order_idx",
@@ -684,6 +693,21 @@ impl Module for StoreModule {
         let _ = svc.companies.set(
             ctx.registry()
                 .require::<dyn CompanyDirectory>(companiesapi::company_directory_rpc::REGISTRY_KEY),
+        );
+        svc.connect_payments(
+            ctx.registry()
+                .require::<dyn Charges>(paymentsapi::charges_rpc::REGISTRY_KEY),
+        )
+        .map_err(|e| anyhow::anyhow!(e.msg))?;
+        ctx.bus().on_tx(
+            recurring_charges::CHARGE_CHANGED_SUB,
+            &paymentsevents::CHARGE_CHANGED,
+            |mut delivery, e: paymentsevents::ChargeChanged| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    recurring_charges::wake(conn, &e).await
+                })
+            },
         );
         let reconcile: Arc<dyn bus::TxHandler> = Arc::new(reconcile::ReconcileSweep {
             auto_refund_after: svc.auto_refund_after,

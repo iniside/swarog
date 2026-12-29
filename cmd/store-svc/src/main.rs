@@ -13,7 +13,9 @@ fn env_addr(env_key: &str, default: &str) -> String {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().init();
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
-    let wiring = ProcessWiring::new().with_peer("companies", env_addr("COMPANIES_EDGE_ADDR", "127.0.0.1:9028"));
+    let wiring = ProcessWiring::new()
+        .with_peer("companies", env_addr("COMPANIES_EDGE_ADDR", "127.0.0.1:9028"))
+        .with_peer("payments", env_addr("PAYMENTS_EDGE_ADDR", "127.0.0.1:9029"));
     let mods = store_svc::modules(&wiring);
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

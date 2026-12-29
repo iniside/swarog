@@ -29,7 +29,7 @@ Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`
 The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `wishes` also `accounts`, `companies` only `accounts`, and `store` asks `companies` only when a request names a company. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the four durable events, which carry no address.
 
-`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `companies`, `payments` ([payments.md](payments.md); the shop does not use it yet), `subscriptions`, `loyalty`, `notifications` (the shipped and delivered notices),
+`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `companies`, `payments` ([payments.md](payments.md); `store` charges the orders of subscriptions through it), `subscriptions`, `loyalty`, `notifications` (the shipped and delivered notices),
 `mail` (password reset, order mail, product alerts, invitations to companies), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
 (`demos/shop/src/lib.rs:1-5`).
 
@@ -41,6 +41,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 | Process | Dials | Notes |
 |---|---|---|
 | `store-svc` | `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`) | an optional peer: without it `store-svc` stays ready and only the requests for a company are refused; `cmd/store-svc/src/lib.rs` |
+| `store-svc` | `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) | an optional peer: without it only the charges of subscriptions' orders wait |
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
 | `wishes-svc` | `STORE_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`) | `cmd/wishes-svc/src/main.rs:16-18` |
@@ -826,8 +827,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 
 ### Orders of a subscription
 
-`RecurringOrders` of `api/store` (wire-only, `modules/store/src/recurring.rs`) prices, opens and gives up an order of one product, 1 to
-1000 pieces, for a person who is not there. Nothing calls it yet and it charges nobody.
+`RecurringOrders` of `api/store` (wire-only, `modules/store/src/recurring.rs`) prices, opens, charges and gives up an order of one product, 1 to
+1000 pieces, for a person who is not there. Nothing calls it yet.
 
 - **The price** (`recurring_price`): the public price less a discount of 0 to 50 %, rounded per piece to the nearest unit with a half in the customer's
   favour, and a delivery method to an address, free or not by the discounted products. No sets, codes or company prices. It answers
@@ -837,8 +838,27 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   answers it at the price it was made with, and a key of another cart or of a checkout is `KeyUsed`.
 - `store.recurring_orders` keeps the discount and the full price. The order then has `recurring` (`percent`, `list_price`), and the admin
   Orders page writes "subscription -10%" under its total. Everything else is as for any order.
-- **More time.** An order the customer has to pay by hand gets three days from then, once, with its stock (`leave_to_hand_on`; no caller yet).
-- **Giving up** (`give_up_recurring_order`) cancels an open order. `Closing` means its provider session may still take a payment: ask
+- **Charging** (`charge_recurring_order` with the order and a saved method; `modules/store/src/recurring_charges.rs`, table
+  `store.recurring_charges`). `store` records the charge as the order's payment session at the internal provider `payments`, asks
+  `payments` for it with the order's id as the key, and follows it to its end. Repeat the call until the answer is not `charging`:
+  - `paid`: by the same way as any order, once.
+  - `given_up`: the order is cancelled, with `declined` when the bank refused.
+  - `by_hand`: the bank wants the customer. The charge is surely cancelled and the customer has three days to pay the order as any other.
+  - `checkout_open`: the customer opened a checkout first, and nothing is charged.
+  - `refused`: no such method, a card that has run out, a deleted account, or an amount that cannot be charged. The order keeps the time
+    it had, and another method can be charged.
+- **While a charge stands** the order and its stock end at `infinity`, so neither the sweep nor an older `store` ends them, however long
+  the answer takes. The customer can neither pay nor cancel the order (409 `order_being_charged`) and reads no `payable_until`. The event
+  `payments.charge_changed` only makes `store` ask; without it the worker asks at least every five minutes. Charges are followed beside the
+  other work of the worker, so a `payments` that does not answer delays no refund, expiry or check, and an error on one charge ends only its own turn.
+- **The internal provider** is in no list, takes no checkout and no webhook, and an order paid by it has no `paid_provider` for the customer. The
+  admin Orders page shows its payment as `payments:<order id>`.
+- **Money that comes too late.** A payment of a recurring order that was given up or already paid, by a charge or by hand, never revives or pays
+  it: it is kept as mismatched and its refund is queued at once. A refund at the internal provider has no answer yet, so that job
+  parks for the operator.
+- **Upgrade every `store` process before the first charge**: an older one sends a paid order that was given up.
+- **Giving up** (`give_up_recurring_order`) cancels an open order. While a charge stands it only asks for that to be cancelled, and the order
+  ends with it. `Closing` means its provider session or charge may still bring a payment: ask
   again until `GivenUp`. `Paid` means the order was paid, also when it was refunded since. An expiry job that is parked keeps the answer at `Closing`.
 
 ### Promo codes

@@ -95,6 +95,8 @@ pub(crate) fn provide(ctx: &Context) {
     let companies: Arc<dyn CompanyDirectory> = Arc::new(Companies::default());
     ctx.registry()
         .provide(companiesapi::company_directory_rpc::REGISTRY_KEY, companies);
+    let charges: Arc<dyn paymentsapi::Charges> = Arc::new(crate::recurring_charges::tests::Bank::default());
+    ctx.registry().provide(paymentsapi::charges_rpc::REGISTRY_KEY, charges);
 }
 
 /// Feeds the run with the one list `reference` of product, least quantity and price.

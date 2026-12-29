@@ -7,6 +7,7 @@ use crate::model::{CapCase, InputPolicy};
 
 const PRICE_CALL: &str = "store.recurringPrice";
 const OPEN_CALL: &str = "store.openRecurringOrder";
+const CHARGE_CALL: &str = "store.chargeRecurringOrder";
 const GIVE_UP_CALL: &str = "store.giveUpRecurringOrder";
 const METHOD_FIELD: &str = "cart.delivery_method";
 
@@ -50,6 +51,21 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
             InputPolicy::Validated {
                 cap: store::conformance::MAX_PERSON_BYTES,
                 basis: "Service::open_recurring_order checks the user id is 1..=store::recurring::MAX_PERSON_BYTES bytes before the transaction opens. The \"store open recurring order user\" CapCase drives it ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid",
+            },
+        ),
+        row(
+            CHARGE_CALL,
+            "order_id",
+            InputPolicy::Opaque {
+                rationale: "an order id matched only by equality against store.orders.id joined with store.recurring_orders; store.begin_recurring_charge writes rows only after it found that order, and one that matches none answers RecurringCharge::UnknownOrder",
+            },
+        ),
+        row(
+            CHARGE_CALL,
+            "method_id",
+            InputPolicy::Validated {
+                cap: store::conformance::MAX_METHOD_ID_BYTES,
+                basis: "Service::charge_recurring_order checks the method id is 1..=store::recurring_charges::MAX_METHOD_ID_BYTES bytes before the pool is asked for a connection. The \"store charge recurring order method\" CapCase drives it ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid",
             },
         ),
         row(
@@ -102,5 +118,14 @@ pub(crate) fn cap_cases() -> Vec<CapCase> {
             false,
             "user_id",
         ),
+        CapCase {
+            name: "store charge recurring order method",
+            cap: store::conformance::MAX_METHOD_ID_BYTES,
+            exact: false,
+            writer: None,
+            credential: None,
+            proves: &[(CHARGE_CALL, "method_id")],
+            probe: Arc::new(store::conformance::conformance_charged_method_rejected),
+        },
     ]
 }

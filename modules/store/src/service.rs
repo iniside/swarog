@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use bus::Bus;
 use companiesapi::CompanyDirectory;
+use paymentsapi::Charges;
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
@@ -23,6 +24,7 @@ pub(crate) struct Service {
     /// The smallest total of an order with a promo code or a product set, in minor units.
     pub(crate) smallest_payable: i64,
     pub(crate) companies: OnceLock<Arc<dyn CompanyDirectory>>,
+    pub(crate) charges: OnceLock<Arc<dyn Charges>>,
 }
 
 impl Service {
@@ -36,6 +38,7 @@ impl Service {
             return_origins: RwLock::new(ReturnOrigins::default()),
             smallest_payable: DEFAULT_SMALLEST_PAYABLE,
             companies: OnceLock::new(),
+            charges: OnceLock::new(),
         }
     }
 

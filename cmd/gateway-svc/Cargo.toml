@@ -58,6 +58,7 @@ store = { workspace = true }
 companiesrpc = { workspace = true }
 # `payments_webhooks.rs` does the same with the payments module.
 payments = { workspace = true }
+paymentsrpc = { workspace = true }
 storeapi = { workspace = true }
 testdb = { workspace = true }
 asyncevents = { workspace = true }

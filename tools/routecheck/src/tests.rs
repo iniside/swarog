@@ -376,6 +376,7 @@ fn store_contributes_its_ops_edge_faces_and_describe_manifest_in_both_profiles()
         "store.chooseOnProblem",
         "store.recurringPrice",
         "store.openRecurringOrder",
+        "store.chargeRecurringOrder",
         "store.giveUpRecurringOrder",
     ]);
     let rt = tokio::runtime::Runtime::new().expect("runtime");

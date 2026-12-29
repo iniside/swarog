@@ -129,7 +129,7 @@ impl Service {
             let Some(returned) = self.claim_returned_payment().await? else {
                 break;
             };
-            let answer = match self.provider(&returned.provider) {
+            let answer = match self.holder(&returned.provider) {
                 None => Err(format!("payment provider {:?} is not registered", returned.provider)),
                 Some(provider) => looked_up(provider.list_refunds(&returned.payment_ref)).await,
             };

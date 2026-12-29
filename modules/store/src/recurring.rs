@@ -16,6 +16,7 @@ use crate::delivery::check_key;
 use crate::order_delivery::{choose_on, OrderDelivery};
 use crate::orders::{check_idempotency_key, check_lines, NewOrder, CANCEL_ORDER_SQL};
 use crate::promo_rule::unit_price;
+use crate::recurring_charges::ask_give_up_on;
 use crate::service::{internal, Service};
 use crate::set_rule::Pieces;
 use crate::vat;
@@ -77,17 +78,20 @@ END
 $fn$;
 "#;
 
+/// The state of the recurring order, and whether a charge of it stands.
 const LOCK_SQL: &str = "\
-SELECT o.state FROM store.orders o JOIN store.recurring_orders r ON r.order_id = o.id WHERE o.id = $1 FOR UPDATE OF o";
+SELECT o.state, o.expires_at = 'infinity' FROM store.orders o JOIN store.recurring_orders r ON r.order_id = o.id WHERE o.id = $1 FOR UPDATE OF o";
 
-/// Whether the recorded session of the cancelled order `$1` may still take a payment. One that is not recorded was shown
-/// to nobody.
+/// Whether the recorded session of the cancelled order `$1`, or its charge, may still bring a payment. A session that is
+/// not recorded was shown to nobody.
 const STILL_CLOSING_SQL: &str = "\
 SELECT EXISTS (SELECT 1 FROM store.payment_sessions s \
                 WHERE s.order_id = $1 AND s.session_id IS NOT NULL \
                   AND NOT EXISTS (SELECT 1 FROM store.payment_jobs j \
                                    WHERE j.kind = 'expire_checkout' AND j.provider = s.provider \
-                                     AND j.ref = s.session_id AND j.state = 'done'))";
+                                     AND j.ref = s.session_id AND j.state = 'done')) \
+    OR EXISTS (SELECT 1 FROM store.recurring_charges c \
+                WHERE c.order_id = $1 AND c.state IN ('asked', 'standing', 'cancelling'))";
 
 /// The cart at the prices that count now.
 struct Costed {
@@ -282,24 +286,41 @@ impl Service {
     }
 
     pub(crate) async fn give_up_recurring_order(&self, order_id: &str) -> Result<RecurringGiveUp, Error> {
+        if let Some(answer) = self.give_up_uncharged(order_id).await? {
+            return Ok(answer);
+        }
+        self.follow_charge(order_id).await?;
+        let answer = self.give_up_uncharged(order_id).await?;
+        Ok(answer.unwrap_or(RecurringGiveUp::Closing))
+    }
+
+    /// `None` while a charge of the order stands: it is asked to be cancelled, and its end gives the order up.
+    async fn give_up_uncharged(&self, order_id: &str) -> Result<Option<RecurringGiveUp>, Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         // The lock is a statement of its own: the next ones then see a session recorded while this one waited.
-        let state: Option<String> = sqlx::query_scalar(LOCK_SQL)
+        let row: Option<(String, bool)> = sqlx::query_as(LOCK_SQL)
             .bind(order_id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(internal)?;
-        match state.as_deref() {
-            None => return Ok(RecurringGiveUp::UnknownOrder),
-            Some("pending") => {
+        let Some((state, charging)) = row else {
+            return Ok(Some(RecurringGiveUp::UnknownOrder));
+        };
+        match state.as_str() {
+            "pending" if charging => {
+                ask_give_up_on(&mut tx, order_id).await?;
+                tx.commit().await.map_err(internal)?;
+                return Ok(None);
+            }
+            "pending" => {
                 sqlx::query(CANCEL_ORDER_SQL)
                     .bind(order_id)
                     .execute(&mut *tx)
                     .await
                     .map_err(internal)?;
             }
-            Some("cancelled") => {}
-            Some(_) => return Ok(RecurringGiveUp::Paid),
+            "cancelled" => {}
+            _ => return Ok(Some(RecurringGiveUp::Paid)),
         }
         let closing: bool = sqlx::query_scalar(STILL_CLOSING_SQL)
             .bind(order_id)
@@ -307,19 +328,15 @@ impl Service {
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
-        Ok(if closing {
+        Ok(Some(if closing {
             RecurringGiveUp::Closing
         } else {
             RecurringGiveUp::GivenUp
-        })
+        }))
     }
 
     /// Leaves an open recurring order for the customer to pay by hand: it and its stock then last [`BY_HAND`] from the
     /// first call. `false` when the order is not open any more.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no caller outside the tests until a charge can fail")
-    )]
     pub(crate) async fn leave_to_hand_on(&self, conn: &mut PgConnection, order_id: &str) -> Result<bool, Error> {
         sqlx::query_scalar("SELECT store.leave_recurring_order_to_hand($1, $2)")
             .bind(order_id)

@@ -127,7 +127,7 @@ pub struct Order {
     pub payable_until: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paid_at: Option<String>,
-    /// The name of the provider whose payment paid the order.
+    /// The name of the provider whose payment paid the order; absent when a saved card was charged for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paid_provider: Option<String>,
     /// The method that payment was made with, a `PAYMENT_METHOD_*` word, as the provider told it; absent when it
