@@ -87,7 +87,8 @@ async fn gateway_svc_passes_the_largest_media_file_and_its_headers_unchanged() {
     // The media route asks no other module, so nobody listens here.
     let caller = remote::test_only_reconnecting_edge_caller("127.0.0.1:1");
     let factories = companiesrpc::remote_factories().into_iter();
-    for factory in factories.chain(paymentsrpc::remote_factories()) {
+    let factories = factories.chain(paymentsrpc::remote_factories());
+    for factory in factories.chain(giftcardsrpc::remote_factories()) {
         factory(&ctx, caller.clone());
     }
     module.init(&ctx).unwrap();

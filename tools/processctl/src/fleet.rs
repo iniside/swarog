@@ -964,10 +964,11 @@ pub fn game_backend_fleet_with_environment(
     // Same push-backplane address and the same no-dependency reasoning as notifications-svc.
     peer(&mut party.env, "GATEWAY", GATEWAY_EDGE_PORT);
     let mut store = service("store-svc", 8105, Some(9022), vec![]);
-    // Optional stubs, so no `deps` entry: only a request for a company asks companies-svc, and only charging the order of
-    // a subscription asks payments-svc.
+    // Optional stubs, so no `deps` entry: only a request for a company asks companies-svc, only charging the order of a
+    // subscription asks payments-svc, and the store sells without giftcards-svc.
     peer(&mut store.env, "COMPANIES", 9028);
     peer(&mut store.env, "PAYMENTS", 9029);
+    peer(&mut store.env, "GIFTCARDS", 9032);
     let mut shipping = service("shipping-svc", 8106, Some(9023), vec!["store-svc"]);
     peer(&mut shipping.env, "STORE", 9022);
     let mut opinions = service("opinions-svc", 8109, Some(9026), vec!["store-svc"]);
@@ -990,6 +991,7 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut subscriptions.env, "SHIPPING", 9023);
     peer(&mut subscriptions.env, "ACCOUNTS", 9003);
     let loyalty = service("loyalty-svc", 8114, Some(9031), vec![]);
+    let giftcards = service("giftcards-svc", 8115, Some(9032), vec![]);
     let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
     peer(&mut erp.env, "STORE", 9022);
     peer(&mut erp.env, "SHIPPING", 9023);
@@ -1037,6 +1039,7 @@ pub fn game_backend_fleet_with_environment(
         ("PAYMENTS", 9029),
         ("SUBSCRIPTIONS", 9030),
         ("LOYALTY", 9031),
+        ("GIFTCARDS", 9032),
         ("WEBHOOKS", 9024),
     ] {
         peer(&mut gateway_env, name, port);
@@ -1077,6 +1080,7 @@ pub fn game_backend_fleet_with_environment(
             "payments-svc",
             "subscriptions-svc",
             "loyalty-svc",
+            "giftcards-svc",
             "webhooks-svc",
         ],
         env: gateway_env,
@@ -1364,6 +1368,7 @@ pub fn game_backend_fleet_with_environment(
         payments,
         subscriptions,
         loyalty,
+        giftcards,
         erp,
         webhooks,
         gateway,

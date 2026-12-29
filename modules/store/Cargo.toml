@@ -24,6 +24,8 @@ companiesapi = { workspace = true }
 # The charges of recurring orders, and the event after which the store asks for one again.
 paymentsapi = { workspace = true }
 paymentsevents = { workspace = true }
+# What a customer pays with beside a provider.
+giftcardsapi = { workspace = true }
 # The edge register_server faces of the five store contracts (its own glue).
 storerpc = { workspace = true }
 storeevents = { workspace = true }

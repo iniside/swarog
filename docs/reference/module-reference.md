@@ -198,6 +198,11 @@ the operator prepares the offers, and it answers that nothing can be subscribed 
 `loyalty` (`LoyaltyModule` `modules/loyalty/src/lib.rs`) keeps points for what a person buys in the shop and takes them back
 with refunds, and tells the person how they stand; the operator switches it on and sets the levels in the admin. See [loyalty](loyalty.md).
 
+## Gift cards
+
+`giftcards` (`GiftcardsModule` `modules/giftcards/src/lib.rs`) will keep gift cards that customers pay with in the shop; today it only
+answers that gift cards are switched off. See [giftcards](giftcards.md).
+
 ## Reading order
 
 Post-split, numbered, maps to files:

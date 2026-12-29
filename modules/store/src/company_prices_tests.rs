@@ -97,6 +97,28 @@ pub(crate) fn provide(ctx: &Context) {
         .provide(companiesapi::company_directory_rpc::REGISTRY_KEY, companies);
     let charges: Arc<dyn paymentsapi::Charges> = Arc::new(crate::recurring_charges::tests::Bank::default());
     ctx.registry().provide(paymentsapi::charges_rpc::REGISTRY_KEY, charges);
+    let cards: Arc<dyn giftcardsapi::Cards> = Arc::new(NoCards);
+    ctx.registry().provide(giftcardsapi::cards_rpc::REGISTRY_KEY, cards);
+}
+
+/// A `giftcards` that no order asks.
+struct NoCards;
+
+#[async_trait::async_trait]
+impl giftcardsapi::Cards for NoCards {
+    async fn my_cards(&self, _: Identity) -> Result<giftcardsapi::MyCards, Error> {
+        unreachable!("the store asks for no cards")
+    }
+
+    async fn card_history(
+        &self,
+        _: Identity,
+        _: String,
+        _: String,
+        _: i64,
+    ) -> Result<giftcardsapi::HistoryPage, Error> {
+        unreachable!("the store reads no history")
+    }
 }
 
 /// Feeds the run with the one list `reference` of product, least quantity and price.

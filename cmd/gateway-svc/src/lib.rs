@@ -229,6 +229,10 @@ pub fn modules(
             "loyalty",
             edge_peer(wiring, edge_list_resolver, "loyalty", "127.0.0.1:9031"),
         )),
+        Box::new(remote::Stub::describe_peer(
+            "giftcards",
+            edge_peer(wiring, edge_list_resolver, "giftcards", "127.0.0.1:9032"),
+        )),
         // webhooks is pure-HTTP from this front door's point of view (its user-facing
         // subscription ops, routes arriving via `__describe`); the gateway consumes no webhooks
         // capability of its own. `describe_peer`, never `Stub::new`: `webhooksrpc` exposes no

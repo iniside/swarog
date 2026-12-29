@@ -121,15 +121,16 @@ fn the_order_mail_settings_reach_only_the_process_that_hosts_shipping() {
     );
 }
 
-/// store-svc knows where `companies` and `payments` answer and waits for neither.
+/// store-svc knows where `companies`, `payments` and `giftcards` answer and waits for none of them.
 #[test]
-fn store_reaches_companies_and_payments_without_waiting_for_them() {
+fn store_reaches_its_optional_peers_without_waiting_for_them() {
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &EnvironmentSnapshot::from_values([]));
         let store = fleet.service("store-svc").unwrap();
         for (peer, address) in [
             ("companies-svc", "COMPANIES_EDGE_ADDR"),
             ("payments-svc", "PAYMENTS_EDGE_ADDR"),
+            ("giftcards-svc", "GIFTCARDS_EDGE_ADDR"),
         ] {
             let port = fleet.service(peer).unwrap().edge_port.unwrap();
             assert_eq!(store.env.get(address), Some(&format!("127.0.0.1:{port}")), "{flavor:?}");

@@ -17,6 +17,7 @@ metrics = { workspace = true }
 remote = { workspace = true }
 companiesrpc = { workspace = true }
 paymentsrpc = { workspace = true }
+giftcardsrpc = { workspace = true }
 store = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
 anyhow = { workspace = true }
@@ -30,6 +31,7 @@ companiesapi = { workspace = true }
 httpmw = { workspace = true }
 opsapi = { workspace = true }
 paymentsapi = { workspace = true }
+giftcardsapi = { workspace = true }
 sqlx = { workspace = true }
 storeapi = { workspace = true }
 testdb = { workspace = true }

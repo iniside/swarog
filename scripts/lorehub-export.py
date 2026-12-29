@@ -54,6 +54,7 @@ DROP_SERVER_DEPS = {
     "payments",
     "subscriptions",
     "loyalty",
+    "giftcards",
     "erp",
 }
 

@@ -276,6 +276,8 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("subscriptions.pauseSubscription", NO_PAGE_YET),
     ("subscriptions.resumeSubscription", NO_PAGE_YET),
     ("subscriptions.endSubscription", NO_PAGE_YET),
+    ("giftcards.myCards", NO_PAGE_YET),
+    ("giftcards.cardHistory", NO_PAGE_YET),
     ("loyalty.myPoints", STOREFRONT_ONLY),
     ("loyalty.myHistory", STOREFRONT_ONLY),
     ("loyalty.orderPoints", STOREFRONT_ONLY),

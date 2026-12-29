@@ -198,6 +198,8 @@ members = [
     "api/subscriptions/rpc",
     "api/loyalty/api",
     "api/loyalty/rpc",
+    "api/giftcards/api",
+    "api/giftcards/rpc",
     "api/webhooks/api",
     "api/webhooks/rpc",
     "api/webhooks/events",
@@ -222,6 +224,7 @@ members = [
     "modules/payments",
     "modules/subscriptions",
     "modules/loyalty",
+    "modules/giftcards",
     "modules/erp",
     "modules/notifications",
     "modules/mail",
@@ -309,6 +312,7 @@ members = [
     "cmd/payments-svc",
     "cmd/subscriptions-svc",
     "cmd/loyalty-svc",
+    "cmd/giftcards-svc",
     "cmd/erp-svc",
     "cmd/authz-svc",
     "cmd/lorehub-svc",
@@ -597,6 +601,8 @@ subscriptionsapi = { path = "api/subscriptions/api" }
 subscriptionsrpc = { path = "api/subscriptions/rpc" }
 loyaltyapi = { path = "api/loyalty/api" }
 loyaltyrpc = { path = "api/loyalty/rpc" }
+giftcardsapi = { path = "api/giftcards/api" }
+giftcardsrpc = { path = "api/giftcards/rpc" }
 webhooksapi = { path = "api/webhooks/api" }
 webhooksrpc = { path = "api/webhooks/rpc" }
 webhooksevents = { path = "api/webhooks/events" }
@@ -625,6 +631,7 @@ companies = { path = "modules/companies" }
 payments = { path = "modules/payments" }
 subscriptions = { path = "modules/subscriptions" }
 loyalty = { path = "modules/loyalty" }
+giftcards = { path = "modules/giftcards" }
 erp = { path = "modules/erp" }
 notifications = { path = "modules/notifications" }
 mail = { path = "modules/mail" }
@@ -675,6 +682,7 @@ companies-svc = { path = "cmd/companies-svc" }
 payments-svc = { path = "cmd/payments-svc" }
 subscriptions-svc = { path = "cmd/subscriptions-svc" }
 loyalty-svc = { path = "cmd/loyalty-svc" }
+giftcards-svc = { path = "cmd/giftcards-svc" }
 erp-svc = { path = "cmd/erp-svc" }
 authz-svc = { path = "cmd/authz-svc" }
 lorehub-svc = { path = "cmd/lorehub-svc" }

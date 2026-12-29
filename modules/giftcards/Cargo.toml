@@ -1,0 +1,29 @@
+[package]
+name = "giftcards"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "economy"
+
+# The giftcards impl module: owns schema `giftcards` (purge tombstones). An impl crate — no OTHER module
+# imports it.
+[dependencies]
+lifecycle = { workspace = true }
+edge = { workspace = true }
+bus = { workspace = true }
+opsapi = { workspace = true }
+giftcardsapi = { workspace = true }
+# The edge register_server face of the giftcards contract (its own glue).
+giftcardsrpc = { workspace = true }
+# The purge tombstone on `user.deleted`.
+accountsevents = { workspace = true }
+sqlx = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+
+[dev-dependencies]
+testdb = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

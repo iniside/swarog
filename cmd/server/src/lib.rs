@@ -109,6 +109,8 @@ pub fn modules(
         Box::new(subscriptions::SubscriptionsModule::new()), // products delivered again and again: schema "subscriptions"
         #[cfg(feature = "loyalty")]
         Box::new(loyalty::LoyaltyModule::new()), // points for what a person bought in the shop: schema "loyalty"
+        #[cfg(feature = "giftcards")]
+        Box::new(giftcards::GiftcardsModule::new()), // gift cards, a means of payment in the shop: schema "giftcards"
         #[cfg(feature = "erp")]
         Box::new(erp::ErpModule::new()), // ERP integration: schema "erp", sends paid orders out and syncs products, stock and pickings in
         #[cfg(feature = "webhooks")]

@@ -58,6 +58,7 @@ fn feature_states() -> Vec<(&'static str, bool)> {
         "payments",
         "subscriptions",
         "loyalty",
+        "giftcards",
         "erp",
         "webhooks",
         "webui",

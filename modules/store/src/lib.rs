@@ -119,6 +119,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use companiesapi::CompanyDirectory;
+use giftcardsapi::Cards;
 use lifecycle::{Context, Ddl, Module};
 use paymentsapi::Charges;
 use promo_rule::SMALLEST_PAYABLE_ENV;
@@ -432,7 +433,7 @@ impl Module for StoreModule {
     }
 
     fn requires(&self) -> Vec<String> {
-        vec!["companies".into(), "payments".into()]
+        vec!["companies".into(), "payments".into(), "giftcards".into()]
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -696,6 +697,10 @@ impl Module for StoreModule {
         let _ = svc.companies.set(
             ctx.registry()
                 .require::<dyn CompanyDirectory>(companiesapi::company_directory_rpc::REGISTRY_KEY),
+        );
+        let _ = svc.cards.set(
+            ctx.registry()
+                .require::<dyn Cards>(giftcardsapi::cards_rpc::REGISTRY_KEY),
         );
         svc.connect_payments(
             ctx.registry()

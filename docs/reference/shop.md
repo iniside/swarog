@@ -5,7 +5,7 @@ The real-world shop sells physical goods. Six modules carry it: `store` (catalog
 customer keeps on a list and the alerts they ask for), `companies` (the companies that buy and who may buy for them) and
 `erp` (a sync with the seller's ERP). A seventh, `shop`
 (`demos/shop`), serves the built storefront app. The profile also hosts `payments`, which belongs to no product:
-[payments.md](payments.md), and `subscriptions`, where nothing can be subscribed to yet: [subscriptions.md](subscriptions.md), and `loyalty`, whose points start switched off: [loyalty.md](loyalty.md). The plan is
+[payments.md](payments.md), and `subscriptions`, where nothing can be subscribed to yet: [subscriptions.md](subscriptions.md), and `loyalty`, whose points start switched off: [loyalty.md](loyalty.md), and `giftcards`, whose cards are switched off: [giftcards.md](giftcards.md). The plan is
 [2026-12-20-0750-real-world-shop-plan.md](../plans/2026-12-20-0750-real-world-shop-plan.md); the decisions it builds on
 are in [the store decisions](../design/2026-12-12-1034-store-module-decisions-summary.md). The in-game store (wallet
 currency packs, inventory items) is not built. The Stripe provider has its own page:
@@ -15,7 +15,7 @@ currency packs, inventory items) is not built. The Stripe provider has its own p
 
 | Module | Does | `requires` | Contracts |
 |---|---|---|---|
-| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds, the prices of a company | `companies` | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems`, `RecurringOrders` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock`, `store.company_approval_changed` |
+| `store` (`modules/store`) | Catalog, offers, stock and reservations, orders, the payment-provider registry (`fake`, `stripe`), webhook inbox, refunds, the prices of a company | `companies`, `payments`, `giftcards` | `api/store`: `Storefront` (customer HTTP ops), `CatalogFeed`, `PriceLists`, `Orders`, `Fulfillment`, `PartialRefunds`, `OrderProblems`, `RecurringOrders` (wire-only); events `store.order_paid`, `store.order_refunded`, `store.partial_refund_settled`, `store.order_short_of_stock`, `store.company_approval_changed` |
 | `shipping` (`modules/shipping`) | Delivery address with the order's email, the customer's address book, shipment status `awaiting`/`shipped`/`delivered`/`cancelled`, forward only; the mails about an order and its returns | `store` | `api/shipping`: `Delivery` (customer HTTP ops), `Shipments` (wire-only); event `shipping.status_changed` |
 | `opinions` (`modules/opinions`) | Product reviews: a customer, a guest too, reads, writes and deletes their own review of a product they received, and an operator accepts, rejects, hides and answers them, and a visitor reads the public ones of a family; the "verified purchase" mark follows refunds and a deleted user's reviews go. The live shop shows the reviews on the product page and takes them there and on the order page; the listing's answer carries the stars, which its pages do not show yet. The rest is in [the plan](../plans/2026-12-23-0030-opinions-plan.md) | `store` | `api/opinions`: `Author` (customer HTTP ops), `Reviews` (public HTTP read); event `opinions.totals_changed` |
 | `wishes` (`modules/wishes`) | The products a customer, a guest too, keeps on a list, at most 100, and the alerts they ask for, at most 50 open; a deleted user's go. See **The list of wishes** and **Product alerts**. The live shop keeps and shows the list (hearts and a list page) and takes, lists and stops alerts. The rest is in [the plan](../plans/2026-12-23-0240-wishlist-alerts-plan.md) | `store` | `api/wishes`: `Wishlist` (customer HTTP ops), `Alerts` (customer HTTP ops and the public stop by link) |
@@ -29,7 +29,7 @@ Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`
 The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `wishes` also `accounts`, `companies` only `accounts`, and `store` asks `companies` only when a request names a company. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the four durable events, which carry no address.
 
-`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `companies`, `payments` ([payments.md](payments.md); `store` charges the orders of subscriptions through it), `subscriptions`, `loyalty`, `notifications` (the shipped and delivered notices),
+`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `companies`, `payments` ([payments.md](payments.md); `store` charges the orders of subscriptions through it), `subscriptions`, `loyalty`, `giftcards`, `notifications` (the shipped and delivered notices),
 `mail` (password reset, order mail, product alerts, invitations to companies), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
 (`demos/shop/src/lib.rs:1-5`).
 
@@ -42,6 +42,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 |---|---|---|
 | `store-svc` | `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`) | an optional peer: without it `store-svc` stays ready and only the requests for a company are refused; `cmd/store-svc/src/lib.rs` |
 | `store-svc` | `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) | an optional peer: without it only the charges of subscriptions' orders wait |
+| `store-svc` | `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`) | an optional peer: the store asks it nothing yet ([giftcards.md](giftcards.md)) |
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
 | `wishes-svc` | `STORE_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`) | `cmd/wishes-svc/src/main.rs:16-18` |
@@ -49,7 +50,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 | `subscriptions-svc` | `STORE_EDGE_ADDR`, `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`), `SHIPPING_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` | `cmd/subscriptions-svc/src/main.rs` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
 | `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `COMPANIES_EDGE_ADDR`, `PAYMENTS_EDGE_ADDR`, `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`), `LOYALTY_EDGE_ADDR` (default `127.0.0.1:9031`) | the shop's admin pages; `cmd/admin-svc/src/main.rs` |
-| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`), `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`), `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`), `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`), `LOYALTY_EDGE_ADDR` (default `127.0.0.1:9031`); `STORE_HTTP_ADDR`, `PAYMENTS_HTTP_ADDR` | `PAYMENTS_HTTP_ADDR` is the origin of `/payments/pretended` and `/payments/webhooks` ([payments.md](payments.md)); `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
+| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`), `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`), `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`), `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`), `LOYALTY_EDGE_ADDR` (default `127.0.0.1:9031`), `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`); `STORE_HTTP_ADDR`, `PAYMENTS_HTTP_ADDR` | `PAYMENTS_HTTP_ADDR` is the origin of `/payments/pretended` and `/payments/webhooks` ([payments.md](payments.md)); `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
 
 The provider's webhook therefore reaches `store-svc` through gateway-svc, and `STORE_HTTP_ADDR` must name store-svc's
 HTTP address. The fleets of `tools/processctl` run store-svc's HTTP on 8105.

@@ -7,6 +7,8 @@ use crate::input_inventory::{Exposure, InputKey};
 mod policy_address_book;
 #[path = "policy_companies.rs"]
 mod policy_companies;
+#[path = "policy_giftcards.rs"]
+mod policy_giftcards;
 #[path = "policy_lorehub_changes.rs"]
 mod policy_lorehub_changes;
 #[path = "policy_lorehub_merges.rs"]
@@ -117,6 +119,7 @@ pub fn entries() -> Vec<Entry> {
         policy_payments::entry(),
         policy_subscriptions::entry(),
         policy_loyalty::entry(),
+        policy_giftcards::entry(),
         config(),
         erp(),
         friends(),
@@ -984,6 +987,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_store_refunds::input_policies());
     rows.extend(policy_subscriptions::input_policies());
     rows.extend(policy_loyalty::input_policies());
+    rows.extend(policy_giftcards::input_policies());
     rows.extend(policy_wishes::input_policies());
     rows
 }

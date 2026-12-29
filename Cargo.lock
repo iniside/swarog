@@ -1205,6 +1205,7 @@ dependencies = [
  "erp-svc",
  "friends-svc",
  "gateway-svc",
+ "giftcards-svc",
  "groups-svc",
  "inventory-svc",
  "leaderboard-svc",
@@ -2552,6 +2553,7 @@ dependencies = [
  "companiesrpc",
  "edge",
  "gateway",
+ "giftcardsrpc",
  "inventoryapi",
  "inventoryrpc",
  "lifecycle",
@@ -2620,6 +2622,73 @@ dependencies = [
  "r-efi 6.0.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "giftcards"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "async-trait",
+ "bus",
+ "edge",
+ "giftcardsapi",
+ "giftcardsrpc",
+ "lifecycle",
+ "opsapi",
+ "sqlx",
+ "testdb",
+ "tokio",
+]
+
+[[package]]
+name = "giftcards-svc"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "app",
+ "asyncevents",
+ "bus",
+ "edge",
+ "giftcards",
+ "giftcardsapi",
+ "giftcardsrpc",
+ "lifecycle",
+ "metrics",
+ "opsapi",
+ "reqwest",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "giftcardsapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "giftcardsrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "giftcardsapi",
+ "opsapi",
+ "registry",
+ "remote",
+ "rpc-macro",
+ "serde_json",
 ]
 
 [[package]]
@@ -4887,6 +4956,7 @@ dependencies = [
  "configapi",
  "controlplane",
  "friendsapi",
+ "giftcardsapi",
  "groupsapi",
  "inventoryapi",
  "leaderboardapi",
@@ -6619,6 +6689,7 @@ dependencies = [
  "erp",
  "friends",
  "gateway",
+ "giftcards",
  "groups",
  "inventory",
  "leaderboard",
@@ -7251,6 +7322,7 @@ dependencies = [
  "controlplane",
  "edge",
  "futures",
+ "giftcardsapi",
  "lifecycle",
  "opinionsevents",
  "opsapi",
@@ -7288,6 +7360,8 @@ dependencies = [
  "companiesapi",
  "companiesrpc",
  "edge",
+ "giftcardsapi",
+ "giftcardsrpc",
  "httpmw",
  "lifecycle",
  "metrics",
@@ -7928,6 +8002,7 @@ dependencies = [
  "define-sites",
  "friendsapi",
  "friendsevents",
+ "giftcardsapi",
  "groupsapi",
  "groupsevents",
  "inventoryapi",
