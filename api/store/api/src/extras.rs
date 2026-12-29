@@ -7,7 +7,8 @@ use crate::LocalText;
 /// Most extras of one cart line.
 pub const MAX_LINE_EXTRAS: usize = 10;
 
-/// Why an extra cannot be had: the fixed words of `ExtraRefusal::reason`.
+/// Why an extra cannot be had: the fixed words of `ExtraRefusal::reason`, and those that start the message of a checkout
+/// refused for it, as with `CHECKOUT_TOTAL_CHANGED`.
 ///
 /// There is no such extra, or it is switched off.
 pub const EXTRA_NOT_OFFERED: &str = "extra_not_offered";
@@ -20,6 +21,8 @@ pub const EXTRA_TWICE: &str = "extra_twice";
 /// The text is longer than the extra takes, has a character it cannot have, or the extra takes none. A text is one
 /// line of letters, digits, spaces and simple punctuation; the spaces around it do not count.
 pub const EXTRA_TEXT_WRONG: &str = "extra_text_wrong";
+/// The extra needs a text and has none, or a blank one. A quote never says it.
+pub const EXTRA_TEXT_MISSING: &str = "extra_text_missing";
 
 /// The call takes no extras at all: the word that starts the message of its `Status::Invalid`.
 pub const EXTRAS_NOT_TAKEN: &str = "extras_not_taken";

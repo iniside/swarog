@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use bus::AnyTx;
@@ -17,9 +18,11 @@ use crate::catalog::{is_uuid_text, LOCK_EXISTING_SQL};
 use crate::company_approval_fit::{self, misfit, Named, Priced};
 use crate::company_obstacle::Obstacle;
 use crate::delivery::check_key;
+use crate::extra_offers::extras_for::{asked_keys, extra_offers_json, ExtraOffer};
 use crate::order_cards::BY_CARD;
 use crate::order_company;
 use crate::order_delivery::{self, OrderDelivery};
+use crate::order_extras::{self, KeptExtra};
 use crate::order_number;
 use crate::order_promo;
 use crate::order_read::{event_lines_on, load_order_on};
@@ -29,6 +32,7 @@ use crate::payments::VerifiedReversal;
 use crate::product_sets::{in_force, InForce, InForceJson};
 use crate::promo_codes::code_of;
 use crate::promo_rule::{list_total, Refusal};
+use crate::recurring::begin_order_on;
 use crate::recurring_charges::being_charged;
 use crate::service::{caller, internal, Service};
 use crate::short_orders::{mark_below_committed_on, mark_order_on};
@@ -86,12 +90,21 @@ pub enum PaidOutcome {
     Unchanged,
 }
 
-const REPLAY_SQL: &str = "SELECT id FROM store.orders WHERE user_id = $1 AND idempotency_key = $2";
+/// The order of the key with its extras, as [`KeptExtra`]s.
+const REPLAY_SQL: &str = "\
+SELECT o.id, (SELECT COALESCE(json_agg(json_build_object('idx', x.idx, 'key', x.extra_key, 'text', x.text)), '[]') \
+                FROM store.order_line_extras x WHERE x.order_id = o.id) \
+  FROM store.orders o WHERE o.user_id = $1 AND o.idempotency_key = $2";
 
-/// Whether the key has an order, and the sets in force with what a code does beside them.
+/// Whether the key has an order, the sets in force with what a code does beside them, and by product the offers of the
+/// extras `$4` as they stand for it.
 const KEY_AND_SETS_SQL: &str = concat!(
     "SELECT EXISTS (SELECT 1 FROM store.orders WHERE user_id = $2 AND idempotency_key = $3), ",
-    in_force!()
+    in_force!(),
+    ", (SELECT COALESCE(json_object_agg(p.id, ",
+    extra_offers_json!("e.key = ANY ($4)"),
+    "), '{}') FROM store.products p LEFT JOIN store.product_details d ON d.product_id = p.id \
+        WHERE p.id = ANY ($1) AND cardinality($4::text[]) > 0)"
 );
 
 const INSERT_ORDER_SQL: &str = "\
@@ -260,34 +273,39 @@ fn check_request(request: &CheckoutRequest) -> Result<(), Error> {
         approval_id,
     } = request;
     check_idempotency_key(idempotency_key)?;
-    check_lines(lines)?;
+    if company_id.is_some() {
+        check_lines(lines)?;
+    } else {
+        check_lines_with_extras(lines)?;
+    }
     delivery_method.as_deref().map_or(Ok(()), check_key)?;
     if approval_id.is_some() && company_id.is_none() {
         return Err(Error::invalid("approval_id needs the company_id it was approved for"));
     }
-    if (code.is_some() || company_id.is_some()) && shown_total.is_none() {
+    let extras = lines.iter().any(|l| !l.extras.is_empty());
+    if (code.is_some() || company_id.is_some() || extras) && shown_total.is_none() {
         return Err(Error::invalid(format!(
-            "{CHECKOUT_SHOWN_TOTAL_MISSING}: a checkout with a promo code or for a company needs the total the customer was shown"
+            "{CHECKOUT_SHOWN_TOTAL_MISSING}: a checkout with a promo code, with extras or for a company needs the total the customer was shown"
         )));
     }
     Ok(())
 }
 
-/// The products in turn with their quantities, neighbouring lines of one product taken together.
-pub(crate) fn folded<'a>(lines: impl Iterator<Item = (&'a str, i64)>) -> Vec<(&'a str, i64)> {
-    let mut folded: Vec<(&str, i64)> = Vec::new();
-    for (product_id, quantity) in lines {
+/// What the lines are of in turn with their quantities, neighbouring lines of the same taken together.
+pub(crate) fn folded<K: PartialEq>(lines: impl Iterator<Item = (K, i64)>) -> Vec<(K, i64)> {
+    let mut folded: Vec<(K, i64)> = Vec::new();
+    for (of, quantity) in lines {
         match folded.last_mut() {
-            Some(last) if last.0 == product_id => last.1 += quantity,
-            _ => folded.push((product_id, quantity)),
+            Some(last) if last.0 == of => last.1 += quantity,
+            _ => folded.push((of, quantity)),
         }
     }
     folded
 }
 
-/// Whether `order` is what the request asks for. A typed code that cannot be one is no order's code. A line
+/// Whether `order` with its `extras` is what the request asks for. A typed code that cannot be one is no order's code. A line
 /// the order has in parts at different prices is still the asked line. An order of a subscription answers no checkout.
-fn answers(order: &Order, request: &CheckoutRequest) -> bool {
+fn answers(order: &Order, extras: &[KeptExtra], request: &CheckoutRequest) -> bool {
     let method = order.delivery.as_ref().map(|d| d.key.as_str());
     let same_code = match (&request.code, &order.code) {
         (None, None) => true,
@@ -299,15 +317,13 @@ fn answers(order: &Order, request: &CheckoutRequest) -> bool {
         (Some(asked), Some(kept)) => asked.eq_ignore_ascii_case(&kept.id),
         _ => false,
     };
-    let made = order.lines.iter().map(|l| (l.product_id.as_str(), l.quantity));
-    let asked = request.lines.iter().map(|l| (l.product_id.as_str(), l.quantity));
     let same_approval = request.approval_id == order.approval_id;
     same_code
         && same_company
         && same_approval
         && order.recurring.is_none()
         && method == request.delivery_method.as_deref()
-        && folded(made) == folded(asked)
+        && order_extras::same_lines(order, extras, &request.lines)
 }
 
 /// What a call with cart lines refuses that takes no extras.
@@ -691,24 +707,24 @@ impl Service {
     }
 
     async fn replay(&self, user: &str, request: &CheckoutRequest) -> Result<Option<Order>, Error> {
-        let placed: Option<String> = sqlx::query_scalar(REPLAY_SQL)
+        let placed: Option<(String, Json<Vec<KeptExtra>>)> = sqlx::query_as(REPLAY_SQL)
             .bind(user)
             .bind(&request.key)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
-        let Some(id) = placed else {
+        let Some((id, Json(extras))) = placed else {
             return Ok(None);
         };
         let order = self
             .load_order(&id)
             .await?
             .ok_or_else(|| internal(format!("order {id} vanished")))?;
-        if answers(&order, request) {
+        if answers(&order, &extras, request) {
             Ok(Some(order))
         } else {
             Err(Error::conflict(format!(
-                "{CHECKOUT_KEY_USED}: the idempotency key was used for another cart, delivery method, promo code, company or approval"
+                "{CHECKOUT_KEY_USED}: the idempotency key was used for another cart, extra, text, delivery method, promo code, company or approval"
             )))
         }
     }
@@ -723,14 +739,26 @@ impl Service {
         company: Option<&Company>,
     ) -> Result<Option<String>, Error> {
         let lines = &request.lines;
+        // Before the products, as a recurring order takes the two locks.
+        if order_extras::any_text(lines) {
+            let (made, gone) = begin_order_on(conn, user, &request.key).await?;
+            if made.is_some() {
+                return Ok(None);
+            }
+            if gone {
+                return Err(Error::forbidden("the account is deleted"));
+            }
+        }
         let ids = product_ids(lines);
         let products = cart_products::lock_on(conn, &ids).await?;
         // The same request may have committed while this one waited for the products: its order answers, not
         // a refusal from what changed since.
-        let (used, Json(in_force)): (bool, Json<InForceJson>) = sqlx::query_as(KEY_AND_SETS_SQL)
+        type Read = (bool, Json<InForceJson>, Json<HashMap<String, Vec<ExtraOffer>>>);
+        let (used, Json(in_force), Json(offers)): Read = sqlx::query_as(KEY_AND_SETS_SQL)
             .bind(&ids)
             .bind(user)
             .bind(&request.key)
+            .bind(asked_keys(lines))
             .fetch_one(&mut *conn)
             .await
             .map_err(internal)?;
@@ -739,6 +767,8 @@ impl Service {
         }
         let cart = OrderableCart::of(lines, &products)?;
         let (currency, listed) = (cart.currency, &cart.listed);
+        let extras = order_extras::sold(lines, &cart, &offers)?;
+        let extras_total = order_extras::total(lines, &extras);
         let method = request.delivery_method.as_deref();
         let delivery = order_delivery::choose_on(conn, method, currency).await?;
         let sets;
@@ -786,14 +816,15 @@ impl Service {
                         Some(code.map_err(Refusal::into_error)?)
                     }
                 };
-                let priced = self.price_cart(listed, currency, &sets, code.as_ref(), Some(delivery_price));
+                let beside = Some(delivery_price + extras_total);
+                let priced = self.price_cart(listed, currency, &sets, code.as_ref(), beside);
                 (priced, delivery_price, code)
             }
         };
         if let Some(refusal) = priced.refusal {
             return Err(refusal.into_error());
         }
-        let total = priced.products_total + delivery_price;
+        let total = priced.products_total + extras_total + delivery_price;
         check_shown(request.shown_total, total)?;
         let new = NewOrder {
             user,
@@ -807,6 +838,7 @@ impl Service {
         let Some((id, made)) = self.insert_order_on(conn, &new).await? else {
             return Ok(None);
         };
+        order_extras::store_on(conn, &id, &priced.lines, &extras).await?;
         if let Some(company) = company {
             order_company::store_on(conn, &id, company).await?;
         }

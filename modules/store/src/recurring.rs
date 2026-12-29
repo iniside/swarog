@@ -101,6 +101,21 @@ struct Costed {
     total: i64,
 }
 
+/// Takes the lock of the purge of deleted accounts for `user`, and answers the order of the key and whether the account
+/// is gone.
+pub(crate) async fn begin_order_on(
+    conn: &mut PgConnection,
+    user: &str,
+    key: &str,
+) -> Result<(Option<String>, bool), Error> {
+    sqlx::query_as("SELECT made, gone FROM store.begin_recurring_order($1, $2)")
+        .bind(user)
+        .bind(key)
+        .fetch_one(conn)
+        .await
+        .map_err(internal)
+}
+
 fn check_cart(cart: &RecurringCart) -> Result<[CartLine; 1], Error> {
     let lines = [CartLine {
         product_id: cart.product_id.clone(),
@@ -237,13 +252,7 @@ impl Service {
         lines: &[CartLine],
         most_total: i64,
     ) -> Result<Result<String, RecurringRefusal>, Error> {
-        let (made, gone): (Option<String>, bool) =
-            sqlx::query_as("SELECT made, gone FROM store.begin_recurring_order($1, $2)")
-                .bind(user)
-                .bind(key)
-                .fetch_one(&mut *conn)
-                .await
-                .map_err(internal)?;
+        let (made, gone) = begin_order_on(conn, user, key).await?;
         if let Some(id) = made {
             return Ok(Ok(id));
         }

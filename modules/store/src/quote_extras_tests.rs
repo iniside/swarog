@@ -18,7 +18,7 @@ use crate::promo_codes::tests::{add, settings as code_settings};
 use crate::vat::tests::Kit;
 
 /// An extra that is on, for every product.
-fn on(price: i64) -> ExtraSettings {
+pub(crate) fn on(price: i64) -> ExtraSettings {
     ExtraSettings {
         currency: CURRENCY.into(),
         active: true,
@@ -26,14 +26,14 @@ fn on(price: i64) -> ExtraSettings {
     }
 }
 
-fn extra(key: &str, text: Option<&str>) -> LineExtra {
+pub(crate) fn extra(key: &str, text: Option<&str>) -> LineExtra {
     LineExtra {
         key: key.into(),
         text: text.map(Into::into),
     }
 }
 
-fn with(product_id: &str, quantity: i64, extras: &[LineExtra]) -> CartLine {
+pub(crate) fn with(product_id: &str, quantity: i64, extras: &[LineExtra]) -> CartLine {
     CartLine {
         extras: extras.to_vec(),
         ..line(product_id, quantity)
@@ -242,7 +242,7 @@ async fn an_extra_that_cannot_be_had_is_named_with_its_reason_and_the_rest_count
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_other_call_with_cart_lines_refuses_extras_as_a_whole() {
+async fn every_call_for_a_company_refuses_extras_as_a_whole() {
     let Some((k, _)) = setup().await else { return };
     let pan = k.product("pan", 1_230, Some(2_300)).await;
     let svc = k.s.svc();
@@ -254,11 +254,6 @@ async fn every_other_call_with_cart_lines_refuses_extras_as_a_whole() {
     };
 
     let for_company = k.for_company(&lines, 1);
-    let private = crate::orders::CheckoutRequest {
-        company_id: None,
-        ..for_company.clone()
-    };
-    refused("a checkout", k.press(&private).await.unwrap_err());
     refused("a company's checkout", k.press(&for_company).await.unwrap_err());
     let quoted = svc.quote_company_cart(anna(), COMPANY.into(), lines.to_vec(), None, None, None);
     refused("a company's quote", quoted.await.unwrap_err());

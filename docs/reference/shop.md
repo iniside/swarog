@@ -710,8 +710,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 
 An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. It belongs to a line of the cart and is no
 product. An operator keeps the extras on Shop → Extras (role operator or admin; `modules/store/src/admin_extras.rs`), in the table
-`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): orders, refunds, mails, the
-ERP order and the shop page do not count extras. The page says so.
+`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): the order's answer, refunds,
+mails, the event for the ERP order and the shop page do not count extras. The page says so.
 
 | Setting | Rule |
 |---|---|
@@ -727,8 +727,9 @@ ERP order and the shop page do not count extras. The page says so.
 - `GET /store/families/{id}` answers in `extras` those that are on, each once with the `product_ids` of the variants it is for, by price and
   key. The rule of what an extra applies to is `extra_applies!` in `modules/store/src/extras_for.rs`. An extra saved without an ERP product is
   not for a product of the source `erp`.
-- A cart line asks for up to 10 in its optional `extras` (`key`, `text`). Only `POST /store/cart/quote` takes them, the checkout,
-  `POST /store/company/quote` and a request for approval answer any of them with a 400 and `extras_not_taken`.
+- A cart line asks for up to 10 in its optional `extras` (`key`, `text`). `POST /store/cart/quote` and a checkout without
+  a company take them (**A checkout with extras**); a checkout for a company, `POST /store/company/quote` and a request for approval answer any
+  of them with a 400 and `extras_not_taken`.
 - A save that makes an ERP product on sale that of an extra or a delivery method names in its message the product it hides.
 - The save names the revision its form was opened at, so the second of two operators is refused. An extra is switched off, never deleted, and
   the store holds at most 50.
@@ -796,7 +797,7 @@ ERP order and the shop page do not count extras. The page says so.
     full price instead.
   - The other words, for orders without a code too: `total_changed` (409) for a total that is not `shown_total`, `key_used` (409)
     for a used key with other lines, another method, another code or another company, none included, and `shown_total_missing` (400)
-    for a request with a code or a company and no `shown_total`, a repeat too.
+    for a request with a code, extras or a company and no `shown_total`, a repeat too.
   - An order made with a code answers `code` (`code`, `percent`, `taken_off`) and a `list_price` on every line, to the customer and
     to other modules (`find_order`). They are absent on every other order and from an older store.
 - **A checkout with product sets.** The checkout prices the cart with the function the quote uses (`modules/store/src/cart_rule.rs`) and
@@ -808,6 +809,15 @@ ERP order and the shop page do not count extras. The page says so.
   - The order answers `sets` (`id`, `name`, `percent`, `times`, `taken_off`), and a line in a set its `set` and `price_before_set`. A
     `list_price` stays the price before the code: that in the set. All of it is kept with the order (`modules/store/src/order_sets.rs`), so a
     later change of a set changes no order. A set can be there with 0 taken off, when the code took a piece out of it.
+- **A checkout with extras.** `total` is the goods, the extras and the delivery, as in the quote, and `shown_total` is required.
+  - What was sold is kept per line of the order in `store.order_line_extras` (`modules/store/src/order_extras.rs`): key, names, price of a piece,
+    VAT rate, ERP product, right to return and the text, so a later change of an offer changes no order. The parts of a line that a set or a
+    code parted each carry the extras for their own pieces.
+  - An extra that cannot be had is a 409 with its word from the table above, and so is one without its text (`extra_text_missing`), which
+    a quote does not ask for. No order is made without the extra instead.
+  - A repeat is the same request only with the same extras and texts, in any order within a line. The offers are looked at after the search for
+    the earlier order, so an extra switched off or priced anew since does not refuse a repeat.
+  - A checkout with a text first takes the lock of the purge of deleted accounts, before the products, and is a 403 for a deleted account.
 - `GET /store/payment-providers` (`store.listPaymentProviders`, no user) answers the names `begin_payment` takes now, such as
   `[{"provider": "stripe"}]`. A provider without its secrets is left out and no reason is given. It needs no user because the
   customer chooses how to pay before "Order and pay" makes a guest. With several store replicas it speaks for the one that answers (SWG-528).

@@ -13,7 +13,7 @@ use crate::cart_rule::{PaidPieces, QuantityPrice};
 use crate::catalog::{is_uuid_text, on_sale};
 use crate::company_prices::{company_rows_join, quantity_prices};
 use crate::delivery::check_key;
-use crate::extra_offers::extras_for::{extra_offers_json, judge, ExtraOffer, JudgedExtras};
+use crate::extra_offers::extras_for::{asked_keys, extra_offers_json, judge, ExtraOffer, JudgedExtras};
 use crate::orders::{check_lines, check_lines_with_extras};
 use crate::product_sets::{in_force, InForce, InForceJson};
 use crate::promo_rule::{list_total, ListLine};
@@ -148,13 +148,11 @@ impl Service {
     ) -> Result<Vec<QuoteRow>, Error> {
         let ids = asked.iter().map(|l| l.product_id.as_str());
         let ids: Vec<&str> = ids.filter(|id| is_uuid_text(id)).collect();
-        let extras = asked.iter().flat_map(|l| &l.extras).map(|e| e.key.as_str());
-        let extras: Vec<&str> = extras.filter(|key| check_key(key).is_ok()).collect();
         sqlx::query_as(QUOTE_SQL)
             .bind(&ids)
             .bind(method)
             .bind(company)
-            .bind(&extras)
+            .bind(asked_keys(asked))
             .fetch_all(&self.pool)
             .await
             .map_err(internal)
@@ -290,7 +288,7 @@ mod tests;
 
 #[cfg(test)]
 #[path = "quote_extras_tests.rs"]
-mod extras_tests;
+pub(crate) mod extras_tests;
 
 #[cfg(test)]
 #[path = "quote_sets_tests.rs"]

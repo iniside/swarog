@@ -61,6 +61,7 @@ mod order_cards;
 mod order_choices;
 mod order_company;
 mod order_delivery;
+mod order_extras;
 mod order_number;
 mod order_promo;
 mod order_read;
@@ -505,6 +506,7 @@ impl Module for StoreModule {
             .sql(order_delivery::ORDER_DELIVERY_TABLES_DDL)
             .sql(order_delivery::ORDER_DELIVERY_KIND_TABLES_DDL)
             .sql(order_delivery::ORDER_DELIVERY_DAYS_TABLES_DDL)
+            .sql(order_extras::ORDER_EXTRAS_TABLES_DDL)
             .sql(vat::METHOD_VAT_TABLES_DDL)
             .sql(vat::METHOD_VAT_FUNCTIONS_DDL)
             .sql(vat::ORDER_VAT_TABLES_DDL)

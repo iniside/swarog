@@ -4,9 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::LineExtra;
 
-/// One requested cart line. Only `Storefront::quote_cart` takes `extras`; every other call with cart lines answers any
-/// of them with `Status::Invalid` and `EXTRAS_NOT_TAKEN`. An older store does not see them, so its quote has neither
-/// `QuoteLine::extras` nor `QuoteLine::refused_extras` for a line that asked for some.
+/// One requested cart line. Only `Storefront::quote_cart` and a `Storefront::start_checkout` without a company take
+/// `extras`; every other call with cart lines answers any of them with `Status::Invalid` and `EXTRAS_NOT_TAKEN`.
+///
+/// A checkout with extras needs `shown_total`, else it is `Status::Invalid` with `CHECKOUT_SHOWN_TOTAL_MISSING`, a
+/// replay too. When an extra cannot be had it is `Status::Conflict` with the `EXTRA_*` word, and makes no order.
+///
+/// An older store does not see extras. Its quote has neither `QuoteLine::extras` nor `QuoteLine::refused_extras` for a
+/// line that asked for some, and its checkout answers an order without them when they cost nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CartLine {
     pub product_id: String,
@@ -21,9 +26,9 @@ pub struct CartLine {
 ///
 /// The order would cost another total than `shown_total`.
 pub const CHECKOUT_TOTAL_CHANGED: &str = "total_changed";
-/// The request has a promo code or names a company, and has no `shown_total`.
+/// The request has a promo code or an extra or names a company, and has no `shown_total`.
 pub const CHECKOUT_SHOWN_TOTAL_MISSING: &str = "shown_total_missing";
-/// The caller used the idempotency key for another cart, delivery method, promo code or company.
+/// The caller used the idempotency key for another cart, extra or text, delivery method, promo code or company.
 pub const CHECKOUT_KEY_USED: &str = "key_used";
 
 /// A product of a cart as it is now. `price` is in minor units of `currency` (ISO 4217). `on_sale` is

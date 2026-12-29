@@ -337,8 +337,8 @@ pub trait Storefront: Send + Sync {
     ///
     /// `idempotency_key` is required and scoped to the caller: a replay with the same lines, delivery
     /// method, code, company and approval returns the original order, whatever its `shown_total` and whatever changed
-    /// since, the caller's right to buy for the company included; neighbouring lines of one product count as one
-    /// line. The same key with other lines, another method, another code, another company or another approval, none included, is
+    /// since, the caller's right to buy for the company included; neighbouring lines of one product with the same
+    /// extras and texts count as one line. The same key with other lines, another method, another code, another company or another approval, none included, is
     /// `Status::Conflict` with `CHECKOUT_KEY_USED`.
     #[http(verb = "POST", path = "/store/checkout", auth = "user", success = 201)]
     #[retry_safe]

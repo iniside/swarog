@@ -2,10 +2,12 @@
 
 use serde::Deserialize;
 use storeapi::{
-    ExtraRefusal, LineExtra, LocalText, EXTRA_NOT_FOR_PRODUCT, EXTRA_NOT_OFFERED, EXTRA_OTHER_CURRENCY,
+    CartLine, ExtraRefusal, LineExtra, LocalText, EXTRA_NOT_FOR_PRODUCT, EXTRA_NOT_OFFERED, EXTRA_OTHER_CURRENCY,
     EXTRA_TEXT_WRONG, EXTRA_TWICE,
 };
 use unicode_normalization::UnicodeNormalization;
+
+use crate::delivery::check_key;
 
 /// Whether `store.extra_offers e` is for `store.products p` with `store.product_details d`, on or off and in any
 /// currency. An offer without an ERP product is not for goods of the ERP: its order could not name the extra.
@@ -29,7 +31,7 @@ macro_rules! extra_offers_json {
             "(SELECT COALESCE(json_agg(json_build_object( \
                 'key', e.key, 'names', json_build_object('pl', e.name_pl, 'en', e.name_en), \
                 'description', json_build_object('pl', e.text_pl, 'en', e.text_en), 'price', e.price, \
-                'currency', e.currency, 'vat_rate_bp', e.vat_rate_bp, 'text_max', e.text_max, \
+                'currency', e.currency, 'vat_rate_bp', e.vat_rate_bp, 'erp_ref', e.erp_ref, 'text_max', e.text_max, \
                 'no_return', e.no_return, 'active', e.active, 'applies', ",
             $crate::extra_offers::extras_for::extra_applies!(),
             ") ORDER BY e.price, e.key), '[]') FROM store.extra_offers e WHERE ",
@@ -51,6 +53,7 @@ pub(crate) struct ExtraOffer {
     pub(crate) price: i64,
     pub(crate) currency: String,
     pub(crate) vat_rate_bp: i32,
+    pub(crate) erp_ref: Option<String>,
     /// The most characters of the customer's text; `None` takes no text.
     pub(crate) text_max: Option<u32>,
     pub(crate) no_return: bool,
@@ -64,6 +67,12 @@ pub(crate) struct ExtraOffer {
 pub(crate) struct JudgedExtras<'a> {
     pub(crate) had: Vec<&'a ExtraOffer>,
     pub(crate) refused: Vec<ExtraRefusal>,
+}
+
+/// The keys the lines name that an offer can have.
+pub(crate) fn asked_keys(lines: &[CartLine]) -> Vec<&str> {
+    let keys = lines.iter().flat_map(|l| &l.extras).map(|e| e.key.as_str());
+    keys.filter(|key| check_key(key).is_ok()).collect()
 }
 
 /// Judges the `asked` extras of a line. `offers` has every offer they name, and `currency` is that of the product. A
@@ -91,12 +100,19 @@ pub(crate) fn judge<'a>(asked: &[LineExtra], offers: &'a [ExtraOffer], currency:
     judged
 }
 
-/// Whether an extra that takes `text_max` characters takes the text. A blank one is no text. An accent typed as a
-/// character of its own counts with its letter.
+/// The text as it is judged, kept and compared: without the spaces around it, an accent typed as a character of its own
+/// joined with its letter. A blank one is no text.
+pub(crate) fn written(text: Option<&str>) -> Option<String> {
+    let text: String = text?.trim().nfc().collect();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Whether an extra that takes `text_max` characters takes the text.
 fn text_fits(text: Option<&str>, text_max: Option<u32>) -> bool {
-    let text: String = text.unwrap_or_default().trim().nfc().collect();
-    let within = |most: u32| text.chars().count() <= most as usize && text.chars().all(is_simple);
-    text.is_empty() || text_max.is_some_and(within)
+    written(text).is_none_or(|text| {
+        let within = |most: u32| text.chars().count() <= most as usize && text.chars().all(is_simple);
+        text_max.is_some_and(within)
+    })
 }
 
 fn is_simple(c: char) -> bool {

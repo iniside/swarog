@@ -51,6 +51,10 @@ const COMMENT: &str = "store::company_approvals::written trims the comment and r
 
 const NO_EXTRAS: &str = "never read: store::orders::check_lines refuses a line with any extra as Invalid with one word, before any call and any statement, and neither the key nor the text is stored, logged or echoed";
 
+const SOLD_EXTRA: &str = "a fixed shape, not free text: for a company store::orders::check_lines refuses any extra; else a key is bound only when store::delivery::check_key admits it (1..=MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens), as a lookup parameter (= ANY). What is stored is the key of the matched offer's own row, and a refusal does not echo the asked one";
+
+const SOLD_TEXT: &str = "stored in store.order_line_extras only after store::extra_offers::extras_for::judge admitted it for the matched offer: at most its text_max (1..=MAX_ENGRAVED_CHARS, checked when the offer is saved) letters, digits, spaces and simple punctuation, else the checkout is refused with a fixed word before anything is written. The column refuses over 100 characters. No log, event or refusal carries it, and storeapi::LineExtra leaves it out of Debug";
+
 const PRICES_CALL: &str = "store.companyPrices";
 const CODES_CALL: &str = "store.productsByCode";
 const QUOTE_CALL: &str = "store.quoteCompanyCart";
@@ -142,8 +146,8 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key(QUOTE_CALL, "lines.extras.key"), opaque(NO_EXTRAS)),
         (key(QUOTE_CALL, "lines.extras.text"), opaque(NO_EXTRAS)),
         (key(QUOTE_CALL, "lines.product_id"), opaque(LINES)),
-        (key(CHECKOUT_CALL, "lines.extras.key"), opaque(NO_EXTRAS)),
-        (key(CHECKOUT_CALL, "lines.extras.text"), opaque(NO_EXTRAS)),
+        (key(CHECKOUT_CALL, "lines.extras.key"), opaque(SOLD_EXTRA)),
+        (key(CHECKOUT_CALL, "lines.extras.text"), opaque(SOLD_TEXT)),
     ];
     rows.extend([ASK_CALL, REVISE_CALL].into_iter().flat_map(contents));
     rows
