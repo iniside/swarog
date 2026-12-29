@@ -5108,6 +5108,16 @@ fn shipping() -> Entry {
                         expect: "invalid SHIPPING_RETURN_DAYS",
                     },
                     policy_shipping_lockers::provider_case(),
+                    EnvCase {
+                        var: "SHIPPING_CARRIER_PROVIDER",
+                        bad_value: "pigeon",
+                        expect: "is not a known carrier",
+                    },
+                    EnvCase {
+                        var: "SHIPPING_FAKE_CARRIER_STEP_SECONDS",
+                        bad_value: "soon",
+                        expect: "invalid SHIPPING_FAKE_CARRIER_STEP_SECONDS",
+                    },
                 ])),
             ),
             (

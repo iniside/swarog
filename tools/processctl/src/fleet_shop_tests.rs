@@ -4,9 +4,9 @@ use accountsapi::DEV_GAME_CLIENT_ID;
 
 use crate::fleet_env::{
     COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV, COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV,
-    SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV,
-    WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV,
-    WISHES_SHOP_BASE_URL_ENV,
+    SHIPPING_CARRIER_PROVIDER_ENV, SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, SHIPPING_RETURN_DAYS_ENV,
+    SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV, WISHES_ALERT_DAYS_ENV,
+    WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     DEV_ALERTS_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, POINTS_PROVIDER_ENV,
@@ -206,6 +206,35 @@ fn the_return_days_reach_only_the_process_that_hosts_shipping() {
         for svc in game_backend_fleet_with_environment(&inputs(), flavor, &shell).services() {
             let want = want.filter(|_| svc.name == "shipping-svc");
             assert_eq!(svc.env.get(SHIPPING_RETURN_DAYS_ENV), want, "{flavor:?} {}", svc.name);
+        }
+    }
+}
+
+/// The pretended carrier moves parcels by itself in a local monolith and only by a click in the shipping-svc of the split
+/// `Proof` fleet; its monolith has none. A shell reaches the development fleets only.
+#[test]
+fn the_carrier_reaches_only_the_process_that_hosts_shipping() {
+    let keys = [SHIPPING_CARRIER_PROVIDER_ENV, SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV];
+    let shell = ambient(&keys);
+    let set = keys.map(|key| shell.value(key).map(str::to_owned));
+    let none = EnvironmentSnapshot::from_values([]);
+    let (dev, proof) = ([Some("fake".into()), None], [Some("fake".into()), Some("0".into())]);
+    for (flavor, environment, monolith, split) in [
+        (FleetFlavor::Development, &none, dev, [None, None]),
+        (FleetFlavor::Development, &shell, set.clone(), set),
+        (FleetFlavor::Proof, &none, [None, None], proof.clone()),
+        (FleetFlavor::Proof, &shell, [None, None], proof),
+    ] {
+        let of = |env: &BTreeMap<String, String>| keys.map(|key| env.get(key).cloned());
+        let spec = game_backend_monolith(&inputs(), flavor, environment);
+        assert_eq!(of(&spec.env), monolith, "{flavor:?} monolith");
+        for svc in game_backend_fleet_with_environment(&inputs(), flavor, environment).services() {
+            let want = if svc.name == "shipping-svc" {
+                split.clone()
+            } else {
+                [None, None]
+            };
+            assert_eq!(of(&svc.env), want, "{flavor:?} {}", svc.name);
         }
     }
 }

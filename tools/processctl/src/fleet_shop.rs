@@ -1,6 +1,6 @@
 //! The `ACCOUNTS_SHOP_*` settings a fleet gives accounts for the shop's session routes, which exist
 //! only where they are set, the shop's address that turns on the order mail of shipping, the alerts of wishes and the
-//! invitations of companies, and the source of parcel lockers.
+//! invitations of companies, the source of parcel lockers and the carrier.
 
 use std::collections::BTreeMap;
 
@@ -61,8 +61,18 @@ pub(crate) const PROOF_INVITATIONS_ENV: (&str, &str) =
 /// Where the shipping of every fleet has its parcel lockers from (`shipping::points::PROVIDER_ENV`): invented ones.
 pub(crate) const POINTS_PROVIDER_ENV: (&str, &str) = ("SHIPPING_POINTS_PROVIDER", "fake");
 
-/// Drops every shop key of accounts, shipping, wishes and companies and the alert, invitation and approval settings, by prefix, the days to ask for a return and the smallest
-/// total of an order with a promo code, so none from an operator's shell reaches a `Proof` fleet.
+/// The carrier a local monolith asks about its parcels: the pretended one, which moves them by itself.
+pub(crate) const DEV_CARRIER_ENV: (&str, &str) = (crate::fleet_env::SHIPPING_CARRIER_PROVIDER_ENV, "fake");
+
+/// The carrier of the split `Proof` shipping-svc: the pretended one, which moves a parcel only by a click, because a
+/// check there has an operator deliver an order by hand.
+pub(crate) const PROOF_CARRIER_ENV: [(&str, &str); 2] = [
+    DEV_CARRIER_ENV,
+    (crate::fleet_env::SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, "0"),
+];
+
+/// Drops every shop key of accounts, shipping, wishes and companies and the alert, invitation and approval settings, by prefix, the days to ask for a return, the
+/// two settings of the carrier and the smallest total of an order with a promo code, so none from an operator's shell reaches a `Proof` fleet.
 pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
     env.retain(|key, _| {
         !key.starts_with("ACCOUNTS_SHOP_")
@@ -73,6 +83,8 @@ pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
             && !key.starts_with("COMPANIES_INVITATION_")
             && !key.starts_with("COMPANIES_APPROVAL_")
             && key.as_str() != crate::fleet_env::SHIPPING_RETURN_DAYS_ENV
+            && key.as_str() != crate::fleet_env::SHIPPING_CARRIER_PROVIDER_ENV
+            && key.as_str() != crate::fleet_env::SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV
             && key.as_str() != crate::fleet_env::STORE_SMALLEST_PAYABLE_ENV
     });
 }

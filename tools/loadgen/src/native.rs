@@ -771,6 +771,11 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
         "SHIPPING_RETURN_DAYS",
         "the load run delivers no order, so none can be returned",
     ),
+    ("SHIPPING_CARRIER_PROVIDER", "the load run ships no order"),
+    (
+        "SHIPPING_FAKE_CARRIER_STEP_SECONDS",
+        "read only with SHIPPING_CARRIER_PROVIDER",
+    ),
     ("WISHES_SHOP_BASE_URL", "the load run asks for no product alert"),
     ("WISHES_ALERT_READ_SECONDS", "read only with WISHES_SHOP_BASE_URL"),
     ("WISHES_ALERT_DAYS", "the load run asks for no product alert"),

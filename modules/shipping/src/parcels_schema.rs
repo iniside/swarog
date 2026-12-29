@@ -51,17 +51,19 @@ CREATE TABLE IF NOT EXISTS shipping.parcel_events (
 );
 
 -- Gives a shipped order with a number its parcel and answers the parcel's id; NULL when it gets none: not shipped,
--- no number, the whole payment given back, or a deleted user. A parcel of another number is replaced in any case. The
--- caller holds the user's lock and the shipment.
+-- no number (white space, as Rust's `trim` knows it, is none), the whole payment given back, or a deleted user. A
+-- parcel of another number is replaced in any case. The caller holds the user's lock and the shipment.
 CREATE OR REPLACE FUNCTION shipping.make_parcel(p_order text, p_carrier text) RETURNS text
 LANGUAGE plpgsql VOLATILE AS $fn$
 DECLARE
+	v_white    CONSTANT text := U&' \0009\000a\000b\000c\000d\0085\00a0\1680\2000\2001\2002\2003\2004\2005'
+		|| U&'\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000';
 	v_tracking text;
 	v_wanted   boolean;
 	v_id       text;
 BEGIN
 	SELECT s.tracking,
-	       s.status = 'shipped' AND btrim(s.tracking) <> ''
+	       s.status = 'shipped' AND btrim(s.tracking, v_white) <> ''
 	       AND NOT EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = s.user_id)
 	       AND NOT EXISTS (SELECT 1 FROM shipping.order_facts f WHERE f.order_id = p_order AND f.refunded_at IS NOT NULL)
 	  INTO v_tracking, v_wanted FROM shipping.shipments s WHERE s.order_id = p_order;

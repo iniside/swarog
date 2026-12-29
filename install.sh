@@ -69,6 +69,9 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
       delivery a customer can ask for a return.
   - SHIPPING_POINTS_PROVIDER=fake   on the process hosting shipping (optional, unset = no parcel lockers): where
       parcel lockers come from. fake has invented ones, for trying the shop out only.
+  - SHIPPING_CARRIER_PROVIDER=fake   on the process hosting shipping (optional, unset = no parcel is followed): the
+      carrier asked about parcels. fake is a pretended one, for trying the shop out only: it marks real orders as
+      delivered. SHIPPING_FAKE_CARRIER_STEP_SECONDS (optional, unset = 30) is the time between two steps of a parcel, 0 = none by itself.
   - WISHES_SHOP_BASE_URL=https://<your-shop>/   on the process hosting wishes (optional): the shop's public
       address. Set, customers can ask for a mail when a product is available again or its price drops; unset, they cannot.
       WISHES_ALERT_READ_SECONDS (optional, unset = 300) is the time between two reads of a product somebody

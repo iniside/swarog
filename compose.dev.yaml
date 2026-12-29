@@ -39,6 +39,8 @@ services:
       - MAIL_FROM=dev@localhost
       - ERP_PROVIDER=fake
       - SHIPPING_POINTS_PROVIDER=fake
+      - SHIPPING_CARRIER_PROVIDER=fake
+      - SHIPPING_FAKE_CARRIER_STEP_SECONDS
       - STORE_RETURN_ORIGINS=http://127.0.0.1:8080,http://localhost:8080
       - SHIPPING_SHOP_BASE_URL=http://localhost:${SWAROG_HTTP_PORT:-8080}/kovan/
       - WISHES_SHOP_BASE_URL=http://localhost:${SWAROG_HTTP_PORT:-8080}/kovan/

@@ -7,9 +7,18 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use sqlx::PgPool;
 use url::Url;
 
+use crate::carrier_fake::FakeCarrier;
 use crate::points::Share;
+use crate::service::env_text;
+
+pub(crate) const PROVIDER_ENV: &str = "SHIPPING_CARRIER_PROVIDER";
+const FAKE_PROVIDER: &str = "fake";
+pub(crate) const FAKE_STEP_ENV: &str = "SHIPPING_FAKE_CARRIER_STEP_SECONDS";
+pub(crate) const DEFAULT_FAKE_STEP: u32 = 30;
+pub(crate) const MAX_FAKE_STEP: u32 = 24 * 60 * 60;
 
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 const CALLS_AT_ONCE: usize = 8;
@@ -115,15 +124,48 @@ pub(crate) trait CarrierProvider: Send + Sync {
 pub(crate) struct Carrier {
     provider: Option<Arc<dyn CarrierProvider>>,
     share: Share,
+    fake: Option<Arc<FakeCarrier>>,
 }
 
 impl Carrier {
+    pub(crate) fn from_env(pool: &PgPool) -> anyhow::Result<Carrier> {
+        Carrier::named(&env_text(PROVIDER_ENV)?, &env_text(FAKE_STEP_ENV)?, pool)
+    }
+
+    /// The carrier that the two settings name. The second is checked also when it is not used.
+    pub(crate) fn named(provider: &str, fake_step: &str, pool: &PgPool) -> anyhow::Result<Carrier> {
+        let fake_step = parse_fake_step(fake_step)?;
+        match provider.trim() {
+            "" => Ok(Carrier::new(None)),
+            FAKE_PROVIDER => {
+                tracing::warn!(
+                    "shipping: {PROVIDER_ENV}={FAKE_PROVIDER}: the carrier is pretended and marks real orders as delivered"
+                );
+                let fake = Arc::new(FakeCarrier::new(pool.clone(), fake_step));
+                Ok(Carrier {
+                    fake: Some(fake.clone()),
+                    ..Carrier::new(Some(fake))
+                })
+            }
+            other => anyhow::bail!("{PROVIDER_ENV}={other:?} is not a known carrier (one of: {FAKE_PROVIDER})"),
+        }
+    }
+
+    /// The pretended carrier while it is the one set, for the clicks of an operator.
+    pub(crate) fn fake(&self) -> Option<&FakeCarrier> {
+        self.fake.as_deref()
+    }
+
     pub(crate) fn new(provider: Option<Arc<dyn CarrierProvider>>) -> Carrier {
         Carrier::with_share(provider, Share::new(CALLS_AT_ONCE, ANSWER_LIMIT))
     }
 
     pub(crate) fn with_share(provider: Option<Arc<dyn CarrierProvider>>, share: Share) -> Carrier {
-        Carrier { provider, share }
+        Carrier {
+            provider,
+            share,
+            fake: None,
+        }
     }
 
     /// `None` when no provider is set: then no parcel is made.
@@ -142,6 +184,15 @@ impl Carrier {
             Ok(Err(e)) => Err(shown(&format!("{e:#}"))),
             Err(_) => Err("the carrier did not answer in time".into()),
         }
+    }
+}
+
+fn parse_fake_step(raw: &str) -> anyhow::Result<u32> {
+    match raw.trim() {
+        "" => Ok(DEFAULT_FAKE_STEP),
+        raw => raw.parse().ok().filter(|n| *n <= MAX_FAKE_STEP).ok_or_else(|| {
+            anyhow::anyhow!("invalid {FAKE_STEP_ENV} {raw:?}: must be a whole number from 0 to {MAX_FAKE_STEP}")
+        }),
     }
 }
 

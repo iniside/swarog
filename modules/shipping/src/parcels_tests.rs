@@ -38,7 +38,7 @@ fn with_carrier(k: &Kit) -> Service {
     svc
 }
 
-async fn ship(svc: &Service, id: &str, tracking: &str) {
+pub(crate) async fn ship(svc: &Service, id: &str, tracking: &str) {
     let (id, tracking) = (id.to_owned(), tracking.to_owned());
     svc.record_status(id, ShipmentStatus::Shipped, tracking, SOURCE_ADMIN.into(), uuid())
         .await
@@ -53,7 +53,7 @@ async fn shipped(k: &Kit, svc: &Service, owner: &Identity) -> (String, ClaimedPa
     (id, parcel)
 }
 
-async fn lease(pool: &PgPool, order_id: &str) -> ClaimedParcel {
+pub(crate) async fn lease(pool: &PgPool, order_id: &str) -> ClaimedParcel {
     let (id, tracking, attempts, generation) = sqlx::query_as(
         "UPDATE shipping.parcels SET attempts = attempts + 1, generation = generation + 1, \
                 next_ask_at = now() + interval '1 minute' \
@@ -94,7 +94,7 @@ fn answer(events: Vec<ParcelEvent>) -> Answer {
     }
 }
 
-async fn store(pool: &PgPool, parcel: &ClaimedParcel, answer: Answer) -> Stored {
+pub(crate) async fn store(pool: &PgPool, parcel: &ClaimedParcel, answer: Answer) -> Stored {
     let mut tx = pool.begin().await.unwrap();
     let stored = store_answer(&mut tx, parcel, answer).await.unwrap();
     tx.commit().await.unwrap();
@@ -118,7 +118,7 @@ async fn keys(pool: &PgPool, parcel: &ClaimedParcel) -> Vec<String> {
 }
 
 /// Whether the carrier is still asked about the parcel.
-async fn asked(pool: &PgPool, parcel: &ClaimedParcel) -> bool {
+pub(crate) async fn asked(pool: &PgPool, parcel: &ClaimedParcel) -> bool {
     sqlx::query_scalar("SELECT next_ask_at IS NOT NULL FROM shipping.parcels WHERE id = $1")
         .bind(&parcel.id)
         .fetch_one(pool)
@@ -142,6 +142,13 @@ async fn a_shipped_order_with_a_number_has_one_current_parcel() {
     let svc = with_carrier(&k);
     let id = shipment(&k, &user()).await;
     ship(&svc, &id, "").await;
+    assert_eq!(parcels(&pool, &id).await, []);
+    // Every character that `trim` takes off, so that a number of them alone is none.
+    let white: String = (0..=u32::from(char::MAX))
+        .filter_map(char::from_u32)
+        .filter(|c| c.is_whitespace())
+        .collect();
+    ship(&svc, &id, &white).await;
     assert_eq!(parcels(&pool, &id).await, []);
     ship(&svc, &id, "A").await;
     assert_eq!(parcels(&pool, &id).await, [("A".into(), true)]);

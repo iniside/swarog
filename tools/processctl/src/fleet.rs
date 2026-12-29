@@ -9,13 +9,15 @@ use thiserror::Error;
 use crate::fleet_env::{
     ACCOUNTS_OVERRIDEABLE_ENV, BUILD_ENV_ALLOWLIST, COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV,
     COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV, MAIL_OVERRIDEABLE_ENV,
-    MONOLITH_OVERRIDEABLE_ENV, SERVICE_ENV_ALLOWLIST, SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV,
+    MONOLITH_OVERRIDEABLE_ENV, SERVICE_ENV_ALLOWLIST, SHIPPING_CARRIER_PROVIDER_ENV,
+    SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV,
     SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV, WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV,
     WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
-    clear_shop_env, DEV_ALERTS_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, POINTS_PROVIDER_ENV,
-    PROOF_ALERTS_ENV, PROOF_INVITATIONS_ENV, PROOF_ORDER_MAIL_ENV, PROOF_SHOP_SESSION_ENV,
+    clear_shop_env, DEV_ALERTS_ENV, DEV_CARRIER_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV,
+    POINTS_PROVIDER_ENV, PROOF_ALERTS_ENV, PROOF_CARRIER_ENV, PROOF_INVITATIONS_ENV, PROOF_ORDER_MAIL_ENV,
+    PROOF_SHOP_SESSION_ENV,
 };
 
 /// The prefix of every google key accounts reads (`accountsapi::GOOGLE_ENV_KEYS`). Both
@@ -1136,6 +1138,8 @@ pub fn game_backend_fleet_with_environment(
         SHIPPING_SHOP_BASE_URL_ENV,
         SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
         SHIPPING_RETURN_DAYS_ENV,
+        SHIPPING_CARRIER_PROVIDER_ENV,
+        SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV,
     ];
     wishes.overrideable_env = &[
         WISHES_SHOP_BASE_URL_ENV,
@@ -1228,8 +1232,9 @@ pub fn game_backend_fleet_with_environment(
         clear_shop_env(&mut accounts.env);
         clear_shop_env(&mut store.env);
         clear_shop_env(&mut shipping.env);
-        let (key, value) = PROOF_ORDER_MAIL_ENV;
-        shipping.env.insert(key.into(), value.into());
+        for (key, value) in [PROOF_ORDER_MAIL_ENV].into_iter().chain(PROOF_CARRIER_ENV) {
+            shipping.env.insert(key.into(), value.into());
+        }
         clear_shop_env(&mut wishes.env);
         let (key, value) = PROOF_ALERTS_ENV;
         wishes.env.insert(key.into(), value.into());
@@ -1378,11 +1383,12 @@ pub fn game_backend_monolith(
         env.insert(key.into(), value);
     }
     if flavor == FleetFlavor::Development {
-        for (key, value) in
-            DEV_SHOP_SESSION_ENV
-                .into_iter()
-                .chain([DEV_ORDER_MAIL_ENV, DEV_ALERTS_ENV, DEV_INVITATIONS_ENV])
-        {
+        for (key, value) in DEV_SHOP_SESSION_ENV.into_iter().chain([
+            DEV_ORDER_MAIL_ENV,
+            DEV_ALERTS_ENV,
+            DEV_INVITATIONS_ENV,
+            DEV_CARRIER_ENV,
+        ]) {
             env.insert(key.into(), value.into());
         }
     }

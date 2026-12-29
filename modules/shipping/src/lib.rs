@@ -19,7 +19,7 @@
 //! delivery method is a locker takes the locker's address (`order_lockers`) and keeps it once it is paid or `address_for`
 //! gave it to the ERP (`handed_lockers`); both rows go with the address (`order_locker`).
 //! A shipped order with a number gets a parcel (`parcels`) in the transaction that records either, while a carrier is set
-//! (`carrier`); no setting names one yet.
+//! (`carrier`). `SHIPPING_CARRIER_PROVIDER` names it, none when it is unset; `fake` is a pretended one (`carrier_fake`).
 //! A customer's choice about an order with a problem passes here to `storeapi::OrderProblems` unless the parcel was sent.
 
 mod address;
@@ -27,6 +27,7 @@ mod address_book;
 mod admin;
 mod capabilities;
 mod carrier;
+mod carrier_fake;
 pub mod conformance;
 mod fulfil;
 mod mail_job;
@@ -208,6 +209,7 @@ impl Module for ShippingModule {
         let mut svc = Service::new(pool, ctx.bus().clone());
         svc.return_days = returns::return_days_from_env()?;
         svc.points = points::Points::from_env()?;
+        svc.carrier = carrier::Carrier::from_env(&svc.pool)?;
         let svc = Arc::new(svc);
         if let Some(settings) = order_mail::OrderMail::from_env()? {
             let _ = svc.order_mail.set(settings);
@@ -233,6 +235,7 @@ impl Module for ShippingModule {
             .sql(return_notice::RETURN_NOTICE_DDL)
             .sql(short_mail::SHORT_MAIL_DDL)
             .sql(parcels_schema::PARCELS_DDL)
+            .sql(carrier_fake::FAKE_CARRIER_DDL)
             .index(
                 "shipping.shipments_user_created_idx",
                 "CREATE INDEX shipments_user_created_idx ON shipping.shipments (user_id, created_at DESC, order_id DESC)",

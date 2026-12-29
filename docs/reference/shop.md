@@ -927,6 +927,22 @@ up itself and keeps the locker's own address, with the code first in the second 
 - **Upgrade.** No page may send `locker_code` before every gateway and shipping process runs this version: an older one drops it. An older shipping
   process also reads the address for the ERP without the mark. `shipping.setAddress` reads `Orders::find_order`; with a store too old for it the answer is 503.
 
+### The carrier of a parcel
+
+`SHIPPING_CARRIER_PROVIDER` names the carrier `shipping` asks about a shipped order's tracking number (`modules/shipping/src/carrier.rs`). While it is
+set, an order gets a parcel (`shipping.parcels`) when it is shipped with a number or its number is corrected; white space alone is no number. Unset, no
+order gets one. No process asks the carrier yet: the worker comes with the next step of the plan (`docs/plans/2026-12-29-0040-parcel-tracking-plan.md`).
+
+`fake` is a pretended carrier, "Test Express" (`modules/shipping/src/carrier_fake.rs`), and logs a warning at start. **It marks real orders as delivered**, so it is
+for trying the shop out only. It takes any number and keeps the way of each parcel in `shipping.fake_carrier_parcels`:
+
+- **The way.** Registered, accepted (Poznań), in transit (Stryków, then the town of the address), out for delivery, delivered; to a locker, ready to collect
+  comes before delivered.
+- **The time.** One step every `SHIPPING_FAKE_CARRIER_STEP_SECONDS`; steps nobody asked about are made up for, each at its time. The estimate is when the last
+  one comes. At 0 only a click moves a parcel, and there is no estimate.
+- **Clicks** (`FakeCarrier::click`; the admin has no buttons for them yet). One step; a failed attempt, while the parcel is out for delivery and at most three
+  times; back to the sender, once the carrier has it. A click makes the parcel due at once and drops an answer that is on its way.
+
 ### The order's email
 
 - **No page may send an email with an address before every gateway and shipping process runs the release that added it.** An older
@@ -1233,6 +1249,8 @@ a boot, in this order:
 | `SHIPPING_SHOP_MAILS_PER_HOUR` | shipping | 100 | How many mails about orders and returns the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
 | `SHIPPING_RETURN_DAYS` | shipping | 30 | How many days after the delivery a customer can ask for a return, a whole number from 1 to 365. Another value fails startup. |
 | `SHIPPING_POINTS_PROVIDER` | shipping | none | Where parcel lockers come from (**Parcel lockers**). `fake` has invented ones and logs a warning at start; unset or empty there are none. Another value fails startup. |
+| `SHIPPING_CARRIER_PROVIDER` | shipping | none | The carrier asked about parcels (**The carrier of a parcel**). `fake` is a pretended one, logs a warning at start and marks real orders as delivered; unset or empty no parcel is followed. Another value fails startup. |
+| `SHIPPING_FAKE_CARRIER_STEP_SECONDS` | shipping | 30 | The seconds between two steps of a parcel of the pretended carrier, a whole number from 0 to 86400; at 0 a parcel moves only by a click. Another value fails startup, also without that carrier. |
 | `WISHES_SHOP_BASE_URL` | wishes | empty | The shop's public address for the links in the alert mails, by the rule of `SHIPPING_SHOP_BASE_URL` (`shared/shop-address`). Another value fails startup. Unset, no alert can be asked for (**Product alerts**). |
 | `WISHES_ALERT_READ_SECONDS` | wishes | 300 | The seconds between two reads of a product with a waiting alert, a whole number from 1 to 86400; a pass runs every 5 seconds, so less than that is no faster. Another value fails startup. |
 | `WISHES_ALERT_DAYS` | wishes | 365 | After how many days an open alert ends, a whole number from 1 to 3650. Another value fails startup. |
@@ -1472,6 +1490,8 @@ its picture's bytes, a filtered and a text listing, and a price cut shown as a r
 (`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
 empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`). It also
 sets `SHIPPING_SHOP_BASE_URL`, `WISHES_SHOP_BASE_URL` and `COMPANIES_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address. Every fleet sets `SHIPPING_POINTS_PROVIDER=fake`.
+`devctl up monolith` sets `SHIPPING_CARRIER_PROVIDER=fake`; the split proof fleet sets it with `SHIPPING_FAKE_CARRIER_STEP_SECONDS=0`, so that a parcel moves
+there only by a click, and the proof monolith has no carrier.
 
 The live Odoo check passed on 2026-12-21 (local Odoo 19 demo, server run directly with `ERP_PROVIDER=odoo`): a
 product with a price-included 23 % tax at 123.00 PLN, paid 123.00, gave a sales order line with `price_subtotal`

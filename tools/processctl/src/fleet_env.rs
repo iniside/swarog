@@ -98,6 +98,10 @@ pub(crate) const COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV: &str = "COMPANIES_APPROV
 pub(crate) const SHIPPING_SHOP_MAILS_PER_HOUR_ENV: &str = "SHIPPING_SHOP_MAILS_PER_HOUR";
 /// How many days after the delivery a customer can ask for a return.
 pub(crate) const SHIPPING_RETURN_DAYS_ENV: &str = "SHIPPING_RETURN_DAYS";
+/// The carrier that shipping asks about parcels (`shipping::carrier::PROVIDER_ENV`).
+pub(crate) const SHIPPING_CARRIER_PROVIDER_ENV: &str = "SHIPPING_CARRIER_PROVIDER";
+/// The seconds between two steps of a parcel of the pretended carrier, 0 for only by a click.
+pub(crate) const SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV: &str = "SHIPPING_FAKE_CARRIER_STEP_SECONDS";
 /// The smallest total of an order with a promo code.
 pub(crate) const STORE_SMALLEST_PAYABLE_ENV: &str = "STORE_SMALLEST_PAYABLE";
 /// The seconds between two reads of a product somebody waits for.
@@ -130,7 +134,7 @@ pub(crate) const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
 /// other than mail's — one process hosts accounts, so the provider keys are read from
 /// the same env map. [`MONOLITH_OVERRIDEABLE_ENV`] appends [`MAIL_OVERRIDEABLE_ENV`] to
 /// this at compile time, so the mail keys themselves are written out exactly once.
-const MONOLITH_BASE_ENV: &[&str; 45] = &[
+const MONOLITH_BASE_ENV: &[&str; 47] = &[
     "APIKEYS_DEV_SEED",
     "ACCOUNTS_DEV_SEED",
     "ACCOUNTS_OPEN_REGISTRATION",
@@ -168,6 +172,8 @@ const MONOLITH_BASE_ENV: &[&str; 45] = &[
     SHIPPING_SHOP_BASE_URL_ENV,
     SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
     SHIPPING_RETURN_DAYS_ENV,
+    SHIPPING_CARRIER_PROVIDER_ENV,
+    SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV,
     WISHES_SHOP_BASE_URL_ENV,
     WISHES_ALERT_READ_SECONDS_ENV,
     WISHES_ALERT_DAYS_ENV,
@@ -181,25 +187,25 @@ const MONOLITH_BASE_ENV: &[&str; 45] = &[
     "SHOP_APP_API_KEY",
 ];
 
-/// Concatenates [`MONOLITH_BASE_ENV`] (45 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
+/// Concatenates [`MONOLITH_BASE_ENV`] (47 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
 /// at compile time into [`MONOLITH_OVERRIDEABLE_ENV_ARR`] — const generics cannot
 /// express `N + M` as an array length on stable Rust (no `generic_const_exprs`), so this
 /// is monomorphic to the two callers' concrete sizes rather than generic; a length
 /// mismatch at either input is a compile error here, never a silent truncation.
-const fn concat_env_45_10(a: &[&'static str; 45], b: &[&'static str; 10]) -> [&'static str; 55] {
-    let mut out = [""; 55];
+const fn concat_env_47_10(a: &[&'static str; 47], b: &[&'static str; 10]) -> [&'static str; 57] {
+    let mut out = [""; 57];
     let mut i = 0;
-    while i < 45 {
+    while i < 47 {
         out[i] = a[i];
         i += 1;
     }
     let mut j = 0;
     while j < 10 {
-        out[45 + j] = b[j];
+        out[47 + j] = b[j];
         j += 1;
     }
     out
 }
 
-const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 55] = concat_env_45_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
+const MONOLITH_OVERRIDEABLE_ENV_ARR: [&str; 57] = concat_env_47_10(MONOLITH_BASE_ENV, MAIL_OVERRIDEABLE_ENV);
 pub(crate) const MONOLITH_OVERRIDEABLE_ENV: &[&str] = &MONOLITH_OVERRIDEABLE_ENV_ARR;
