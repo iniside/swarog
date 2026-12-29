@@ -8,10 +8,12 @@ shippingapi::shipping_shipments_meta!(rpc_macro::generate_glue);
 shippingapi::shipping_delivery_meta!(rpc_macro::generate_glue);
 
 /// The client-registration closures for a process where `shipping` lives in a PEER process,
-/// consumed by [`remote::Stub`]: `Shipments` is the wire capability a shipping consumer
-/// requires, provided under its trait's canonical registry key. Wire-only, so no route bindings.
+/// consumed by [`remote::Stub`]: `Shipments` and `Delivery` are the capabilities a shipping consumer
+/// requires, each provided under its trait's canonical registry key. No route bindings: the gateway learns those of
+/// `Delivery` from `shipping` itself.
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
-    vec![Box::new(|ctx, caller| {
-        shipments_rpc::provide_remote(ctx.registry(), caller)
-    })]
+    vec![
+        Box::new(|ctx, caller| shipments_rpc::provide_remote(ctx.registry(), caller)),
+        Box::new(|ctx, caller| delivery_rpc::provide_remote(ctx.registry(), caller)),
+    ]
 }

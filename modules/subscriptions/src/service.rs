@@ -1,4 +1,4 @@
-//! What a visitor is told of the offers, and the questions to `store` and `payments` behind it.
+//! What a visitor is told of the offers, and the other modules asked for that and for a start (`starting`).
 //!
 //! An answer that does not come is an error, never "no offer": nothing is remembered of it and the next question asks
 //! again.
@@ -8,11 +8,13 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use accountsapi::Contacts;
 use async_trait::async_trait;
 use opsapi::Error;
-use paymentsapi::Providers;
+use paymentsapi::{Providers, SavedMethods, Schedules};
+use shippingapi::Delivery;
 use sqlx::PgPool;
-use storeapi::{ProductCheck, ProductKind, Storefront, MAX_CART_LINES};
+use storeapi::{ProductCheck, ProductKind, RecurringOrders, Storefront, MAX_CART_LINES};
 use subscriptionsapi::{Offer, Offers, MAX_ASKED_PRODUCTS};
 
 use crate::offers::{active_offers, StoredOffer};
@@ -28,7 +30,18 @@ pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) start_open: bool,
     pub(crate) storefront: OnceLock<Arc<dyn Storefront>>,
+    pub(crate) recurring: OnceLock<Arc<dyn RecurringOrders>>,
     pub(crate) providers: OnceLock<Arc<dyn Providers>>,
+    pub(crate) saved_methods: OnceLock<Arc<dyn SavedMethods>>,
+    pub(crate) schedules: OnceLock<Arc<dyn Schedules>>,
+    pub(crate) contacts: OnceLock<Arc<dyn Contacts>>,
+    pub(crate) delivery: OnceLock<Arc<dyn Delivery>>,
+}
+
+/// What another module serves, once `init` has wired it.
+pub(crate) fn wired<'a, T: ?Sized>(peer: &'a OnceLock<Arc<T>>, name: &str) -> Result<&'a Arc<T>, Error> {
+    peer.get()
+        .ok_or_else(|| Error::internal(format!("subscriptions: {name} is not wired")))
 }
 
 impl Service {
@@ -37,23 +50,22 @@ impl Service {
             pool,
             start_open,
             storefront: OnceLock::new(),
+            recurring: OnceLock::new(),
             providers: OnceLock::new(),
+            saved_methods: OnceLock::new(),
+            schedules: OnceLock::new(),
+            contacts: OnceLock::new(),
+            delivery: OnceLock::new(),
         }
     }
 
     pub(crate) fn storefront(&self) -> Result<&Arc<dyn Storefront>, Error> {
-        self.storefront
-            .get()
-            .ok_or_else(|| Error::internal("subscriptions: the storefront is not wired"))
+        wired(&self.storefront, "store")
     }
 
     /// Whether a payment provider is armed.
     pub(crate) async fn armed(&self, within: Duration) -> Result<bool, Error> {
-        let asked = async {
-            let providers = self.providers.get();
-            let providers = providers.ok_or_else(|| Error::internal("subscriptions: payments is not wired"))?;
-            providers.provider_status().await
-        };
+        let asked = async { wired(&self.providers, "payments")?.provider_status().await };
         Ok(answer("payments", within, asked).await?.armed)
     }
 

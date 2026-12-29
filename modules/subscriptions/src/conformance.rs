@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use controlplane::{InvokeCall, Provider};
-use opsapi::{Error, Status};
+use opsapi::{Error, Identity, Status};
 use paymentsapi::{ProviderStatus, Providers};
+use subscriptionsapi::{NewSubscription, Subscribing};
 
 use crate::admin::{SubscriptionsAdmin, FIELD_DISCOUNT, SET_OFFER};
 use crate::service::{Service, ASK_TIMEOUT, START_OPEN};
@@ -65,4 +66,24 @@ pub async fn conformance_payments_outage() -> Result<(), Error> {
     let svc = service();
     let _ = svc.providers.set(Arc::new(UnavailableProviders) as Arc<dyn Providers>);
     svc.armed(ASK_TIMEOUT).await.map(|_| ())
+}
+
+/// Whether a start under a key of `len` bytes is refused as invalid. At the cap it is refused as not open.
+#[doc(hidden)]
+pub fn conformance_start_key_rejected(len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let asked = async {
+        let wish = NewSubscription {
+            quantity: 1,
+            language: "en".into(),
+            ..Default::default()
+        };
+        service()
+            .start_subscription(Identity::user("a-person"), "k".repeat(len), wish)
+            .await
+    };
+    matches!(rt.block_on(asked), Err(e) if e.status == Status::Invalid)
 }

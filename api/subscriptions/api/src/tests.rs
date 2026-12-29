@@ -18,6 +18,25 @@ fn the_offers_are_a_replayed_read_anybody_may_make() {
 }
 
 #[test]
+fn only_the_text_is_told_without_a_sign_in_and_every_call_can_be_repeated() {
+    let ops = subscribing_rpc::describe().ops;
+    let mut shown: Vec<_> = ops
+        .iter()
+        .map(|op| (op.verb.as_str(), op.path.as_str(), op.auth))
+        .collect();
+    shown.sort_by_key(|(_, path, _)| *path);
+    let expected = [
+        ("POST", "/subscriptions", AuthReq::User),
+        ("GET", "/subscriptions/consents/{language}", AuthReq::None),
+        ("POST", "/subscriptions/price", AuthReq::User),
+    ];
+    assert_eq!(shown, expected);
+    for op in subscribing_rpc::wire_ops() {
+        assert_eq!(op.retry_mode, RetryMode::OnceAfterReconnect, "{}", op.method);
+    }
+}
+
+#[test]
 fn an_offer_has_these_names_on_the_wire() {
     let offer = Offer {
         product_id: "p".into(),

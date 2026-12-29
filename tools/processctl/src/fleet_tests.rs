@@ -497,7 +497,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
             8113,
             Some(9030),
             None,
-            vec!["store-svc", "payments-svc"],
+            vec!["store-svc", "payments-svc", "shipping-svc", "accounts-svc"],
         ),
         ("loyalty-svc", "loyalty-svc", 8114, Some(9031), None, vec![]),
         (

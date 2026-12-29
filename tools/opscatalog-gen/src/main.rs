@@ -282,6 +282,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             subscriptionsapi::offers_rpc::describe(),
         ),
         (
+            "subscriptionsapi::subscribing_rpc",
+            subscriptionsapi::subscribing_rpc::route_bindings(),
+            subscriptionsapi::subscribing_rpc::describe(),
+        ),
+        (
             "loyaltyapi::points_rpc",
             loyaltyapi::points_rpc::route_bindings(),
             loyaltyapi::points_rpc::describe(),

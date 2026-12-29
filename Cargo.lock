@@ -1509,6 +1509,7 @@ dependencies = [
  "store",
  "storeapi",
  "subscriptions",
+ "subscriptionsapi",
  "syn 2.0.118",
  "tokio",
  "tracker",
@@ -7368,6 +7369,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 name = "subscriptions"
 version = "0.1.0"
 dependencies = [
+ "accountsapi",
  "accountsevents",
  "anyhow",
  "async-trait",
@@ -7378,6 +7380,9 @@ dependencies = [
  "lifecycle",
  "opsapi",
  "paymentsapi",
+ "serde",
+ "serde_json",
+ "shippingapi",
  "sqlx",
  "storeapi",
  "subscriptionsapi",
@@ -7392,6 +7397,7 @@ name = "subscriptions-svc"
 version = "0.1.0"
 dependencies = [
  "accountsevents",
+ "accountsrpc",
  "anyhow",
  "app",
  "async-trait",
@@ -7407,6 +7413,7 @@ dependencies = [
  "paymentsrpc",
  "remote",
  "reqwest",
+ "shippingrpc",
  "sqlx",
  "storeapi",
  "storerpc",

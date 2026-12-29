@@ -10,9 +10,13 @@
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`subscriptions.lock_user`).
 //!   A writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
+//!
+//! The subscriptions and their periods are in `subscriptions_schema`.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
+
+use crate::subscriptions_schema;
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS subscriptions;
@@ -47,5 +51,5 @@ $$;
 "#;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
-    Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL)
+    subscriptions_schema::with_tables(Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL))
 }

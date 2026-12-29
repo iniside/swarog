@@ -18,6 +18,8 @@ remote = { workspace = true }
 subscriptions = { workspace = true }
 storerpc = { workspace = true }
 paymentsrpc = { workspace = true }
+shippingrpc = { workspace = true }
+accountsrpc = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
 anyhow = { workspace = true }
 tracing = { workspace = true }

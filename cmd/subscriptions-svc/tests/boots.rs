@@ -1,6 +1,7 @@
 //! The real subscriptions-svc binary against an empty database of its own, started twice: it migrates, gets ready once it
-//! reaches the edges of its `store` and `payments`, answers over its own edge, as gateway-svc and admin-svc call it, and
-//! takes the deletion of an account from the log, one from before its first start too.
+//! reaches the edges of its `store`, `payments`, `shipping` and `accounts`, answers over its own edge, as gateway-svc and
+//! admin-svc call it, brings a start that was taken to its schedule in `payments`, and takes the deletion of an account
+//! from the log, one from before its first start too.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -11,15 +12,20 @@ use std::time::{Duration, Instant};
 use bus::AnyTx;
 use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
-use opsapi::{Caller, Status};
-use subscriptionsapi::{Offers, MAX_ASKED_PRODUCTS};
+use opsapi::{Caller, Identity, Status};
+use subscriptionsapi::{NewSubscription, Offers, Subscribing, MAX_ASKED_PRODUCTS, NOT_OPEN};
 
 #[path = "../../../modules/subscriptions/src/fake_shop.rs"]
 mod fake_shop;
 use fake_shop::FakeShop;
+#[allow(dead_code)]
+#[path = "../../../modules/subscriptions/src/fake_payments.rs"]
+mod fake_payments;
+use fake_payments::FakePayments;
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const CAT: &str = "00000000-0000-4000-8000-00000000000c";
 const PRODUCT: &str = "00000000-0000-4000-8000-000000000001";
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
 
@@ -63,6 +69,8 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, shop: SocketAddr, dsn: 
         .env("EDGE_CA_KEY", dir.join("ca.key"))
         .env("STORE_EDGE_ADDR", shop.to_string())
         .env("PAYMENTS_EDGE_ADDR", shop.to_string())
+        .env("SHIPPING_EDGE_ADDR", shop.to_string())
+        .env("ACCOUNTS_EDGE_ADDR", shop.to_string())
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -98,7 +106,7 @@ async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn subscriptions_svc_keeps_an_offer_tells_none_yet_and_marks_a_deleted_account() {
+async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_deleted_account() {
     let Some(shared) = testdb::test_pool().await else {
         return;
     };
@@ -136,7 +144,8 @@ async fn subscriptions_svc_keeps_an_offer_tells_none_yet_and_marks_a_deleted_acc
     // The first start finds a `store` and a `payments` that know no call yet, the second one those of today.
     for (gone, answers) in [(vec![ANN], false), (vec![ANN, BOB], true)] {
         let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
-        let peers = listen_as_peers(&ca, answers);
+        let payments = Arc::new(FakePayments::new(CAT, "card"));
+        let peers = listen_as_peers(&ca, answers.then(|| payments.clone()));
         let mut svc = spawn_svc(&dir, http_port, edge_port, peers.local_addr(), &dsn);
         wait_ready(&mut svc, http_port).await;
         let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
@@ -155,7 +164,24 @@ async fn subscriptions_svc_keeps_an_offer_tells_none_yet_and_marks_a_deleted_acc
         let too_many = vec![PRODUCT.to_owned(); MAX_ASKED_PRODUCTS + 1];
         let refused = offers.list_offers(too_many).await.unwrap_err();
         assert_eq!(refused.status, Status::Invalid);
+        let subscribing = ctx
+            .registry()
+            .try_require::<dyn Subscribing>(subscriptionsapi::subscribing_rpc::REGISTRY_KEY)
+            .expect("remote_factories provides the starting");
+        let start = subscribing.start_subscription(Identity::user(CAT), "key".into(), wish());
+        let refused = start.await.unwrap_err();
+        assert_eq!(refused.status, Status::Unavailable);
+        assert!(refused.msg.starts_with(NOT_OPEN), "{refused:?}");
         offer_the_product(caller, answers).await;
+        if answers {
+            wait_start(&pool, "active", &svc).await;
+            let kept = payments.kept.lock().unwrap().clone();
+            assert_eq!(kept.len(), 1, "{kept:?}");
+            assert_eq!((kept[0].user_id.as_str(), kept[0].first_period), (CAT, 2));
+        } else {
+            take_a_start(&pool).await;
+            wait_start(&pool, "starting, not answered", &svc).await;
+        }
         if gone.contains(&BOB) {
             delete_account(&pool, BOB).await;
         }
@@ -167,15 +193,69 @@ async fn subscriptions_svc_keeps_an_offer_tells_none_yet_and_marks_a_deleted_acc
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Both peers behind one edge; without `answers` they know none of the calls.
-fn listen_as_peers(ca: &edge::DevCA, answers: bool) -> edge::RunningServer {
+fn wish() -> NewSubscription {
+    NewSubscription {
+        product_id: PRODUCT.into(),
+        quantity: 1,
+        rhythm_months: 1,
+        language: "pl".into(),
+        ..Default::default()
+    }
+}
+
+/// A start as the module keeps it, for CAT: nobody can start one from outside yet.
+async fn take_a_start(pool: &sqlx::PgPool) {
+    sqlx::query(
+        "SELECT subscriptions.begin_subscription($1, 'key', jsonb_build_object('product_id', $2, 'quantity', 1, \
+         'rhythm_months', 1, 'delivery_method', 'courier', 'address_id', 'home', 'method_id', 'card'), 10, 3300, 'PLN', \
+         'pl', 'version', 'text', 'Europe/Warsaw', 3, 20, interval '0')",
+    )
+    .bind(CAT)
+    .bind(PRODUCT)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Waits until the job brought the start so far, asking again at once instead of after its pause.
+async fn wait_start(pool: &sqlx::PgPool, expected: &str, svc: &SvcProcess) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    loop {
+        let state: String = sqlx::query_scalar(
+            "SELECT state || CASE WHEN last_error IS NULL THEN '' ELSE ', not answered' END FROM subscriptions.subscriptions",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if state == expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the start is {state}; log:\n{}",
+            svc.log_text()
+        );
+        sqlx::query(
+            "UPDATE subscriptions.subscriptions SET schedule_ask_at = now(), schedule_asking_until = NULL \
+             WHERE state = 'starting' AND schedule_ask_at > now()",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// All peers behind one edge; without `payments` they know none of the calls.
+fn listen_as_peers(ca: &edge::DevCA, payments: Option<Arc<FakePayments>>) -> edge::RunningServer {
     let mut server = edge::Server::new();
-    if answers {
+    if let Some(payments) = payments {
         let shop = Arc::new(FakeShop::new());
         let product = (PRODUCT.to_owned(), "Oil".to_owned(), true);
         shop.products.lock().unwrap().push(product);
         storerpc::storefront_rpc::register_server(&mut server, shop.clone());
         paymentsrpc::providers_rpc::register_server(&mut server, shop);
+        paymentsrpc::schedules_rpc::register_server(&mut server, payments);
     }
     server
         .listen("127.0.0.1:0".parse().unwrap(), ca)

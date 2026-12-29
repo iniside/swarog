@@ -979,9 +979,16 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut companies.env, "ACCOUNTS", 9003);
     let mut payments = service("payments-svc", 8112, Some(9029), vec!["accounts-svc"]);
     peer(&mut payments.env, "ACCOUNTS", 9003);
-    let mut subscriptions = service("subscriptions-svc", 8113, Some(9030), vec!["store-svc", "payments-svc"]);
+    let mut subscriptions = service(
+        "subscriptions-svc",
+        8113,
+        Some(9030),
+        vec!["store-svc", "payments-svc", "shipping-svc", "accounts-svc"],
+    );
     peer(&mut subscriptions.env, "STORE", 9022);
     peer(&mut subscriptions.env, "PAYMENTS", 9029);
+    peer(&mut subscriptions.env, "SHIPPING", 9023);
+    peer(&mut subscriptions.env, "ACCOUNTS", 9003);
     let loyalty = service("loyalty-svc", 8114, Some(9031), vec![]);
     let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
     peer(&mut erp.env, "STORE", 9022);

@@ -67,6 +67,7 @@ wishes = { workspace = true }
 companies = { workspace = true }
 payments = { workspace = true }
 subscriptions = { workspace = true }
+subscriptionsapi = { workspace = true }
 loyalty = { workspace = true }
 loyaltyapi = { workspace = true }
 companiesapi = { workspace = true }
