@@ -3,12 +3,15 @@
 //!
 //! `Points` tells a person how they stand (`reading`), or that points are switched off. `earning` keeps
 //! the points of paid orders by what `settings` says, and `refunds` takes them back with the money. The operator changes
-//! the settings on a page of the admin (`admin`). `user.deleted` marks the account and clears its points (`purge`). The tables, and the rules each writer of them keeps, are described in
-//! `schema`.
+//! the settings on a page of the admin (`admin`), and reads and corrects a person's points on the user's page
+//! (`admin_person`, `corrections`). `user.deleted` marks the account and clears its points (`purge`). The tables, and the
+//! rules each writer of them keeps, are described in `schema`.
 
 mod admin;
+mod admin_person;
 #[doc(hidden)]
 pub mod conformance;
+mod corrections;
 mod earning;
 mod purge;
 mod reading;

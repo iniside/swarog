@@ -65,6 +65,19 @@ operator saw, and the page says who changed them last.
   resumed on the page Event plane.
 - The days should not be fewer than the return window of `shipping` (`SHIPPING_RETURN_DAYS`); the form says it and nothing compares them.
 
+## A person's points in the admin
+
+The tab Points of a user's page (`modules/loyalty/src/admin_person.rs`) shows the balance, the waiting points with their days, the
+level, and every movement in pages, with its order, reason and author. A deleted account is told apart from a person who never had
+points. Correct points adds or takes up to 1000000 points with a reason that must be given.
+
+- `loyalty.correct_points` (`modules/loyalty/src/schema.rs`) makes the correction under the account's lock: nothing for a deleted
+  account, once for one form, and only while the person has as many movements as the operator saw.
+- A correction can be used at once, may take the balance below zero, which the form says before, and does not count towards a level.
+  It is never changed; a wrong one is put right by another one.
+- It works also while points are switched off, since what was earned stays.
+- The person sees the correction in the history, without the reason and the author.
+
 ## The split
 
 The fleets of `tools/processctl` run `loyalty-svc` with HTTP on 8114 and its edge on 9031. gateway-svc reaches it at

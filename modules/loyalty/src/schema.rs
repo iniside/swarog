@@ -18,7 +18,9 @@
 //! - `movements`: the ledger. A row is only added, and deleted only with its account. `key` makes a movement happen
 //!   once. `kind` is an open list. `order_id` is set on the points of an order alone, and they wait and become usable
 //!   with it; a movement without one is usable at once. `level_at` is the time at which it counts towards a level, the
-//!   payment of its order, and is empty for what does not count: corrections and spending.
+//!   payment of its order, and is empty for what does not count: corrections and spending. `reason` and `made_by` are
+//!   set on corrections, for the operators alone. As a row is only added, the number of a person's movements tells
+//!   whether anything came since it was read; the highest `id` does not, for a lower one may be committed later.
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`loyalty.lock_user`).
 //!   A writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
@@ -124,6 +126,36 @@ LANGUAGE sql STABLE AS $$
 	SELECT COALESCE(sum(points), 0)::bigint FROM loyalty.movements
 	 WHERE user_id = p_user
 	   AND level_at > ((p_at AT TIME ZONE 'UTC') - interval '12 months') AT TIME ZONE 'UTC'
+$$;
+
+-- Adds a correction of the operator who saw p_seen movements of the person, once per key. Tells what came of it, and how
+-- many movements the person has then and which balance.
+CREATE OR REPLACE FUNCTION loyalty.correct_points(p_user text, p_key text, p_points bigint, p_reason text, p_by text,
+	p_seen bigint, OUT outcome text, OUT movements bigint, OUT balance bigint)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	earlier loyalty.movements;
+BEGIN
+	PERFORM loyalty.lock_user(p_user);
+	SELECT * INTO earlier FROM loyalty.movements m WHERE m.key = p_key;
+	IF EXISTS (SELECT 1 FROM loyalty.purged_users u WHERE u.user_id = p_user) THEN
+		outcome := 'deleted';
+	ELSIF earlier.id IS NOT NULL THEN
+		outcome := CASE WHEN (earlier.user_id, earlier.points, earlier.reason) = (p_user, p_points, p_reason)
+			THEN 'repeated' ELSE 'key_taken' END;
+	ELSIF (SELECT count(*) FROM loyalty.movements m WHERE m.user_id = p_user) <> p_seen THEN
+		outcome := 'changed';
+	ELSE
+		INSERT INTO loyalty.movements (key, user_id, kind, points, reason, made_by)
+		VALUES (p_key, p_user, 'correction', p_points, p_reason, p_by);
+		outcome := 'made';
+	END IF;
+	SELECT count(*), COALESCE(sum(m.points) FILTER (
+	           WHERE m.order_id IS NULL OR loyalty.is_usable(o.usable_from, now())), 0)::bigint
+	  INTO movements, balance
+	  FROM loyalty.movements m LEFT JOIN loyalty.orders o ON o.order_id = m.order_id
+	 WHERE m.user_id = p_user;
+END
 $$;
 "#;
 

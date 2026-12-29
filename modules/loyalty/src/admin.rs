@@ -1,5 +1,6 @@
-//! The Loyalty points page of the admin's Shop section: the settings, and the form that changes them. It opens also when
-//! the stored settings make no sense, and saving the form repairs them.
+//! The provider of the admin, and its page Loyalty points of the Shop section: the settings, and the form that changes
+//! them. The page opens also when the stored settings make no sense, and saving the form repairs them. The points of one
+//! person are in `admin_person`.
 
 use std::collections::BTreeMap;
 
@@ -14,6 +15,7 @@ use loyaltyapi::{Level, LevelName};
 use opsapi::Error;
 use sqlx::PgPool;
 
+use crate::admin_person::{self, CORRECT, MOVEMENTS, STANDING};
 use crate::reading::unavailable;
 use crate::settings::{self, Settings, Stored, MAX_DAYS, MAX_LEVELS, MAX_NAME_CHARS, MAX_RATE};
 
@@ -42,10 +44,10 @@ const REPAIR_SWITCHED_OFF: &str =
     "Save the settings switched off first: with the stored ones no paid order can be read.";
 
 pub(crate) struct LoyaltyAdmin {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
 }
 
-fn text(kind: CellKind, value: impl Into<String>) -> Cell {
+pub(crate) fn text(kind: CellKind, value: impl Into<String>) -> Cell {
     Cell {
         kind,
         value: value.into(),
@@ -58,7 +60,7 @@ fn text(kind: CellKind, value: impl Into<String>) -> Cell {
     }
 }
 
-fn badge(value: &str, tone: Option<Tone>) -> Cell {
+pub(crate) fn badge(value: &str, tone: Option<Tone>) -> Cell {
     Cell {
         tone,
         ..text(CellKind::Badge, value)
@@ -370,34 +372,40 @@ fn manifest() -> Manifest {
         pages: vec![PageDecl {
             id: PAGE.to_owned(),
             title: TITLE.to_owned(),
-            subtitle: "What customers earn for paid orders, when they can use it, and the levels.".to_owned(),
+            subtitle: "What customers earn for paid orders, when they can use them, and the levels.".to_owned(),
             head_actions: Vec::new(),
             tiles: Vec::new(),
             layout: Layout::Stack(vec![SETTINGS.to_owned(), LEVELS.to_owned()]),
             params: Vec::new(),
         }],
         entity_kinds: Vec::new(),
-        contributions: vec![
+        contributions: [
             contribution(SETTINGS, 0, "Settings"),
             contribution(LEVELS, 10, "Levels"),
+        ]
+        .into_iter()
+        .chain(admin_person::contributions())
+        .collect(),
+        actions: vec![
+            admin_person::action(),
+            ActionDecl {
+                id: CHANGE.to_owned(),
+                point: ActionPoint::PanelTool(SETTINGS.to_owned()),
+                label: "Change settings…".to_owned(),
+                icon: "edit".to_owned(),
+                order: 0,
+                danger: false,
+                multi: false,
+                min_role: Role::Operator,
+                then: Then::Form(form(&Settings::start(), 0)),
+                implemented: true,
+                emphasis: Emphasis::Default,
+                trailing_icon: false,
+                icon_only: false,
+                when_empty: false,
+                prepare: true,
+            },
         ],
-        actions: vec![ActionDecl {
-            id: CHANGE.to_owned(),
-            point: ActionPoint::PanelTool(SETTINGS.to_owned()),
-            label: "Change settings…".to_owned(),
-            icon: "edit".to_owned(),
-            order: 0,
-            danger: false,
-            multi: false,
-            min_role: Role::Operator,
-            then: Then::Form(form(&Settings::start(), 0)),
-            implemented: true,
-            emphasis: Emphasis::Default,
-            trailing_icon: false,
-            icon_only: false,
-            when_empty: false,
-            prepare: true,
-        }],
         search: Vec::new(),
         writes: true,
     }
@@ -410,6 +418,11 @@ impl Provider for LoyaltyAdmin {
     }
 
     async fn panel(&self, req: PanelQuery) -> Result<PanelBody, Error> {
+        match req.contribution.as_str() {
+            STANDING => return self.person_standing(&req).await,
+            MOVEMENTS => return self.person_movements(&req).await,
+            _ => {}
+        }
         let known = [SETTINGS, LEVELS].contains(&req.contribution.as_str());
         if !known {
             return Err(Error::not_found(format!(
@@ -444,6 +457,7 @@ impl Provider for LoyaltyAdmin {
         }
         match req.action.as_str() {
             CHANGE => self.save(&req).await,
+            CORRECT => self.correct(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         }
     }
@@ -454,6 +468,7 @@ impl Provider for LoyaltyAdmin {
                 let stored = self.stored().await?;
                 Ok(Then::Form(form(&stored.readable(), stored.version)))
             }
+            CORRECT => self.correction_form(req.entity.as_ref()).await,
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }
     }

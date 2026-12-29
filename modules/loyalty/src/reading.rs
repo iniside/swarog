@@ -8,7 +8,7 @@ use loyaltyapi::{
     MAX_CURSOR_BYTES, MAX_PAGE_LIMIT,
 };
 use opsapi::Error;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 
 use crate::settings::{self, Settings};
 
@@ -19,7 +19,9 @@ const ORDER_ID_BYTES: usize = 36;
 /// The settings, the points of the last 12 months, the balance and the waiting points as JSON. A movement of an order
 /// waits as long as the order says so; one without an order is usable at once. The join names the order alone: with the
 /// person in it too, a generic plan can read all orders of the person again for each movement.
-const STANDING_SQL: &str = "\
+macro_rules! standing_sql {
+    () => {
+        "\
 WITH mine AS ( \
     SELECT m.points, o.usable_from, m.order_id IS NULL OR loyalty.is_usable(o.usable_from, now()) AS usable \
       FROM loyalty.movements m \
@@ -33,7 +35,20 @@ SELECT (SELECT value::text FROM loyalty.settings WHERE name = $1), \
        (SELECT COALESCE(sum(points), 0)::bigint FROM mine WHERE usable), \
        (SELECT COALESCE(json_agg(json_build_object( \
                    'points', points, 'usable_from', to_char(usable_from::timestamp, 'YYYY-MM-DD')) \
-                   ORDER BY usable_from NULLS LAST)::text, '[]') FROM waiting)";
+                   ORDER BY usable_from NULLS LAST)::text, '[]') FROM waiting)"
+    };
+}
+
+const STANDING_SQL: &str = standing_sql!();
+
+/// [`STANDING_SQL`] with the number of the person's movements and whether the account was deleted.
+const PERSON_SQL: &str = concat!(
+    "SELECT s.*, (SELECT count(*) FROM loyalty.movements WHERE user_id = $2), \
+            EXISTS (SELECT 1 FROM loyalty.purged_users WHERE user_id = $2) \
+       FROM (",
+    standing_sql!(),
+    ") s"
+);
 
 /// The settings and the movements before one of them, the newest first, as JSON.
 const HISTORY_SQL: &str = "\
@@ -79,6 +94,35 @@ pub(crate) async fn my_points(conn: &mut PgConnection, user_id: &str) -> Result<
             levels: settings.levels,
             year_points,
         }),
+    })
+}
+
+/// How a person stands, for the operator: also while points are switched off or the settings make no sense.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Person {
+    pub settings: Option<String>,
+    pub year_points: i64,
+    pub balance: i64,
+    pub waiting: Vec<WaitingPoints>,
+    pub movements: i64,
+    pub deleted: bool,
+}
+
+pub(crate) async fn person(pool: &PgPool, user_id: &str) -> Result<Person, Error> {
+    type Read = (Option<String>, i64, i64, String, i64, bool);
+    let (settings, year_points, balance, waiting, movements, deleted): Read = sqlx::query_as(PERSON_SQL)
+        .bind(settings::NAME)
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .map_err(unavailable)?;
+    Ok(Person {
+        settings,
+        year_points,
+        balance,
+        waiting: serde_json::from_str(&waiting).map_err(broken)?,
+        movements,
+        deleted,
     })
 }
 
