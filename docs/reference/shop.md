@@ -815,6 +815,18 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   - A payment that still arrives for a replaced session pays the order as any late payment does.
   - A session without a row, one that an older `store` opened, ends with its order.
   - **Upgrade every `store` process before orders get more time than 23 hours**: an older one gives out an ended session.
+- **What a session is opened for** (`modules/store/src/order_cards.rs`). A gift card can pay a part of an order (`store.order_cards`; nothing
+  puts one there yet). The total stays, and two functions tell the rest. Without a card both answer the total.
+  - `store.provider_due(order)` is what a provider outside is asked for: the total less the amount of the card. A card in `asking`,
+    `releasing` or `released` pays nothing. New sessions, charges and the limits of the methods read it.
+  - `store.payment_amount(order, provider)` is what the payment at that provider has to be, or was, worth: the card's part for the
+    provider `giftcards`, else `provider_due`. The check of a payment, whole refunds, returned payments and payouts read it. A caller that
+    decides by one of them reads it in a statement after the one that locks the order.
+  - `store.payment_session_amounts` keeps what each session was opened for. A session without a row, one that an older `store` opened, was
+    opened for the total. One for another amount than is due is replaced as an ended one is: at any provider, once its own one says "expired".
+  - When the amount changes while a provider opens the session, that session is queued for expiry and the call is a 409: the next press opens
+    one for what is due.
+  - No provider can be registered as `giftcards`.
 - **After a mismatched payment** (`modules/store/src/payments.rs`). The order still has one recorded session. When the order got a mismatched
   payment at the session's provider, `begin_payment` first asks that provider how the session stands. A session that brought such a
   payment is spent, whether or not the money was asked back: the press opens a new one for the full amount, at any provider. Any other

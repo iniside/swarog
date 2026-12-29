@@ -710,7 +710,7 @@ async fn the_fake_status_is_the_combined_answer_over_the_orders_sessions() {
     let checkout = CheckoutOrder {
         order_id: o.id.clone(),
         currency: o.currency.clone(),
-        total: o.total,
+        amount: o.total,
         return_url: None,
         method: None,
     };
@@ -762,7 +762,7 @@ async fn each_of_two_paid_sessions_is_refunded_by_its_own_status() {
     let checkout = CheckoutOrder {
         order_id: o.id.clone(),
         currency: o.currency.clone(),
-        total: o.total,
+        amount: o.total,
         return_url: None,
         method: None,
     };

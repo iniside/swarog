@@ -144,8 +144,8 @@ BEGIN
 
 	-- What is checked is read after the lock, in statements of their own: a snapshot older than it misses the
 	-- partial refund its holder committed.
-	SELECT o.state, COALESCE(o.paid_provider = p_provider AND o.payment_ref = p_ref, false), o.total, o.currency
-	  INTO v_state, v_own, v_amount, v_currency
+	SELECT o.state, COALESCE(o.paid_provider = p_provider AND o.payment_ref = p_ref, false), o.currency
+	  INTO v_state, v_own, v_currency
 	  FROM store.orders o WHERE o.id = v_order FOR NO KEY UPDATE;
 	IF NOT FOUND THEN
 		RETURN 'unknown';
@@ -161,6 +161,8 @@ BEGIN
 		IF NOT FOUND THEN
 			RETURN 'unknown';
 		END IF;
+	ELSE
+		v_amount := store.payment_amount(v_order, p_provider);
 	END IF;
 
 	IF v_own THEN

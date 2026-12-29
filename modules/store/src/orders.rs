@@ -135,12 +135,13 @@ const MARK_PAID_SQL: &str = concat!(
       WHERE id = $3"
 );
 
+/// With what a payment at `$2` is to be worth. The order is locked by the statement before this one.
 const PAID_ROW_SQL: &str = "\
-SELECT user_id, source, state, currency, total, paid_provider, payment_ref, \
+SELECT user_id, source, state, currency, total, store.payment_amount(id, $2), paid_provider, payment_ref, \
        (SELECT c.company_id FROM store.order_companies c WHERE c.order_id = orders.id), \
        EXISTS (SELECT 1 FROM store.recurring_orders r WHERE r.order_id = orders.id), \
        EXISTS (SELECT 1 FROM store.purged_users u WHERE u.user_id = orders.user_id) \
-  FROM store.orders WHERE id = $1 FOR UPDATE";
+  FROM store.orders WHERE id = $1";
 
 /// The recorded session at another provider, and with the paid session `$3` the order's other known ones at this one.
 const EXPIRE_OTHER_SESSIONS_SQL: &str = "\
@@ -222,6 +223,7 @@ type PaidRow = (
     String,
     String,
     String,
+    i64,
     i64,
     Option<String>,
     Option<String>,
@@ -498,13 +500,14 @@ impl Service {
     }
 
     pub async fn mark_paid_on(&self, conn: &mut PgConnection, fact: &VerifiedPayment) -> Result<PaidOutcome, Error> {
-        sqlx::query(LOCK_ORDER_PRODUCTS_SQL)
+        sqlx::query("SELECT store.lock_order_with_products($1)")
             .bind(&fact.order_id)
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
         let row: Option<PaidRow> = sqlx::query_as(PAID_ROW_SQL)
             .bind(&fact.order_id)
+            .bind(&fact.provider)
             .fetch_optional(&mut *conn)
             .await
             .map_err(internal)?;
@@ -514,6 +517,7 @@ impl Service {
             state,
             currency,
             total,
+            worth,
             paid_provider,
             payment_ref,
             company_id,
@@ -529,7 +533,7 @@ impl Service {
         // The next try of a subscription is another order, so one that was given up is never sent, and nothing can be sent
         // once the account is gone.
         let unsendable = recurring && (state == "cancelled" || (state == "pending" && account_gone));
-        if fact.currency != currency || fact.amount != total || another_payment || unsendable {
+        if fact.currency != currency || fact.amount != worth || another_payment || unsendable {
             keep_mismatch_on(conn, fact, unsendable || (recurring && state != "pending")).await?;
             return Ok(PaidOutcome::Mismatch);
         }

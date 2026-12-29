@@ -513,7 +513,7 @@ async fn reconcile_expires_a_session_never_recorded_after_a_take_over() {
             &CheckoutOrder {
                 order_id: o.id.clone(),
                 currency: o.currency.clone(),
-                total: o.total,
+                amount: o.total,
                 return_url: None,
                 method: None,
             },
@@ -562,7 +562,7 @@ async fn taken_over_by_slow(svc: &Service, pool: &PgPool, f: &FakeProvider) -> (
             &CheckoutOrder {
                 order_id: o.id.clone(),
                 currency: o.currency.clone(),
-                total: o.total,
+                amount: o.total,
                 return_url: None,
                 method: None,
             },

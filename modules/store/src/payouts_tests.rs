@@ -643,3 +643,35 @@ async fn a_payments_that_hangs_holds_up_no_refund_and_no_charge() {
     assert_eq!(attempts, 1, "the payout was being asked about meanwhile");
     d.w.k.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_of_an_order_with_a_card_is_compared_with_the_provider_s_part() {
+    let Some(d) = Desk::new().await else { return };
+    let o = d.w.open().await;
+    sqlx::query(
+        "INSERT INTO store.order_cards (order_id, user_id, card_id, currency, state, at_most, least_left, amount) \
+         VALUES ($1, 'u', 'c', $2, 'held', 100, 0, 100)",
+    )
+    .bind(&o.id)
+    .bind(CURRENCY)
+    .execute(&d.w.k.pool)
+    .await
+    .unwrap();
+    let fact = VerifiedPayment {
+        amount: TOTAL - 100,
+        ..payment(&o)
+    };
+    let paid = fact.payment_ref.clone();
+    assert_eq!(d.w.svc().mark_paid(fact).await.unwrap(), PaidOutcome::Paid);
+    let lines = [("rest", TOTAL - 100), ("whole", TOTAL)];
+    d.till.pays(
+        "p",
+        lines
+            .map(|(name, amount)| line(name, Kind::Payment, amount, &paid))
+            .to_vec(),
+    );
+    d.told("p").await;
+    d.assert_found("p", &[("rest", Some(&o), None), ("whole", Some(&o), Some("amount"))])
+        .await;
+    d.w.k.close().await;
+}

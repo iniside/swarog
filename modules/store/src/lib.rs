@@ -51,6 +51,7 @@ mod media_lists;
 mod media_route;
 mod media_types;
 mod method_change;
+mod order_cards;
 mod order_choices;
 mod order_company;
 mod order_delivery;
@@ -485,6 +486,8 @@ impl Module for StoreModule {
             .sql(families::FAMILY_TABLES_DDL)
             .sql(FUNCTIONS_DDL)
             .sql(families::FAMILY_FUNCTIONS_DDL)
+            .sql(order_cards::ORDER_CARDS_TABLES_DDL)
+            .sql(order_cards::ORDER_CARDS_FUNCTIONS_DDL)
             .sql(shop_texts::SHOP_TEXTS_TABLES_DDL)
             .sql(shop_texts::SHOP_TEXTS_FUNCTIONS_DDL)
             .sql(delivery::DELIVERY_TABLES_DDL)
@@ -573,6 +576,9 @@ impl Module for StoreModule {
                  WHERE next_attempt_at IS NOT NULL",
             )
             .index(codes::CODE_INDEX, codes::CODE_INDEX_DDL)
+            .index(order_cards::ONE_CARD_INDEX, order_cards::ONE_CARD_INDEX_DDL)
+            .index(order_cards::ORDER_INDEX, order_cards::ORDER_INDEX_DDL)
+            .index(order_cards::DUE_INDEX, order_cards::DUE_INDEX_DDL)
             .index(
                 "store.payment_mismatches_order_idx",
                 "CREATE INDEX payment_mismatches_order_idx ON store.payment_mismatches (order_id)",

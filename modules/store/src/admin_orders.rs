@@ -233,7 +233,7 @@ struct OrderRow {
 }
 
 const MISMATCHES_SQL: &str = "\
-SELECT m.provider, m.payment_ref, m.order_id, m.amount, m.currency, o.total, o.currency, \
+SELECT m.provider, m.payment_ref, m.order_id, m.amount, m.currency, store.payment_amount(o.id, m.provider), o.total, o.currency, \
        to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
        to_char(r.asked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), count(*) OVER () \
   FROM store.payment_mismatches m JOIN store.orders o ON o.id = m.order_id \
@@ -246,6 +246,7 @@ type MismatchRow = (
     String,
     i64,
     String,
+    i64,
     i64,
     String,
     String,
@@ -263,7 +264,7 @@ SELECT provider, payment_ref, amount, currency, false FROM store.failed_returns 
  ORDER BY 1, 2";
 
 const REFUND_ORDER_SQL: &str = "\
-SELECT state, paid_provider, payment_ref, total, currency FROM store.orders WHERE id = $1";
+SELECT state, paid_provider, payment_ref, store.payment_amount(id, paid_provider), currency FROM store.orders WHERE id = $1";
 
 type RefundOrderRow = (String, Option<String>, Option<String>, i64, String);
 
@@ -380,7 +381,7 @@ impl StoreAdmin {
             .fetch_all(&self.svc.pool)
             .await
             .map_err(internal)?;
-        let total = rows.first().map_or(0, |r| r.9);
+        let total = rows.first().map_or(0, |r| r.10);
         let table = DataTable {
             columns: vec![
                 column("payment", "Payment", CellKind::Ref, Align::Left),
@@ -392,15 +393,29 @@ impl StoreAdmin {
             rows: rows
                 .into_iter()
                 .map(
-                    |(provider, payment_ref, order_id, amount, currency, total, order_currency, seen, asked, _)| {
-                        let why = if amount == total && currency == order_currency {
+                    |(
+                        provider,
+                        payment_ref,
+                        order_id,
+                        amount,
+                        currency,
+                        worth,
+                        total,
+                        order_currency,
+                        seen,
+                        asked,
+                        _,
+                    )| {
+                        let why = if amount == worth && currency == order_currency {
                             "the order was paid by another payment".to_string()
                         } else {
-                            format!(
-                                "amount {} paid, order total {}",
-                                money(amount, &currency),
-                                money(total, &order_currency)
-                            )
+                            let due = money(worth, &order_currency);
+                            let due = if worth == total {
+                                format!("order total {due}")
+                            } else {
+                                format!("{due} due beside the gift card")
+                            };
+                            format!("amount {} paid, {due}", money(amount, &currency))
                         };
                         let mut why = text(CellKind::Text, why);
                         if let Some(at) = asked {
@@ -519,7 +534,7 @@ impl StoreAdmin {
             .fetch_optional(&self.svc.pool)
             .await
             .map_err(internal)?;
-        let Some((state, provider, payment_ref, total, currency)) = order else {
+        let Some((state, provider, payment_ref, amount, currency)) = order else {
             return Err(Error::not_found(format!("store: no order {order_id}")));
         };
         if let (true, Some(provider), Some(payment_ref)) =
@@ -528,7 +543,7 @@ impl StoreAdmin {
             return Ok(RefundTarget {
                 provider,
                 payment_ref,
-                amount: total,
+                amount,
                 currency,
                 mismatch: false,
                 failed: false,

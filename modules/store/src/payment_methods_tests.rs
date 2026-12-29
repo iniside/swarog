@@ -552,7 +552,7 @@ async fn a_session_whose_answer_was_lost_is_expired_when_another_method_follows(
     let lost = CheckoutOrder {
         order_id: p.id.clone(),
         currency: o.currency,
-        total: o.total,
+        amount: o.total,
         return_url: None,
         method: Some(Method::Card),
     };

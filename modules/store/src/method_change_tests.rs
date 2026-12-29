@@ -304,7 +304,7 @@ async fn unanswered(k: &Kit, method: Option<Method>) -> (Placed, String) {
     let lost = CheckoutOrder {
         order_id: p.id.clone(),
         currency: o.currency,
-        total: o.total,
+        amount: o.total,
         return_url: None,
         method,
     };

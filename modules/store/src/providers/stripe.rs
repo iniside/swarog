@@ -603,7 +603,7 @@ impl PaymentProvider for StripeProvider {
                 "line_items[0][price_data][currency]",
                 order.currency.to_ascii_lowercase(),
             ),
-            ("line_items[0][price_data][unit_amount]", order.total.to_string()),
+            ("line_items[0][price_data][unit_amount]", order.amount.to_string()),
             (
                 "line_items[0][price_data][product_data][name]",
                 format!("Order {}", order.order_id),
@@ -616,8 +616,9 @@ impl PaymentProvider for StripeProvider {
             ("metadata[order_id]", order.order_id.clone()),
             ("payment_intent_data[metadata][order_id]", order.order_id.clone()),
         ];
-        // One key per order and expiry: a retry of the same begin payment gets the same session.
-        let idem = format!("checkout-{}-{expires}", order.order_id);
+        // One key per order, expiry and amount: a retry of the same begin payment gets the same session. Stripe refuses a
+        // key that comes with another amount.
+        let idem = format!("checkout-{}-{expires}-{}", order.order_id, order.amount);
         if let Some(method) = order.method {
             return self.create_for_method(order, method, params, &idem).await;
         }

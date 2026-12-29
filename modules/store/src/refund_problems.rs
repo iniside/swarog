@@ -76,7 +76,7 @@ LANGUAGE sql STABLE AS $fn$
 		   AND t.outside_amount > 0
 		UNION ALL
 		SELECT 'returned:' || t.provider || ':' || t.payment_ref || ':unclear',
-		       'returned_unclear', o.total, o.currency, t.last_error
+		       'returned_unclear', store.payment_amount(o.id, t.provider), o.currency, t.last_error
 		  FROM store.returned_payments t, o
 		 WHERE o.state <> 'refunded' AND t.provider = o.paid_provider AND t.payment_ref = o.payment_ref
 		   AND t.state = 'unclear'

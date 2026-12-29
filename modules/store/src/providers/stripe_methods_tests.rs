@@ -9,6 +9,7 @@ use storeapi::OrderState;
 use super::tests::{double, now, ok, pair, pairs, signed};
 use super::STRIPE;
 use crate::code_with_sets::SettingSaved::Saved;
+use crate::order_cards::tests::put_card;
 use crate::payment_methods::tests::{Kit, Placed};
 use crate::payment_methods::Method;
 use crate::payments::{
@@ -31,7 +32,7 @@ fn asked(method: Option<Method>) -> CheckoutOrder {
     CheckoutOrder {
         order_id: "o1".into(),
         currency: "PLN".into(),
-        total: 4200,
+        amount: 4200,
         return_url: Some(BACK.into()),
         method,
     }
@@ -57,7 +58,7 @@ async fn a_call_without_a_method_is_the_call_of_before() {
     let seen = rx.received();
     assert_eq!(seen.len(), 1);
     assert_eq!(String::from_utf8_lossy(&seen[0].body), PLAIN_BODY);
-    assert_eq!(seen[0].header("idempotency-key"), Some("checkout-o1-1800000000"));
+    assert_eq!(seen[0].header("idempotency-key"), Some("checkout-o1-1800000000-4200"));
     assert_eq!(seen[0].header("stripe-version"), None);
 }
 
@@ -71,7 +72,7 @@ async fn a_call_with_a_method_names_it_and_the_version() {
         assert_eq!(s.session_id, "cs_1");
         let r = &rx.received()[n];
         assert_eq!(r.header("stripe-version"), Some("2026-09-30.endive"));
-        let key = format!("checkout-o1-1800000000-{word}");
+        let key = format!("checkout-o1-1800000000-4200-{word}");
         assert_eq!(r.header("idempotency-key"), Some(key.as_str()));
         let sent = pairs(&r.body);
         let mut want: Vec<String> = PLAIN_BODY.split('&').map(str::to_owned).collect();
@@ -311,5 +312,44 @@ async fn an_order_paid_at_stripe_names_the_method_the_payment_was_made_with() {
     assert_eq!(outcome.unwrap(), WebhookOutcome::Applied);
     assert_eq!(rx.received().len(), before, "a payment without a choice asks nothing");
     assert_eq!(k.order(&first).await.paid_method, None);
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_on_the_order_replaces_the_session_at_stripe_by_one_for_the_rest() {
+    let Some(k) = Kit::new().await else { return };
+    let (rx, stripe) = double().await;
+    k.svc().add_provider(Arc::new(stripe)).unwrap();
+    k.svc()
+        .set_return_origins(ReturnOrigins::parse(Some("https://shop.test")).unwrap());
+    let p = k.placed().await;
+    let press = || {
+        k.svc()
+            .begin_payment(p.who.clone(), p.id.clone(), STRIPE.into(), Some(BACK.into()), None)
+    };
+    let page = |id: &str| ok(json!({"id": id, "url": format!("https://checkout.stripe.com/c/pay/{id}")}));
+    rx.reply(page("cs_whole"));
+    press().await.unwrap();
+    put_card(&k, &p, "held", Some(1_800)).await;
+    let closed = json!({
+        "id": "cs_whole", "status": "expired", "payment_status": "unpaid", "client_reference_id": p.id,
+        "metadata": {"order_id": p.id}
+    });
+    rx.reply(ok(closed.clone()));
+    rx.reply(ok(closed));
+    rx.reply(page("cs_rest"));
+    let rest = press().await.unwrap();
+    assert!(rest.redirect_url.ends_with("cs_rest"));
+
+    let seen = rx.received();
+    let paths: Vec<&str> = seen.iter().map(|r| r.path.as_str()).collect();
+    let create = "/v1/checkout/sessions";
+    let whole = "/v1/checkout/sessions/cs_whole";
+    assert_eq!(paths, [create, &format!("{whole}/expire"), whole, create]);
+    for (call, amount) in [(&seen[0], "5000"), (&seen[3], "3200")] {
+        assert!(pairs(&call.body).contains(&pair("line_items[0][price_data][unit_amount]", amount)));
+        let key = call.header("idempotency-key").unwrap();
+        assert!(key.ends_with(&format!("-{amount}")), "{key}");
+    }
     k.close().await;
 }

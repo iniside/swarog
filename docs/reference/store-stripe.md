@@ -30,11 +30,13 @@ The session carries the following:
 
 - the order id in `metadata[order_id]`, `payment_intent_data[metadata][order_id]` and
   `client_reference_id`;
-- one line item for the order total, in the order's currency (lowercase for Stripe);
+- one line item for what is due, the order total less what a gift card pays, in the order's currency
+  (lowercase for Stripe);
 - `expires_at` set to the order's expiry. That is `CHECKOUT_TTL` (35 min), above Stripe's
   30 min minimum.
 
-The create call sends the `Idempotency-Key` `checkout-<order id>-<expires_at>`.
+The create call sends the `Idempotency-Key` `checkout-<order id>-<expires_at>-<amount>`: Stripe refuses a key that
+comes again with another amount.
 
 Payment methods come from the Dashboard's payment method settings. BLIK shows only for
 `PLN` orders, so enable it there for the demo's PLN catalog.

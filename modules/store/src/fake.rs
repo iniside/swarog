@@ -127,7 +127,7 @@ const SESSIONS_BY_ORDER_SQL: &str = concat!(
 
 const OPEN_SESSION_SQL: &str = concat!(
     "SELECT s.id FROM store.fake_sessions s \
-      WHERE s.order_id = $1 AND s.state = 'open' AND s.expires_at > now() AND ",
+      WHERE s.order_id = $1 AND s.state = 'open' AND s.expires_at > now() AND s.amount = $3 AND ",
     session_method!("s.id"),
     " IS NOT DISTINCT FROM $2::text ORDER BY s.created_at, s.id LIMIT 1"
 );
@@ -441,6 +441,7 @@ impl PaymentProvider for FakeProvider {
         let open: Option<String> = sqlx::query_scalar(OPEN_SESSION_SQL)
             .bind(&order.order_id)
             .bind(method)
+            .bind(order.amount)
             .fetch_optional(&mut *tx)
             .await
             .map_err(unavailable)?;
@@ -448,7 +449,7 @@ impl PaymentProvider for FakeProvider {
             Some(id) => id,
             None => sqlx::query_scalar(INSERT_SESSION_SQL)
                 .bind(&order.order_id)
-                .bind(order.total)
+                .bind(order.amount)
                 .bind(&order.currency)
                 .bind(expires)
                 .bind(&order.return_url)

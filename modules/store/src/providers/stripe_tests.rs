@@ -206,7 +206,7 @@ fn checkout_order(return_url: Option<&str>) -> CheckoutOrder {
     CheckoutOrder {
         order_id: "o1".into(),
         currency: "PLN".into(),
-        total: 4200,
+        amount: 4200,
         return_url: return_url.map(str::to_owned),
         method: None,
     }
@@ -230,7 +230,7 @@ async fn create_checkout_posts_the_session_with_the_order_and_its_expiry() {
     let r = &seen[0];
     assert_eq!((r.method.as_str(), r.path.as_str()), ("POST", "/v1/checkout/sessions"));
     assert_eq!(r.header("authorization"), Some("Bearer sk_test_123"));
-    assert_eq!(r.header("idempotency-key"), Some("checkout-o1-1800000000"));
+    assert_eq!(r.header("idempotency-key"), Some("checkout-o1-1800000000-4200"));
     assert_eq!(r.header("content-type"), Some("application/x-www-form-urlencoded"));
     let sent = pairs(&r.body);
     for want in [

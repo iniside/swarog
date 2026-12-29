@@ -123,7 +123,7 @@ UPDATE store.recurring_charges c \
   FROM due JOIN store.orders o ON o.id = due.order_id WHERE c.order_id = due.order_id \
 RETURNING c.order_id, c.method_id, c.state, c.give_up, c.attempts, c.generation, \
           c.asked_at <= now() - make_interval(secs => $3) AS settled, o.state = 'pending' AS pending, \
-          o.user_id, o.total, o.currency, \
+          o.user_id, store.provider_due(o.id) AS due, o.currency, \
           (SELECT n.number FROM store.order_numbers n WHERE n.order_id = o.id) AS number, \
           ARRAY(SELECT r.id FROM store.partial_refunds r WHERE r.order_id = o.id AND r.state = 'failed') AS failed, \
           EXISTS (SELECT 1 FROM store.order_reversals v \
@@ -179,7 +179,7 @@ struct Claimed {
     settled: bool,
     pending: bool,
     user_id: String,
-    total: i64,
+    due: i64,
     currency: String,
     number: Option<String>,
     /// The order's partial refunds that had failed.
@@ -510,7 +510,7 @@ impl Service {
             key: key.clone(),
             user_id: claimed.user_id.clone(),
             method_id: claimed.method_id.clone(),
-            amount: claimed.total,
+            amount: claimed.due,
             currency: claimed.currency.clone(),
             statement: format!("Order {}", claimed.number.as_deref().unwrap_or_default()),
         };

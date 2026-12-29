@@ -6,8 +6,10 @@ use testdb::test_pool;
 use super::*;
 use crate::admin::tests::{admin, mismatch, pending_order, query, table};
 use crate::checkout_code_tests::cart;
+use crate::order_cards::tests::put_card;
 use crate::order_company::tests::{bistro, keep};
-use crate::order_tests::{cleanup, fed_product, level, line, paid_order, user, wired, Wired};
+use crate::order_tests::{cleanup, fed_product, level, line, order, paid_order, payment, user, wired, Wired};
+use crate::payment_methods::tests::Kit as Payments;
 use crate::recurring::tests::{opened, wanted};
 use crate::tests::{unique, DB_LOCK};
 use crate::vat::tests::Kit;
@@ -171,5 +173,37 @@ async fn an_order_of_a_subscription_says_so() {
     let made = opened(&k, &wanted(&k, &pan, 1, 10)).await;
     let cells = listed(&a, &made.id, "pending", false).await.expect("listed").cells;
     assert_eq!(shown(&cells[5]), ["28.00 XTS", "lines 9.00 XTS", "subscription -10%"]);
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operator_reads_what_was_due_beside_a_card() {
+    let Some(k) = Payments::new().await else { return };
+    let a = admin(k.svc(), &k.pool, None);
+    let mut said = Vec::new();
+    for carded in [false, true] {
+        let p = k.placed().await;
+        if carded {
+            put_card(&k, &p, "held", Some(1_800)).await;
+        }
+        let wrong = mismatch(&k.pool, &p.id).await;
+        let rows = table(a.panel(query(MISMATCHES, None, None)).await.unwrap()).rows;
+        let item = format!("fake:{wrong}");
+        let row = rows.iter().find(|r| r.item.as_deref() == Some(item.as_str())).unwrap();
+        said.extend(shown(&row.cells[3]));
+
+        let mut fact = payment(&order(k.svc(), &p.id).await);
+        fact.amount -= if carded { 1_800 } else { 0 };
+        let worth = fact.amount;
+        assert_eq!(k.svc().mark_paid(fact).await.unwrap(), crate::PaidOutcome::Paid);
+        assert_eq!(a.refund_target(&p.id).await.unwrap().amount, worth);
+    }
+    assert_eq!(
+        said,
+        [
+            "amount 1.01 PLN paid, order total 50.00 PLN",
+            "amount 1.01 PLN paid, 32.00 PLN due beside the gift card",
+        ]
+    );
     k.close().await;
 }

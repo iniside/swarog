@@ -114,7 +114,7 @@ LANGUAGE sql VOLATILE AS $fn$
 		  LEFT JOIN LATERAL (
 			SELECT * FROM (
 				-- `worth` is what the payment of the order was worth.
-				SELECT 0 AS pick, o.id AS order_id, o.total AS worth, o.currency, false AS mismatched,
+				SELECT 0 AS pick, o.id AS order_id, store.payment_amount(o.id, o.paid_provider) AS worth, o.currency, false AS mismatched,
 				       EXISTS (SELECT 1 FROM store.order_reversals v
 				                WHERE v.order_id = o.id AND v.reason = 'refund') AS whole_back
 				  FROM store.orders o WHERE o.paid_provider = a.paid_provider AND o.payment_ref = a.paid_ref

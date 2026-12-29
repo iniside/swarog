@@ -47,7 +47,7 @@ ON CONFLICT (provider, payment_ref) DO UPDATE SET state = 'open', attempts = 0, 
 
 /// Whether `$4`, returned outside the store's partial refunds, is the whole refund somebody asked for.
 const WHOLE_RETURNED_SQL: &str = "\
-SELECT EXISTS (SELECT 1 FROM store.orders WHERE id = $3 AND total <= $4) \
+SELECT EXISTS (SELECT 1 FROM store.orders o WHERE o.id = $3 AND store.payment_amount(o.id, $1) <= $4) \
    AND EXISTS (SELECT 1 FROM store.payment_jobs WHERE kind = 'refund' AND provider = $1 AND ref = $2) \
    AND NOT EXISTS (SELECT 1 FROM store.partial_refunds \
                     WHERE order_id = $3 AND provider = $1 AND payment_ref = $2 AND state <> 'failed')";
