@@ -1,12 +1,13 @@
-//! The modules of store-svc against a live edge of `giftcards`: a card is held for an order and released over it. An older
+//! The modules of store-svc against a live edge of `giftcards`: a card is held for an order, released and spent over it. An older
 //! peer or none at all is an error, never a refusal of the card, and stops neither the process nor the shop.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use giftcardsapi::{GiveBackAnswer, HoldAnswer, Holds, NewHold, ReleaseAnswer, SpendAnswer};
-use lifecycle::{Context, ProcessWiring};
+use lifecycle::{Context, Module, ProcessWiring};
 use opsapi::{Error, Identity, Status};
-use storeapi::{Order, OrderCardState, Storefront, GIFT_CARD_NO_ANSWER};
+use storeapi::{Order, OrderCardState, OrderState, Storefront, GIFT_CARD_NO_ANSWER};
 
 const CARD: &str = "00000000-0000-4000-8000-00000000000a";
 
@@ -15,6 +16,7 @@ const CARD: &str = "00000000-0000-4000-8000-00000000000a";
 struct Cards {
     asked: Mutex<Vec<NewHold>>,
     released: Mutex<Vec<String>>,
+    spent: Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -32,12 +34,13 @@ impl Holds for Cards {
         Ok(ReleaseAnswer::Released)
     }
 
-    async fn spend(&self, _: String) -> Result<SpendAnswer, Error> {
-        unreachable!("no order is paid here")
+    async fn spend(&self, key: String) -> Result<SpendAnswer, Error> {
+        self.spent.lock().unwrap().push(key);
+        Ok(SpendAnswer::Spent { amount: 1_000 })
     }
 
     async fn give_back(&self, _: String, _: String, _: i64) -> Result<GiveBackAnswer, Error> {
-        unreachable!("no order is paid here")
+        unreachable!("nothing is given back here")
     }
 }
 
@@ -50,16 +53,23 @@ fn peer(cards: Option<Arc<Cards>>) -> edge::RunningServer {
     server.listen("127.0.0.1:0".parse().unwrap(), &ca).unwrap()
 }
 
-/// The shop of the process whose `giftcards` is at `address`, which sells whatever is there, and an unpaid order for 5000.
-async fn shop_with_order(pool: &sqlx::PgPool, address: String) -> (Arc<dyn Storefront>, String) {
-    let modules = store_svc::modules(&ProcessWiring::new().with_peer("giftcards", address));
+struct Process {
+    ctx: Context,
+    store: Box<dyn Module>,
+    shop: Arc<dyn Storefront>,
+}
+
+/// The process whose `giftcards` is at `address`, which sells whatever is there, and an unpaid order for `total`.
+async fn shop_with_order(pool: &sqlx::PgPool, address: String, total: i64) -> (Process, String) {
+    let mut modules = store_svc::modules(&ProcessWiring::new().with_peer("giftcards", address));
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     for module in &modules {
         module.register(&ctx).unwrap();
     }
-    let store = modules.iter().find(|module| module.name() == "store").unwrap();
-    store.migrate(&ctx).await.unwrap();
+    for module in modules.iter().filter(|module| module.name() == "store") {
+        module.migrate(&ctx).await.unwrap();
+    }
     for module in &modules {
         module.init(&ctx).unwrap();
     }
@@ -71,13 +81,16 @@ async fn shop_with_order(pool: &sqlx::PgPool, address: String) -> (Arc<dyn Store
     shop.list_products(String::new(), 1).await.unwrap();
     let order = sqlx::query_scalar(
         "INSERT INTO store.orders (id, user_id, idempotency_key, source, state, currency, total, expires_at) \
-         SELECT id, 'anna', id, 'test', 'pending', 'PLN', 5000, now() + interval '1 hour' \
+         SELECT id, 'anna', id, 'test', 'pending', 'PLN', $1, now() + interval '1 hour' \
            FROM (SELECT gen_random_uuid()::text AS id) i RETURNING id",
     )
+    .bind(total)
     .fetch_one(pool)
     .await
     .unwrap();
-    (shop, order)
+    let store = modules.iter().position(|module| module.name() == "store").unwrap();
+    let store = modules.swap_remove(store);
+    (Process { ctx, store, shop }, order)
 }
 
 fn card_of(order: Order) -> (OrderCardState, Option<i64>, i64) {
@@ -86,12 +99,16 @@ fn card_of(order: Order) -> (OrderCardState, Option<i64>, i64) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn store_svc_holds_a_card_over_the_edge_and_sells_without_its_giftcards_peer() {
+async fn store_svc_holds_and_spends_a_card_over_the_edge_and_sells_without_its_giftcards_peer() {
     let Some(pool) = testdb::test_pool().await else { return };
+    // Only `migrate` runs, so the address the plane would listen at is never used.
+    let plane = asyncevents::Plane::new(pool.clone(), testdb::dsn().to_string()).unwrap();
+    plane.migrate().await.unwrap();
     let anna = || Identity::user("anna");
     let cards = Arc::new(Cards::default());
     let giftcards = peer(Some(cards.clone()));
-    let (shop, order) = shop_with_order(&pool, giftcards.local_addr().to_string()).await;
+    let address = giftcards.local_addr().to_string();
+    let (Process { shop, .. }, order) = shop_with_order(&pool, address.clone(), 5_000).await;
     let with_card = shop
         .put_card_on_order(anna(), order.clone(), CARD.into())
         .await
@@ -106,10 +123,31 @@ async fn store_svc_holds_a_card_over_the_edge_and_sells_without_its_giftcards_pe
     assert_eq!(shop.take_card_off_order(anna(), order).await.unwrap().card, None);
     assert_eq!(*cards.released.lock().unwrap(), [hold.key.as_str()]);
 
+    let (process, order) = shop_with_order(&pool, address, 1_000).await;
+    let shop = &process.shop;
+    shop.put_card_on_order(anna(), order.clone(), CARD.into())
+        .await
+        .unwrap();
+    let paid = shop.pay_order_with_card(anna(), order).await.unwrap();
+    assert_eq!(
+        (paid.state, card_of(paid)),
+        (OrderState::Paid, (OrderCardState::On, Some(1_000), 0))
+    );
+    assert!(cards.spent.lock().unwrap().is_empty(), "the worker tells it");
+    let key = cards.asked.lock().unwrap().last().unwrap().key.clone();
+    process.store.start(&process.ctx).await.unwrap();
+    let told = async {
+        while !cards.spent.lock().unwrap().contains(&key) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), told).await.unwrap();
+    process.store.stop(&process.ctx).await.unwrap();
+
     let older = peer(None);
     let nobody = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     for address in [older.local_addr().to_string(), nobody.to_string()] {
-        let (shop, order) = shop_with_order(&pool, address).await;
+        let (Process { shop, .. }, order) = shop_with_order(&pool, address, 5_000).await;
         let away = shop
             .put_card_on_order(anna(), order.clone(), CARD.into())
             .await

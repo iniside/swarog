@@ -147,6 +147,14 @@ fn problem_line(p: &RefundProblem) -> String {
         "returned_unclear" => {
             format!("The provider reports the payment of {amount} as returned, and its refunds cannot be read.")
         }
+        "card_refused" => {
+            format!(
+                "A gift card paid {amount} of the order, but the gift cards do not say that it was taken off the card."
+            )
+        }
+        "card_kept" => {
+            format!("The provider returned its part of the payment. {amount} paid with a gift card was not given back.")
+        }
         other => format!("{other}: {amount}."),
     };
     match p.detail.as_deref().filter(|d| !d.is_empty()) {

@@ -161,6 +161,9 @@ BEGIN
 		IF NOT FOUND THEN
 			RETURN 'unknown';
 		END IF;
+	ELSIF store.card_part(v_order) IS NOT NULL THEN
+		-- Nothing gives the part of the card back yet, and a refund of the rest alone would end the order as refunded.
+		RETURN 'gift_card';
 	ELSE
 		v_amount := store.payment_amount(v_order, p_provider);
 	END IF;
@@ -310,6 +313,11 @@ async fn expire_checkout(provider: &dyn PaymentProvider, job: &ClaimedJob) -> Jo
     }
 }
 
+/// Refused for now, not for good.
+pub(crate) fn paid_with_card() -> Error {
+    Error::conflict("a gift card paid the order or a part of it; the shop cannot refund such an order yet")
+}
+
 impl Service {
     /// Queues a refund of the order's payment; a parked refund is queued again. The order
     /// moves only when the provider's answer is verified.
@@ -347,6 +355,7 @@ impl Service {
             "partial_made" => Err(Error::conflict(
                 "part of this order was already refunded; refund the rest as a partial refund",
             )),
+            "gift_card" => Err(paid_with_card()),
             other => Err(internal(format!("unknown refund outcome {other:?}"))),
         }
     }

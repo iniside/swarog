@@ -10,6 +10,7 @@ use sqlx::{PgConnection, PgExecutor};
 use storeapi::{RefundRefusal, MAX_CART_LINES, MAX_IDEMPOTENCY_KEY_BYTES};
 
 use crate::partial_refund_events::tell_settled_on;
+use crate::refunds::paid_with_card;
 use crate::service::{internal, Service};
 
 /// `id` is the refund's id at the provider. `pending` was never sent, `sent` may have reached the provider,
@@ -98,6 +99,12 @@ BEGIN
 		outcome := CASE WHEN v_no.order_id = p_order AND v_no.idx = p_idx AND v_no.quantity = p_quantity
 		                 AND v_no.lines_amount = p_lines_amount AND v_no.delivery_amount = p_delivery_amount
 		                THEN v_no.reason ELSE 'key_used' END;
+		RETURN;
+	END IF;
+
+	-- Not kept under the key: it is refused only until the part of the card can be given back.
+	IF v_order.state IN ('paid', 'fulfilled') AND store.card_part(p_order) IS NOT NULL THEN
+		outcome := 'gift_card';
 		RETURN;
 	END IF;
 
@@ -260,6 +267,8 @@ pub(crate) enum NotAsked {
         reason: RefundRefusal,
         words: String,
     },
+    /// Nothing was taken or kept: the same request may be taken later.
+    NotYet(Error),
     /// The request may have been taken.
     Unclear(Error),
 }
@@ -280,7 +289,7 @@ impl From<NotAsked> for Error {
                 words,
             } => Error::invalid(words),
             NotAsked::Refused { words, .. } => Error::conflict(words),
-            NotAsked::Unclear(e) => e,
+            NotAsked::NotYet(e) | NotAsked::Unclear(e) => e,
         }
     }
 }
@@ -330,6 +339,7 @@ pub(crate) async fn request_partial_refund_on(
             Ok(PartialRefund { id, state })
         }
         ("no_order", ..) => Err(NotAsked::UnknownOrder),
+        ("gift_card", ..) => Err(NotAsked::NotYet(paid_with_card())),
         (other, ..) => {
             let (reason, words) = parse_refusal(other).map_err(NotAsked::Unclear)?;
             Err(refused(reason, words))

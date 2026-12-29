@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::partial_refund_worker::lock_order_on;
-use crate::payments::{PaymentStatus, StatusQuery};
+use crate::payments::{PaymentStatus, StatusQuery, TAKEOVER_GRACE};
 use crate::payout_checks::WALK_PAGE;
 use crate::recurring_charges::CHARGED;
 use crate::refunds::{backoff_secs, request_auto_refunds_on, Lane, JOB_LEASE, MAX_JOB_ATTEMPTS};
@@ -76,7 +76,18 @@ SELECT 'expire_checkout', $1, $2, u.id FROM unnest($3::text[]) AS u(id) \
                                WHERE s.order_id = $1 AND s.provider = $2) \
 ON CONFLICT DO NOTHING";
 
-const DROP_TAKEOVER_SQL: &str = "DELETE FROM store.session_takeovers WHERE order_id = $1 AND provider = $2";
+/// Gives up looking for the sessions, but keeps the row until `$3` seconds after the order's newest session ended: until then
+/// one of them can be paid, and the hold of a gift card has to stand (`store.no_session_open`).
+const DROP_TAKEOVER_SQL: &str = "\
+WITH open AS ( \
+  SELECT COALESCE(e.ends_at, o.expires_at) + make_interval(secs => $3) AS until \
+    FROM store.orders o LEFT JOIN store.payment_session_ends e ON e.order_id = o.id WHERE o.id = $1 \
+), kept AS ( \
+  UPDATE store.session_takeovers t SET next_attempt_at = open.until FROM open \
+   WHERE t.order_id = $1 AND t.provider = $2 AND open.until > now() \
+) \
+DELETE FROM store.session_takeovers t USING open \
+ WHERE t.order_id = $1 AND t.provider = $2 AND open.until <= now()";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClaimedCheck {
@@ -286,6 +297,7 @@ impl Service {
         sqlx::query(DROP_TAKEOVER_SQL)
             .bind(order_id)
             .bind(provider)
+            .bind(TAKEOVER_GRACE.as_secs_f64())
             .execute(&self.pool)
             .await
             .map_err(internal)?;

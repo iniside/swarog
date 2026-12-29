@@ -81,6 +81,14 @@ LANGUAGE sql STABLE AS $fn$
 		 WHERE o.state <> 'refunded' AND t.provider = o.paid_provider AND t.payment_ref = o.payment_ref
 		   AND t.state = 'unclear'
 		UNION ALL
+		SELECT 'card:' || c.id || ':refused', 'card_refused', c.amount, c.currency, c.last_error
+		  FROM store.order_cards c WHERE c.order_id = p_order AND c.state = 'refused'
+		UNION ALL
+		-- The provider returned its part by itself, and nothing gives the part of the card back.
+		SELECT 'card:' || c.id || ':kept', 'card_kept', c.amount, c.currency, NULL
+		  FROM store.order_cards c, o
+		 WHERE c.order_id = o.id AND o.state = 'refunded' AND c.state IN ('held', 'spending', 'spent')
+		UNION ALL
 		-- A failed refund is shown until a later one for the same lines was made, or a whole refund is on its way or
 		-- done. A parked one does not hide it: the operator may have settled that before this failure.
 		SELECT 'partial:' || f.id || ':failed:' || extract(epoch FROM f.updated_at),

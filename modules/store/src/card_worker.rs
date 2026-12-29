@@ -1,18 +1,21 @@
 //! What becomes of the gift cards on orders when nobody asks: an attempt without an answer is given up, the card of an order
-//! that was not paid is let go once no payment for it can come, and `giftcards` is told of every release until it lands.
+//! that was not paid is let go once no payment for it can come, that of a paid one is spent, and `giftcards` is told of every
+//! release and every spending until it lands.
 
-use giftcardsapi::ReleaseAnswer;
+use giftcardsapi::{ReleaseAnswer, SpendAnswer};
 use opsapi::Error;
 
 use crate::card_on_order::LOOK_AGAIN;
+use crate::partial_refund_worker::lock_order_on;
 use crate::payments::TAKEOVER_GRACE;
 use crate::recurring_charges::answer;
+use crate::refund_problems::settle_attention_on;
 use crate::refunds::{backoff_secs, JOB_LEASE};
 use crate::service::{internal, Service};
 
 pub(crate) const CARD_WORKER_FUNCTIONS_DDL: &str = r#"
--- Whether no session of the cancelled order can take a payment any more: every expiry that was asked for is done, nobody looks
--- for sessions whose answer was lost, and one that is being opened, or was and is not known, has ended p_grace seconds ago.
+-- Whether no session of the cancelled order can take a payment any more: every expiry that was asked for is done, no
+-- session whose answer was lost is looked for or was given up before its end, and one that is being opened, or was and is not known, has ended p_grace seconds ago.
 CREATE OR REPLACE FUNCTION store.no_session_open(p_order text, p_grace double precision) RETURNS boolean
 LANGUAGE sql VOLATILE AS $fn$
 	SELECT NOT EXISTS (SELECT 1 FROM store.payment_jobs j
@@ -25,7 +28,7 @@ LANGUAGE sql VOLATILE AS $fn$
 $fn$;
 
 -- Moves a card that is due on by what became of its order. A card in 'removing' pays again: its session is marked as closing,
--- so the next payment asks the provider about it first.
+-- so the next payment asks the provider about it first. A card held for a paid order is one that an older store left so.
 CREATE OR REPLACE FUNCTION store.look_at_order_card(p_order text, p_id text, p_look double precision,
 	p_grace double precision) RETURNS void
 LANGUAGE plpgsql VOLATILE AS $fn$
@@ -36,11 +39,13 @@ DECLARE
 BEGIN
 	SELECT o.state INTO v_order FROM store.orders o WHERE o.id = p_order FOR UPDATE;
 	SELECT c.state INTO v_card FROM store.order_cards c
-	 WHERE c.id = p_id AND c.next_attempt_at <= clock_timestamp() AND c.state IN ('asking', 'removing', 'held');
+	 WHERE c.id = p_id AND c.state IN ('asking', 'removing', 'held')
+	   AND (c.next_attempt_at <= clock_timestamp() OR (c.next_attempt_at IS NULL AND c.state = 'held'));
 	IF NOT FOUND THEN
 		RETURN;
 	END IF;
-	v_next := CASE WHEN v_card = 'asking' THEN 'releasing' ELSE 'held' END;
+	v_next := CASE WHEN v_card = 'asking' THEN 'releasing'
+	               WHEN v_order NOT IN ('pending', 'cancelled') THEN 'spending' ELSE 'held' END;
 	IF v_card = 'held' AND v_order = 'cancelled' THEN
 		-- A cancel at the same moment as the recording of a session can miss it.
 		INSERT INTO store.payment_jobs (kind, order_id, provider, ref)
@@ -53,10 +58,8 @@ BEGIN
 	END IF;
 	UPDATE store.order_cards
 	   SET state = v_next, updated_at = now(),
-	       reason = CASE WHEN v_next = 'held' THEN reason WHEN v_card = 'asking' THEN 'no_answer' ELSE 'order_cancelled' END,
-	       next_attempt_at = CASE WHEN v_next = 'releasing' THEN clock_timestamp()
-	                              WHEN v_order IN ('pending', 'cancelled')
-	                              THEN clock_timestamp() + make_interval(secs => p_look) END
+	       reason = CASE WHEN v_next <> 'releasing' THEN reason WHEN v_card = 'asking' THEN 'no_answer' ELSE 'order_cancelled' END,
+	       next_attempt_at = clock_timestamp() + make_interval(secs => CASE WHEN v_next = 'held' THEN p_look ELSE 0 END)
 	 WHERE id = p_id;
 END
 $fn$;
@@ -66,28 +69,56 @@ pub(crate) const OPEN_EXPIRIES_INDEX: &str = "store.payment_jobs_open_expiry_ord
 pub(crate) const OPEN_EXPIRIES_INDEX_DDL: &str = "CREATE INDEX payment_jobs_open_expiry_order_idx \
      ON store.payment_jobs (order_id) WHERE kind = 'expire_checkout' AND state <> 'done'";
 
-const DUE_SQL: &str = "\
-SELECT order_id, id FROM store.order_cards \
- WHERE next_attempt_at <= now() AND state IN ('asking', 'removing', 'held') ORDER BY next_attempt_at LIMIT $1";
+/// Cards held for orders an older store marked paid: it looked at them once and never again.
+pub(crate) const UNWATCHED_INDEX: &str = "store.order_cards_unwatched_idx";
+pub(crate) const UNWATCHED_INDEX_DDL: &str = "CREATE INDEX order_cards_unwatched_idx ON store.order_cards (order_id) \
+     WHERE state = 'held' AND next_attempt_at IS NULL";
 
-const CLAIM_RELEASE_SQL: &str = "\
+const DUE_SQL: &str = "\
+(SELECT order_id, id FROM store.order_cards \
+  WHERE next_attempt_at <= now() AND state IN ('asking', 'removing', 'held') ORDER BY next_attempt_at LIMIT $1) \
+UNION ALL \
+(SELECT order_id, id FROM store.order_cards WHERE state = 'held' AND next_attempt_at IS NULL LIMIT $1)";
+
+const CLAIM_TO_TELL_SQL: &str = "\
 WITH due AS ( \
   SELECT id FROM store.order_cards \
-   WHERE state = 'releasing' AND next_attempt_at <= now() AND ($2::text IS NULL OR id = $2) \
+   WHERE state IN ('releasing', 'spending') AND next_attempt_at <= now() AND ($2::text IS NULL OR id = $2) \
    ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
 ) \
 UPDATE store.order_cards c SET attempts = c.attempts + 1, generation = c.generation + 1, \
        next_attempt_at = now() + make_interval(secs => $1) \
-  FROM due WHERE c.id = due.id RETURNING c.id, c.attempts, c.generation";
+  FROM due WHERE c.id = due.id \
+RETURNING c.id, c.order_id, c.state = 'spending' AS spending, c.amount, c.attempts, c.generation";
 
 const RELEASED_SQL: &str = "\
 UPDATE store.order_cards SET state = 'released', released_at = now(), next_attempt_at = NULL, last_error = NULL, \
        updated_at = now() \
  WHERE id = $1 AND state = 'releasing'";
 
-const RELEASE_AGAIN_SQL: &str = "\
+const SPENT_SQL: &str = "\
+UPDATE store.order_cards SET state = 'spent', spent_at = now(), next_attempt_at = NULL, last_error = NULL, \
+       updated_at = now() \
+ WHERE id = $1 AND state = 'spending'";
+
+const REFUSED_SQL: &str = "\
+UPDATE store.order_cards SET state = 'refused', next_attempt_at = NULL, last_error = $2, updated_at = now() \
+ WHERE id = $1 AND state = 'spending'";
+
+const TELL_AGAIN_SQL: &str = "\
 UPDATE store.order_cards SET next_attempt_at = now() + make_interval(secs => $3), last_error = $4, updated_at = now() \
- WHERE id = $1 AND generation = $2 AND state = 'releasing'";
+ WHERE id = $1 AND generation = $2 AND state IN ('releasing', 'spending')";
+
+/// A card whose end `giftcards` is to be told. The id is the key of the hold.
+#[derive(sqlx::FromRow)]
+struct ToTell {
+    id: String,
+    order_id: String,
+    spending: bool,
+    amount: Option<i64>,
+    attempts: i32,
+    generation: i32,
+}
 
 impl Service {
     /// One worker pass over the cards on orders. What needs only the database comes first.
@@ -111,7 +142,7 @@ impl Service {
         }
         for _ in 0..max {
             // After one without an answer the others wait for the next pass, as they would get none either.
-            if self.release_due(None).await? != Some(true) {
+            if self.tell_due(None).await? != Some(true) {
                 break;
             }
         }
@@ -120,48 +151,88 @@ impl Service {
 
     /// Tells `giftcards` of one release now; the worker repeats it when that does not land.
     pub(crate) async fn release_now(&self, id: &str) {
-        if let Err(e) = self.release_due(Some(id)).await {
+        if let Err(e) = self.tell_due(Some(id)).await {
             tracing::warn!(id, error = %e.msg, "store: the release of a gift card is left to the worker");
         }
     }
 
-    /// Tells `giftcards` of a due release, the one `id` when it is given: whether that landed, `None` when none is due.
-    async fn release_due(&self, id: Option<&str>) -> Result<Option<bool>, Error> {
-        let claimed: Option<(String, i32, i32)> = sqlx::query_as(CLAIM_RELEASE_SQL)
+    /// Tells `giftcards` of a due release or spending, the one `id` when it is given: whether it answered for good, `None` when
+    /// none is due.
+    async fn tell_due(&self, id: Option<&str>) -> Result<Option<bool>, Error> {
+        let claimed: Option<ToTell> = sqlx::query_as(CLAIM_TO_TELL_SQL)
             .bind(JOB_LEASE.as_secs_f64())
             .bind(id)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
-        let Some((key, attempts, generation)) = claimed else {
+        let Some(card) = claimed else {
             return Ok(None);
         };
-        let told = match self.holds() {
-            Ok(holds) => answer(holds.release(key.clone())).await,
-            Err(e) => Err(e),
-        };
-        let why = match told {
-            Ok(ReleaseAnswer::Released) => {
-                sqlx::query(RELEASED_SQL)
-                    .bind(&key)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(internal)?;
-                return Ok(Some(true));
+        let why = if card.spending {
+            let told = match self.holds() {
+                Ok(holds) => answer(holds.spend(card.id.clone())).await,
+                Err(e) => Err(e),
+            };
+            match told {
+                Ok(SpendAnswer::Spent { amount }) if Some(amount) == card.amount => {
+                    self.told(SPENT_SQL, &card.id).await?;
+                    return Ok(Some(true));
+                }
+                Ok(other) => {
+                    self.record_refused(&card, &other).await?;
+                    return Ok(Some(true));
+                }
+                Err(e) => e.msg,
             }
-            Ok(ReleaseAnswer::Spent { amount }) => format!("giftcards says that {amount} of it is spent"),
-            Err(e) => e.msg,
+        } else {
+            let told = match self.holds() {
+                Ok(holds) => answer(holds.release(card.id.clone())).await,
+                Err(e) => Err(e),
+            };
+            match told {
+                Ok(ReleaseAnswer::Released) => {
+                    self.told(RELEASED_SQL, &card.id).await?;
+                    return Ok(Some(true));
+                }
+                Ok(ReleaseAnswer::Spent { amount }) => format!("giftcards says that {amount} of it is spent"),
+                Err(e) => e.msg,
+            }
         };
-        tracing::warn!(key, error = %why, "store: a gift card was not released; asking again");
-        sqlx::query(RELEASE_AGAIN_SQL)
-            .bind(&key)
-            .bind(generation)
-            .bind(backoff_secs(attempts))
+        tracing::warn!(key = card.id, spending = card.spending, error = %why, "store: giftcards did not end a hold; asking again");
+        sqlx::query(TELL_AGAIN_SQL)
+            .bind(&card.id)
+            .bind(card.generation)
+            .bind(backoff_secs(card.attempts))
             .bind(&why)
             .execute(&self.pool)
             .await
             .map_err(internal)?;
         Ok(Some(false))
+    }
+
+    async fn told(&self, sql: &'static str, id: &str) -> Result<(), Error> {
+        sqlx::query(sql).bind(id).execute(&self.pool).await.map_err(internal)?;
+        Ok(())
+    }
+
+    /// The order is paid with a hold that `giftcards` will never spend: an operator sees it among the refund problems.
+    async fn record_refused(&self, card: &ToTell, answer: &SpendAnswer) -> Result<(), Error> {
+        let why = match answer {
+            SpendAnswer::Spent { amount } => format!("giftcards spent {amount} of the card"),
+            SpendAnswer::Released => "giftcards says that the hold was released".to_owned(),
+            SpendAnswer::NoSuchHold => "giftcards does not know the hold".to_owned(),
+        };
+        tracing::error!(order_id = card.order_id, key = card.id, error = %why, "store: a gift card did not pay its part of an order");
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        lock_order_on(&mut tx, &card.order_id).await?;
+        sqlx::query(REFUSED_SQL)
+            .bind(&card.id)
+            .bind(&why)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal)?;
+        settle_attention_on(&mut tx, &card.order_id).await?;
+        tx.commit().await.map_err(internal)
     }
 }
 

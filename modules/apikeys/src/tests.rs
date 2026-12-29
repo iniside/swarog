@@ -364,6 +364,7 @@ const STORE_READS_EXCLUDED: &[(&str, &str)] = &[
     ("store.cancelOrder", STOREFRONT_ONLY),
     ("store.putCardOnOrder", NO_PAGE_YET),
     ("store.takeCardOffOrder", NO_PAGE_YET),
+    ("store.payOrderWithCard", NO_PAGE_YET),
 ];
 
 // ---- Integration: the Keys capability over the live store ------------------

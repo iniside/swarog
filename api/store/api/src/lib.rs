@@ -698,6 +698,22 @@ pub trait Storefront: Send + Sync {
     #[retry_safe]
     async fn take_card_off_order(&self, identity: Identity, order_id: String) -> Result<Order, Error>;
 
+    /// Pays the caller's `pending` order with the gift card on it, which has to cover all of it, and answers the order as
+    /// paid. For an order with something left to pay `begin_payment` is the call. The refusals are `GIFT_CARD_NOT_ENOUGH`,
+    /// `GIFT_CARD_CHANGING`, `GIFT_CARD_ORDER_NOT_OPEN` and `METHOD_CHANGE_STILL_OPEN`; another user's or an unknown order is
+    /// `Status::NotFound`, as is the call at a process that does not know it yet.
+    ///
+    /// Retry-safe because an order is paid once: one that a gift card paid before is answered as it is.
+    #[http(
+        verb = "POST",
+        path = "/store/orders/{id}/gift-card/pay",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn pay_order_with_card(&self, identity: Identity, order_id: String) -> Result<Order, Error>;
+
     /// Cancels the caller's `pending` order and returns it: its stock is free at once and its open
     /// checkout session is expired at the provider soon after. A payment that still arrives makes the
     /// order `paid` with the reason `paid_after_cancel`, as for an order whose checkout expired.

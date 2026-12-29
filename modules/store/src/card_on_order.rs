@@ -217,7 +217,7 @@ struct TakeOffRow {
     closing: Closing,
 }
 
-fn refused(word: &str, why: &str) -> Error {
+pub(crate) fn refused(word: &str, why: &str) -> Error {
     Error::conflict(format!("{word}: {why}"))
 }
 
@@ -232,7 +232,7 @@ pub(crate) fn nothing_to_pay() -> Error {
     refused(NOTHING_TO_PAY, "nothing is left to pay for the order")
 }
 
-fn not_open() -> Error {
+pub(crate) fn not_open() -> Error {
     refused(GIFT_CARD_ORDER_NOT_OPEN, "the order cannot be paid any more")
 }
 
@@ -454,7 +454,7 @@ impl Service {
         Ok(())
     }
 
-    async fn order_with_card(&self, order_id: &str) -> Result<Order, Error> {
+    pub(crate) async fn order_with_card(&self, order_id: &str) -> Result<Order, Error> {
         self.load_order(order_id)
             .await?
             .ok_or_else(|| internal(format!("order {order_id} vanished")))

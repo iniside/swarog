@@ -711,6 +711,7 @@ store.openRecurringOrder	cart.product_id	wire
 store.openRecurringOrder	key	wire
 store.openRecurringOrder	user_id	wire
 store.orderOwner	order_id	wire
+store.payOrderWithCard	order_id	external
 store.productsByCode	codes	external
 store.putCardOnOrder	card_id	external
 store.putCardOnOrder	order_id	external

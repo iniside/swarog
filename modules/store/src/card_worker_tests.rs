@@ -127,7 +127,7 @@ async fn a_session_being_opened_or_looked_for_keeps_the_hold_too() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_card_of_a_paid_order_stays_and_is_not_looked_at_again() {
+async fn the_card_an_older_store_left_on_a_paid_order_is_spent() {
     let Some((k, cards)) = with_card(1_800).await else {
         return;
     };
@@ -138,15 +138,19 @@ async fn the_card_of_a_paid_order_stays_and_is_not_looked_at_again() {
         ..payment(&k.order(&p).await)
     };
     assert_eq!(k.svc().mark_paid(rest).await.unwrap(), PaidOutcome::Paid);
-    pass_when_due(&k, &p).await;
-    let due: Option<bool> = sqlx::query_scalar("SELECT next_attempt_at IS NOT NULL FROM store.order_cards")
-        .fetch_one(&k.pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        (attempts(&k, &p).await, due, cards.left(CARD)),
-        (vec!["held".into()], Some(false), 0)
-    );
+    for left_so in [
+        "UPDATE store.order_cards SET state = 'held', next_attempt_at = NULL WHERE order_id = $1",
+        "UPDATE store.order_cards SET state = 'held', next_attempt_at = now() WHERE order_id = $1",
+        "UPDATE store.order_cards SET state = 'removing', next_attempt_at = now() WHERE order_id = $1",
+    ] {
+        run(&k, left_so, &p).await;
+        k.svc().cards_pass(10).await.unwrap();
+        assert_eq!(
+            (attempts(&k, &p).await, cards.left(CARD)),
+            (vec!["spent".into()], 0),
+            "{left_so}"
+        );
+    }
     k.close().await;
 }
 

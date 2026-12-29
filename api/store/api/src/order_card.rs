@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The words a refusal of `Storefront::put_card_on_order` and `Storefront::take_card_off_order` starts with, as with
-/// `CHECKOUT_TOTAL_CHANGED`; the status is `Status::Conflict` where nothing else is said. The `METHOD_CHANGE_*` words come
+/// The words a refusal of `Storefront::put_card_on_order`, `Storefront::take_card_off_order` and
+/// `Storefront::pay_order_with_card` starts with, as with `CHECKOUT_TOTAL_CHANGED`; the status is `Status::Conflict` where nothing else is said. The `METHOD_CHANGE_*` words come
 /// too, when the open checkout of the order cannot be closed: the card then stays as it was.
 ///
 /// A card is being put on the order or taken off it by another call, or one taken off is still being given back. Try again
@@ -34,6 +34,9 @@ pub const GIFT_CARD_CLOSED: &str = "gift_card_closed";
 pub const GIFT_CARD_OTHER_CURRENCY: &str = "gift_card_other_currency";
 /// Nothing is left on the card, or so little of the order that the rest could not be paid another way.
 pub const GIFT_CARD_EMPTY: &str = "gift_card_empty";
+/// No gift card is on the order, or the one that is leaves something to pay: the answer of
+/// `Storefront::pay_order_with_card` alone.
+pub const GIFT_CARD_NOT_ENOUGH: &str = "gift_card_not_enough";
 
 /// How a gift card stands on an order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -12,6 +12,7 @@ use storeapi::{
 
 use crate::card_on_order::shown;
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
+use crate::order_cards::BY_CARD;
 use crate::order_choices::{mismatched, parse_decision};
 use crate::order_company::CompanyColumns;
 use crate::recurring_charges::CHARGED;
@@ -357,7 +358,9 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             created_at: row.created_at,
             payable_until: row.payable_until,
             paid_at: row.paid_at,
-            paid_provider: row.paid_provider.filter(|provider| provider != CHARGED),
+            paid_provider: row
+                .paid_provider
+                .filter(|provider| provider != CHARGED && provider != BY_CARD),
             paid_method: row.paid_method,
             cancelled_at: row.cancelled_at,
             refund_requested_at: row.refund_requested_at,

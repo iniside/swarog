@@ -13,6 +13,7 @@
 mod admin;
 mod capabilities;
 mod card_on_order;
+mod card_payment;
 mod card_words;
 mod card_worker;
 mod cart_products;
@@ -551,6 +552,7 @@ impl Module for StoreModule {
             .sql(payout_checks::PAYOUT_CHECKS_DDL)
             .sql(payout_checks::PAYOUT_CHECKS_FUNCTIONS_DDL)
             .sql(card_on_order::CARD_ON_ORDER_FUNCTIONS_DDL)
+            .sql(card_payment::CARD_PAYMENT_FUNCTIONS_DDL)
             .sql(card_worker::CARD_WORKER_FUNCTIONS_DDL)
             .index(
                 "store.payout_missing_due_idx",
@@ -588,6 +590,7 @@ impl Module for StoreModule {
             .index(order_cards::ONE_CARD_INDEX, order_cards::ONE_CARD_INDEX_DDL)
             .index(order_cards::ORDER_INDEX, order_cards::ORDER_INDEX_DDL)
             .index(order_cards::DUE_INDEX, order_cards::DUE_INDEX_DDL)
+            .index(card_worker::UNWATCHED_INDEX, card_worker::UNWATCHED_INDEX_DDL)
             .index(card_worker::OPEN_EXPIRIES_INDEX, card_worker::OPEN_EXPIRIES_INDEX_DDL)
             .index(
                 "store.payment_mismatches_order_idx",

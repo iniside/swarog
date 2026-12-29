@@ -352,14 +352,26 @@ async fn refunds_and_returned_payments_count_the_provider_s_part() {
     let open: Vec<_> = open.iter().map(|o| (o.kind.as_str(), o.amount)).collect();
     assert_eq!(open, [("returned_unclear", Some(DUE))]);
 
-    k.svc().request_refund(&p.id).await.unwrap();
-    let asked: i64 =
-        sqlx::query_scalar("SELECT amount FROM store.payment_jobs WHERE kind = 'refund' AND order_id = $1")
-            .bind(&p.id)
-            .fetch_one(&k.pool)
-            .await
-            .unwrap();
-    assert_eq!(asked, DUE);
+    assert_eq!(
+        k.svc().request_refund(&p.id).await.unwrap_err().status,
+        Status::Conflict
+    );
+    assert_eq!(
+        k.rows("payment_jobs").await,
+        0,
+        "nothing gives the part of the card back yet"
+    );
+    // As an older store asked for it.
+    sqlx::query(
+        "INSERT INTO store.payment_jobs (kind, order_id, provider, ref, amount, currency) \
+         VALUES ('refund', $1, 'fake', $2, $3, 'PLN')",
+    )
+    .bind(&p.id)
+    .bind(&fact.payment_ref)
+    .bind(DUE)
+    .execute(&k.pool)
+    .await
+    .unwrap();
 
     let returned = VerifiedReversal {
         order_id: p.id.clone(),

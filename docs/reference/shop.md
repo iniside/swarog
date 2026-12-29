@@ -42,7 +42,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 |---|---|---|
 | `store-svc` | `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`) | an optional peer: without it `store-svc` stays ready and only the requests for a company are refused; `cmd/store-svc/src/lib.rs` |
 | `store-svc` | `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) | an optional peer: without it only the charges of subscriptions' orders and the copying of payouts wait |
-| `store-svc` | `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`) | an optional peer: the store asks it nothing yet ([giftcards.md](giftcards.md)) |
+| `store-svc` | `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`) | an optional peer: without it no gift card is put on an order, and holds wait to be released or spent ([giftcards.md](giftcards.md)) |
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
 | `wishes-svc` | `STORE_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`) | `cmd/wishes-svc/src/main.rs:16-18` |
@@ -826,8 +826,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   - When the amount changes while a provider opens the session, that session is queued for expiry and the call is a 409: the next press opens
     one for what is due.
   - No provider can be registered as `giftcards`.
-- **A gift card on an order** (`modules/store/src/card_on_order.rs`, `card_worker.rs`). Paying the order does not spend the card yet, and an
-  order that a card covers whole cannot be paid yet; gift cards are switched off until then.
+- **A gift card on an order** (`modules/store/src/card_on_order.rs`, `card_worker.rs`, `card_payment.rs`). An order with a card
+  cannot be refunded yet; gift cards are switched off until then.
   - `POST /store/orders/{id}/gift-card` (`store.putCardOnOrder`, a user) with `card_id` holds what the card has for the caller's `pending`
     order, and `POST /store/orders/{id}/gift-card/remove` (`store.takeCardOffOrder`) lets it go. Both answer the order, may be repeated, and
     refuse with a word of `api/store/api/src/order_card.rs`. `Order.card` tells the card, its part and what is left to pay.
@@ -838,7 +838,18 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
     `gift_card_changing` until it ends: by an answer, by taking the card off, or after five minutes by the worker.
   - A card taken off pays nothing from that moment. `giftcards` is told until it answers; until then no other card can be put on.
   - The worker looks at the order of a held card every 30 seconds. The hold of a cancelled order is released once every session that was
-    to be expired is, none is looked for, and one whose answer was lost has ended two minutes ago. This loop is apart from the others.
+    to be expired is, none is looked for, and one whose answer was lost has ended two minutes ago. This loop is apart from the others. A
+    session the store gave up looking for counts as open until two minutes after its end too; its row of `store.session_takeovers` stays till then.
+  - The payment of the rest pays the order as any payment does. `POST /store/orders/{id}/gift-card/pay` (`store.payOrderWithCard`, a user) pays
+    one the card covers whole, with `giftcards` as its provider and the row of the card as the reference; `Order.paid_provider` leaves that
+    name out. It asks no other module. 409s: `gift_card_not_enough` and the words of the calls above. Stock, events and mails are those of any order.
+  - Marking the order paid makes the card `spending` in the same transaction, and the worker tells `giftcards` until it lands. When that
+    says that the hold is not there or was for another amount, the card is `refused`, the order stays paid and the operator sees it among
+    the refund problems.
+  - A payment that comes for a cancelled order that ever had a card and is not what is due is a mismatch that is refunded by itself.
+  - Until the card's part can be given back, a whole or partial refund of an order with a card is a 409 and nothing is kept, the refund of
+    an order short of stock is not offered, and the automatic one leaves it out. When the provider returned its part by itself, the
+    operator sees the card's part among the refund problems.
 - **After a mismatched payment** (`modules/store/src/payments.rs`). The order still has one recorded session. When the order got a mismatched
   payment at the session's provider, `begin_payment` first asks that provider how the session stands. A session that brought such a
   payment is spent, whether or not the money was asked back: the press opens a new one for the full amount, at any provider. Any other

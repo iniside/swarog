@@ -372,6 +372,10 @@ impl Storefront for FakeShop {
         unreachable!("no subscription asks this")
     }
 
+    async fn pay_order_with_card(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no subscription asks this")
+    }
+
     async fn cancel_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
         unreachable!("no subscription asks this")
     }

@@ -235,7 +235,7 @@ async fn a_paid_transition_emits_exactly_one_order_paid() {
     cleanup(&pool, &o.id).await;
 }
 
-async fn own_product(svc: &Service, pool: &PgPool, stock: i64) -> (String, String) {
+pub(crate) async fn own_product(svc: &Service, pool: &PgPool, stock: i64) -> (String, String) {
     let r = unique("own-");
     svc.upsert_own_products(vec![decl(&r, 100)]).await.unwrap();
     svc.set_own_level(r.clone(), stock).await.unwrap();

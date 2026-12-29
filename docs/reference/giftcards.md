@@ -7,7 +7,7 @@ it. `store` requires the module and it does not know `store`. The plan is
 
 **What works now.** A signed-in customer adds a card by its code and reads what is on it and what came and went, once gift cards
 are switched on. They are off at the start and nothing switches them on yet but a row in the database; nothing but the tests makes a card yet
-(`modules/giftcards/src/making.rs`), and there is no admin page. A card can be put on an unpaid order, but no payment spends it yet
+(`modules/giftcards/src/making.rs`), and there is no admin page. A card can be put on an unpaid order and pays it whole or in part; no refund gives anything back to it yet
 ([shop.md](shop.md), **A gift card on an order**).
 
 | Call, signed in | What it answers | Wire method |

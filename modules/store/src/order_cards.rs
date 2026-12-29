@@ -9,7 +9,8 @@ pub(crate) const BY_CARD: &str = "giftcards";
 /// `card_number` is what people call the card by. `reason` is why the attempt was refused or the card released.
 /// `asking`: the hold has no answer yet. `held`: `amount` is off the card. `removing`: the customer takes the card off and the
 /// session at the provider is being closed. `spending`: the order is paid and `giftcards` is still to be told. `releasing`: the
-/// card no longer pays and `giftcards` is still to be told. `spent` and `released` are ends. Nothing is to be asked while
+/// card no longer pays and `giftcards` is still to be told. `spent` and `released` are ends, and so is `refused`: the order is
+/// paid, but `giftcards` says that the hold is not there or of another amount, which an operator has to settle. Nothing is to be asked while
 /// `next_attempt_at` is null. The words have no closed list, as a constraint of a table that is there cannot be widened.
 ///
 /// `payment_session_amounts`: what each session was opened for. A session of an older store has no row and was opened for

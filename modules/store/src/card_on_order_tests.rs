@@ -71,6 +71,11 @@ impl Cards {
         self.kept.lock().unwrap().left[card]
     }
 
+    /// Forgets every hold, as a database restored from a copy would.
+    pub(crate) fn forget(&self) {
+        self.kept.lock().unwrap().holds.clear();
+    }
+
     /// The calls since the last question.
     pub(crate) fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.kept.lock().unwrap().asked)
@@ -140,15 +145,30 @@ impl Holds for Cards {
             *kept.left.get_mut(&hold.card_id).unwrap() += amount;
             *answer = HoldAnswer::Released;
         }
+        if let HoldAnswer::Spent { amount } = *answer {
+            return leave(&goes, ReleaseAnswer::Spent { amount });
+        }
         leave(&goes, ReleaseAnswer::Released)
     }
 
-    async fn spend(&self, _: String) -> Result<SpendAnswer, Error> {
-        unreachable!("no order is paid with a card yet")
+    async fn spend(&self, key: String) -> Result<SpendAnswer, Error> {
+        let goes = self.arrive("spend")?;
+        let kept = &mut *self.kept.lock().unwrap();
+        let told = match kept.holds.get_mut(&key).map(|(_, answer)| answer) {
+            None => SpendAnswer::NoSuchHold,
+            Some(answer) => match *answer {
+                HoldAnswer::Held { amount, .. } | HoldAnswer::Spent { amount } => {
+                    *answer = HoldAnswer::Spent { amount };
+                    SpendAnswer::Spent { amount }
+                }
+                _ => SpendAnswer::Released,
+            },
+        };
+        leave(&goes, told)
     }
 
     async fn give_back(&self, _: String, _: String, _: i64) -> Result<GiveBackAnswer, Error> {
-        unreachable!("no order is paid with a card yet")
+        unreachable!("nothing is given back to a card yet")
     }
 }
 
@@ -193,7 +213,7 @@ pub(crate) async fn run(k: &Kit, sql: &'static str, p: &Placed) {
 }
 
 /// The amounts of the order's sessions that are open at the provider.
-async fn open_at_fake(k: &Kit, p: &Placed) -> Vec<i64> {
+pub(crate) async fn open_at_fake(k: &Kit, p: &Placed) -> Vec<i64> {
     sqlx::query_scalar("SELECT amount FROM store.fake_sessions WHERE order_id = $1 AND state = 'open'")
         .bind(&p.id)
         .fetch_all(&k.pool)

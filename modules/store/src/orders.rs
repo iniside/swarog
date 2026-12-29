@@ -128,9 +128,14 @@ macro_rules! keep_method {
     };
 }
 
+/// The card that pays a part of the order is to be spent from here on.
 const MARK_PAID_SQL: &str = concat!(
     keep_method!("$4"),
-    "UPDATE store.orders SET state = 'paid', paid_at = now(), paid_provider = $1, payment_ref = $2, \
+    ", spending AS ( \
+       UPDATE store.order_cards SET state = 'spending', next_attempt_at = now(), updated_at = now() \
+        WHERE order_id = $3 AND state IN ('held', 'removing') \
+     ) \
+     UPDATE store.orders SET state = 'paid', paid_at = now(), paid_provider = $1, payment_ref = $2, \
             updated_at = now() \
       WHERE id = $3"
 );
@@ -140,6 +145,7 @@ const PAID_ROW_SQL: &str = "\
 SELECT user_id, source, state, currency, total, store.payment_amount(id, $2), paid_provider, payment_ref, \
        (SELECT c.company_id FROM store.order_companies c WHERE c.order_id = orders.id), \
        EXISTS (SELECT 1 FROM store.recurring_orders r WHERE r.order_id = orders.id), \
+       EXISTS (SELECT 1 FROM store.order_cards c WHERE c.order_id = orders.id), \
        EXISTS (SELECT 1 FROM store.purged_users u WHERE u.user_id = orders.user_id) \
   FROM store.orders WHERE id = $1";
 
@@ -228,6 +234,7 @@ type PaidRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    bool,
     bool,
     bool,
 );
@@ -522,6 +529,7 @@ impl Service {
             payment_ref,
             company_id,
             recurring,
+            carded,
             account_gone,
         )) = row
         else {
@@ -534,7 +542,9 @@ impl Service {
         // once the account is gone.
         let unsendable = recurring && (state == "cancelled" || (state == "pending" && account_gone));
         if fact.currency != currency || fact.amount != worth || another_payment || unsendable {
-            keep_mismatch_on(conn, fact, unsendable || (recurring && state != "pending")).await?;
+            // The card of a cancelled order may be released by now, so no later payment makes up its whole amount.
+            let give_back = unsendable || (recurring && state != "pending") || (carded && state == "cancelled");
+            keep_mismatch_on(conn, fact, give_back).await?;
             return Ok(PaidOutcome::Mismatch);
         }
         let outcome = match state.as_str() {

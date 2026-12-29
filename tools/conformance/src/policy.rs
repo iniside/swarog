@@ -603,6 +603,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("store.listProducts", "cursor", External), Opaque { rationale: STORE_CURSOR_RATIONALE }),
         (key("store.myOrders", "cursor", External), Opaque { rationale: STORE_CURSOR_RATIONALE }),
         (key("store.orderOwner", "order_id", Wire), Opaque { rationale: STORE_ORDER_LOOKUP_RATIONALE }),
+        (key("store.payOrderWithCard", "order_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
         (key("store.putCardOnOrder", "card_id", External), Opaque { rationale: "an opaque uuid: store::card_on_order::put_card_on_order answers any id store::catalog::is_uuid_text does not admit as an unknown gift card before any statement; a well-formed one is a bound parameter kept with the attempt and compared by giftcards with the ids of the caller's cards" }),
         (key("store.putCardOnOrder", "order_id", External), Opaque { rationale: STORE_UUID_RATIONALE }),
         (key("store.receivedProducts", "product_ids", Wire), Opaque { rationale: "opaque uuids, at most storeapi::MAX_RECEIVED_PRODUCTS per call: store::received refuses a longer list as Invalid before any statement and binds only those store::catalog::is_uuid_text admits, only as lookup parameters (= ANY); nothing is stored, and each id goes back only to the caller that sent it" }),

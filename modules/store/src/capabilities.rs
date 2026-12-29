@@ -285,6 +285,10 @@ impl Storefront for Service {
         Service::take_card_off_order(self, identity, order_id).await
     }
 
+    async fn pay_order_with_card(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
+        Service::pay_order_with_card(self, identity, order_id).await
+    }
+
     async fn cancel_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
         Service::cancel_order(self, identity, order_id).await
     }

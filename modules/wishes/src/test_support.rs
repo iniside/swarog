@@ -439,6 +439,10 @@ impl Storefront for FakeStore {
         unreachable!("no list asks this")
     }
 
+    async fn pay_order_with_card(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no list asks this")
+    }
+
     async fn cancel_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
         unreachable!("no list asks this")
     }
