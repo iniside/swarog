@@ -395,6 +395,8 @@ payments.chargeByKey	key	wire
 payments.moveSchedule	caller	wire
 payments.moveSchedule	first_day	wire
 payments.moveSchedule	reference	wire
+payments.payout	payout_id	wire
+payments.payoutLines	payout_id	wire
 payments.refundCharge	caller	wire
 payments.refundCharge	key	wire
 payments.refundCharge	refund_key	wire

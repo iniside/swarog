@@ -12,7 +12,7 @@
 //! - `claims` counts the claims, so it also tells the holder of the latest one. `failures` counts the questions in a row
 //!   without an answer. The pauses grow with it, and with `reading` after a start from the beginning.
 //! - `payout_lines`: what the net is made of, in the currency of the payout; `own_amount` and `own_currency` are those
-//!   of the payment, refund or dispute itself. A line is known by the provider's id of it, and one that comes again takes
+//!   of the payment, refund or dispute itself, never negative. A line is known by the provider's id of it, and one that comes again takes
 //!   on its new contents. `reading` is the reading that saw it last, `seq` a lasting order to read them in. The
 //!   `charge_*` columns are copied from the charge of this module the payment is of.
 //! - Only the lines of the reading that has just ended are added up, and the transaction that closes the payout deletes

@@ -114,6 +114,38 @@ fn a_schedule_has_no_route_and_can_be_asked_for_again() {
     assert!(wire.iter().all(|op| op.retry_mode == RetryMode::OnceAfterReconnect));
 }
 
+/// No route leads to a payout; both calls only read.
+#[test]
+fn a_payout_has_no_route_and_can_be_asked_for_again() {
+    assert!(payouts_rpc::route_bindings().is_empty());
+    let mut modes: Vec<_> = payouts_rpc::wire_ops()
+        .iter()
+        .map(|op| (op.method, op.retry_mode))
+        .collect();
+    modes.sort_by_key(|(method, _)| *method);
+    let again = RetryMode::OnceAfterReconnect;
+    assert_eq!(modes, [("payments.payout", again), ("payments.payoutLines", again)]);
+}
+
+/// Words of a later process, and a line with nothing but what every line has.
+#[test]
+fn a_payout_and_its_lines_are_read_with_words_this_process_does_not_know() {
+    let payout = r#"{"id":"p","provider":"fake","reference":"po","currency":"PLN","net":-5,"arrives_on":"2027-01-31","state":"held","reason":"later"}"#;
+    let read: Payout = serde_json::from_str(payout).unwrap();
+    assert_eq!(
+        (read.state, read.reason, read.detail, read.closed_at),
+        (PayoutState::Other, Some(PayoutReason::Other), None, None)
+    );
+    let line = r#"{"reference":"l","kind":"later","provider_kind":"w","amount":-5,"fee":0,"net":-5,"made_at":"2027-01-31T00:00:00Z"}"#;
+    let answer = format!(r#"{{"lines":{{"lines":[{line}],"next":null}}}}"#);
+    let PayoutLinesAnswer::Lines(page) = serde_json::from_str(&answer).unwrap() else {
+        panic!("{answer}")
+    };
+    assert_eq!((page.lines[0].kind, page.next), (PayoutLineKind::Other, None));
+    let not_closed = serde_json::to_string(&PayoutLinesAnswer::NotClosed).unwrap();
+    assert_eq!(not_closed, r#""not_closed""#);
+}
+
 /// An older process does not tell how many schedules use a method, which is not the same as none.
 #[test]
 fn a_method_is_read_with_and_without_its_schedules() {

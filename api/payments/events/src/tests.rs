@@ -2,8 +2,9 @@ use bus::HistoryPolicy;
 use serde_json::json;
 
 use crate::{
-    golden_samples, ChargeChanged, ChargeReversed, MethodChange, MethodChanged, PeriodDue, ReversalKind, ReversalState,
-    ScheduleChange, ScheduleChanged, CHARGE_CHANGED, CHARGE_REVERSED, METHOD_CHANGED, PERIOD_DUE, SCHEDULE_CHANGED,
+    golden_samples, ChargeChanged, ChargeReversed, MethodChange, MethodChanged, PayoutChanged, PayoutState, PeriodDue,
+    ReversalKind, ReversalState, ScheduleChange, ScheduleChanged, CHARGE_CHANGED, CHARGE_REVERSED, METHOD_CHANGED,
+    PAYOUT_CHANGED, PERIOD_DUE, SCHEDULE_CHANGED,
 };
 
 #[test]
@@ -116,5 +117,26 @@ fn a_schedule_that_lost_its_method_is_told_with_a_word_an_older_reader_takes_too
         let mut told = sample.clone();
         told["change"] = json!(word);
         assert_eq!(serde_json::from_value::<ScheduleChanged>(told).unwrap().change, change);
+    }
+}
+
+#[test]
+fn a_payout_is_told_with_its_state_and_no_sum() {
+    let contract = *PAYOUT_CHANGED.contract();
+    assert_eq!((contract.topic, contract.version), ("payments.payout_changed", 1));
+    assert_eq!(contract.history, HistoryPolicy::MinRetention { days: 30 });
+    let (topic, _, sample) = &golden_samples()[6];
+    assert_eq!(*topic, contract.topic);
+    let wire = json!({"payout_id": "payout-1", "provider": "fake", "state": "closed"});
+    assert_eq!(*sample, wire);
+    for (word, state) in [
+        ("reading", PayoutState::Reading),
+        ("closed", PayoutState::Closed),
+        ("failed", PayoutState::Failed),
+        ("of a later version", PayoutState::Other),
+    ] {
+        let mut told = wire.clone();
+        told["state"] = json!(word);
+        assert_eq!(serde_json::from_value::<PayoutChanged>(told).unwrap().state, state);
     }
 }

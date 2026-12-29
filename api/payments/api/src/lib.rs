@@ -1,6 +1,6 @@
 //! `paymentsapi` — the payments module's pure, transport-free capability contract: whether real money can be
 //! charged here at all, how a person saves, sees and removes a payment method, and how another module charges one
-//! ([`Charges`]) and is told when the next period is due ([`Schedules`]). The edge glue lives in `paymentsrpc`.
+//! ([`Charges`]), is told when the next period is due ([`Schedules`]) and asks what a provider paid out ([`Payouts`]). The edge glue lives in `paymentsrpc`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -8,9 +8,11 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod charges;
+mod payouts;
 mod schedules;
 
 pub use charges::*;
+pub use payouts::*;
 pub use schedules::*;
 
 /// Whether a payment provider is armed: set up with its secrets, so that methods can be saved and charged.

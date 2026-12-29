@@ -267,7 +267,7 @@ pub struct PayoutLine {
     pub amount: i64,
     pub fee: i64,
     pub net: i64,
-    /// The amount of the payment, refund or dispute itself, in `own_currency`.
+    /// The amount of the payment, refund or dispute itself, in `own_currency`. Never negative: only `amount` has the sign.
     pub own_amount: Option<i64>,
     pub own_currency: Option<String>,
     /// The payment it is about, also for a refund or a dispute.

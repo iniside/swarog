@@ -5,7 +5,7 @@
 //! them can be used. A person saves a card on the provider's page (`savings`, asked about by `savings_job`) after agreeing
 //! to a text (`consent`), and removes it again (`methods`, `removals`); an operator ends a removal the provider
 //! never answers (`given_up`). Another module charges a saved card once per key, can cancel the charge
-//! (`charges`) and gives its money back (`charges::refunds`), and is told when the next period of a schedule is due (`schedules`). What a provider paid out is read line by line (`payouts`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe
+//! (`charges`) and gives its money back (`charges::refunds`), and is told when the next period of a schedule is due (`schedules`). What a provider paid out is read line by line (`payouts`), and another module asks for it (`payout_lookup`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe
 //! (`stripe`). The secrets of a provider are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. A provider tells what happened by webhooks
 //! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted`
@@ -28,6 +28,7 @@ mod given_up;
 mod job;
 mod methods;
 mod methods_schema;
+mod payout_lookup;
 mod payouts;
 mod payouts_schema;
 mod pretended;
@@ -64,6 +65,7 @@ use crate::fake::Fake;
 use crate::fake_sender::FakeSender;
 use crate::job::Job;
 use crate::methods::Lookup;
+use crate::payout_lookup::PayoutLookup;
 use crate::payouts::Payouts;
 use crate::registry::Registry;
 use crate::removals::Removals;
@@ -135,6 +137,12 @@ impl PaymentsModule {
         })
     }
 
+    fn payout_lookup(&self) -> Arc<PayoutLookup> {
+        Arc::new(PayoutLookup {
+            pool: self.registry().pool.clone(),
+        })
+    }
+
     fn savings(&self) -> Arc<Savings> {
         self.savings
             .get()
@@ -184,6 +192,8 @@ impl Module for PaymentsModule {
             .provide::<dyn Schedules>(paymentsapi::schedules_rpc::REGISTRY_KEY, scheduling);
         ctx.registry()
             .provide::<dyn SavedMethods>(paymentsapi::saved_methods_rpc::REGISTRY_KEY, self.lookup());
+        ctx.registry()
+            .provide::<dyn paymentsapi::Payouts>(paymentsapi::payouts_rpc::REGISTRY_KEY, self.payout_lookup());
         Ok(())
     }
 
@@ -239,6 +249,12 @@ impl Module for PaymentsModule {
             edge::EdgeReg::new(move |server| paymentsrpc::saved_methods_rpc::register_server(server, lookup)),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::saved_methods_rpc::describe());
+        let payouts = self.payout_lookup();
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| paymentsrpc::payouts_rpc::register_server(server, payouts)),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::payouts_rpc::describe());
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
@@ -311,6 +327,7 @@ impl Module for PaymentsModule {
         let (savings, charging, scheduling) = (self.savings(), self.charging(), self.scheduling());
         let payouts = Payouts {
             registry: registry.clone(),
+            bus: ctx.bus().clone(),
         };
         let removals = Removals { registry };
         let died = &self.jobs_died;

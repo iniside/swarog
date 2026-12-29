@@ -521,6 +521,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             paymentsapi::schedules_rpc::describe().ops,
         ),
         (
+            "paymentsapi::payouts_rpc",
+            paymentsapi::payouts_rpc::route_bindings(),
+            paymentsapi::payouts_rpc::wire_ops(),
+            paymentsapi::payouts_rpc::body_shapes(),
+            paymentsapi::payouts_rpc::describe().ops,
+        ),
+        (
             "paymentsapi::saved_methods_rpc",
             paymentsapi::saved_methods_rpc::route_bindings(),
             paymentsapi::saved_methods_rpc::wire_ops(),

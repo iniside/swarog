@@ -4,7 +4,7 @@
 //! **No event carries card data**, the last four digits included: a consumer asks `payments` for them.
 //!
 //! Evolve additively: a new field needs `#[serde(default)]` or must be `Option`. A new [`MethodChange`], [`ScheduleChange`],
-//! [`ReversalKind`] or [`ReversalState`] is additive too, as an older consumer reads it as `Other`. Anything else is a new version.
+//! [`ReversalKind`], [`ReversalState`] or [`PayoutState`] is additive too, as an older consumer reads it as `Other`. Anything else is a new version.
 
 use std::sync::LazyLock;
 
@@ -190,6 +190,33 @@ pub struct ScheduleChanged {
 pub static SCHEDULE_CHANGED: LazyLock<EventType<ScheduleChanged>> =
     LazyLock::new(|| define("payments.schedule_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
 
+/// How a payout stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PayoutState {
+    /// Its lines are not all here, or do not add up to its net.
+    Reading,
+    /// All its lines are here and add up to its net.
+    Closed,
+    /// The bank did not take it or it was cancelled, also after `Closed`, and for good.
+    Failed,
+    /// A state this process does not know: ask `paymentsapi::Payouts::payout`.
+    #[serde(other)]
+    Other,
+}
+
+/// A payout is new, or its state or the reason why it does not close changed. So `Reading` can come many times: a consumer keys on the
+/// event and asks `paymentsapi::Payouts::payout` how the payout stands, the reason included.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayoutChanged {
+    pub payout_id: String,
+    pub provider: String,
+    pub state: PayoutState,
+}
+
+pub static PAYOUT_CHANGED: LazyLock<EventType<PayoutChanged>> =
+    LazyLock::new(|| define("payments.payout_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     let charge = ChargeChanged {
@@ -270,6 +297,16 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             .expect("ScheduleChanged serializes to json"),
         ),
         ("payments.charge_reversed", 1, reversed(&without_references)),
+        (
+            "payments.payout_changed",
+            1,
+            serde_json::to_value(PayoutChanged {
+                payout_id: "payout-1".to_string(),
+                provider: "fake".to_string(),
+                state: PayoutState::Closed,
+            })
+            .expect("PayoutChanged serializes to json"),
+        ),
     ]
 }
 

@@ -20,7 +20,7 @@ use crate::payouts::{told, Payouts};
 use crate::registry::tests::{account, kek, set, KEK_A};
 use crate::registry::{Kind, NoAccount, SecretField};
 use crate::secrets::{load_secrets, save_secrets, SealedSet};
-use crate::test_support::{migrated, someone_waits, unique};
+use crate::test_support::{bus, migrated, someone_waits, unique};
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
 
@@ -292,6 +292,8 @@ async fn own_charges_and_refunds_are_in_the_payout_with_the_handed_ones_in_pages
         (given.amount, given.net, given.refund_ref.as_deref()),
         (-2_500, -2_500, Some(refund.refund_ref.as_str()))
     );
+    assert_eq!((given.own_amount, paid.own_amount), (Some(2_500), Some(10_000)));
+    assert!(lines.iter().all(|l| l.own_amount == Some(l.amount.abs())));
     let stray: Vec<_> = lines
         .iter()
         .filter(|l| l.payment_ref.as_deref().unwrap().starts_with("ppay_nobody_"))
@@ -324,6 +326,7 @@ async fn own_charges_and_refunds_are_in_the_payout_with_the_handed_ones_in_pages
             })],
             ..Registry::built_in(pool.clone(), Some(kek(KEK_A)))
         }),
+        bus: bus(&pool).await,
     };
     let at = account("pretended", Mode::Test);
     let mut secrets = set(at.clone(), &[]);
@@ -332,8 +335,9 @@ async fn own_charges_and_refunds_are_in_the_payout_with_the_handed_ones_in_pages
     save_secrets(&pool, key, name, &secrets, None, "ann", open)
         .await
         .unwrap();
-    let mut conn = pool.acquire().await.unwrap();
-    assert!(told(&mut conn, name, &at, &held).await.unwrap());
+    let mut tx = pool.begin().await.unwrap();
+    assert!(told(&mut tx, &reading.bus, name, &at, &held).await.unwrap());
+    tx.commit().await.unwrap();
     reading.read_due(20).await.unwrap();
     let stands: (String, i64) = sqlx::query_as(
         "SELECT p.state, count(l.line_ref) FROM payments.payouts p \

@@ -19,6 +19,7 @@ known, the pretended one and Stripe. A charge can be cancelled and, once it is p
 | `GET /payments/methods`, signed in | `methods`: the caller's, the newest first, each with `id`, `brand`, `last_four`, expiry, `state` (`active`, `expired`) and `schedules`, how many schedules that have not ended use it. An older process leaves `schedules` out, which never means none | `payments.myMethods` |
 | `DELETE /payments/methods/{id}`, signed in | 204: the method is out of use at once. Again is no error; one of somebody else is a 404 | `payments.removeMethod` |
 | No route, for another module: `paymentsapi::SavedMethods` | the method of an id with owner, provider, `state` (`active`, `expired`, `removed`), brand and last four digits; `None` when there never was one | `payments.savedMethod` |
+| No route, for another module: `paymentsapi::Payouts` | a payout by its id, and its lines page by page, see **Payouts** | `payments.payout`, `payments.payoutLines` |
 
 Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route. Charges and schedules have no route:
 see **Charging** and **Schedules**. `store` makes charges for the orders of subscriptions ([shop.md](shop.md)).
@@ -392,8 +393,8 @@ the job of the thing it speaks of.
 ## Payouts
 
 What a provider paid out to the bank account, read line by line (`modules/payments/src/payouts.rs`) so that another module can find
-the payments behind a transfer. Only the pretended provider has payouts so far, made on request (below); Stripe lists none.
-No page shows them and no contract gives them out yet.
+the payments behind a transfer. Only the pretended provider has payouts so far, made on request (see **Providers** above); Stripe lists none
+yet. No page shows them; `paymentsapi::Payouts` gives them out.
 
 - **A payout** gets its row from a webhook that says its contents are final, or from a sweep of the last 30 days, which also finds one that failed. The
   sweep runs at the start of the process, once a day, and within a minute after a key of another account is entered; a long list goes on where it was. One made by hand is left out, as the provider never tells what is in it.
@@ -408,6 +409,13 @@ No page shows them and no contract gives them out yet.
 - **`failed`** when the bank did not take it or it was cancelled, also after `closed`, and for good. The lines of a closed one stay.
 - **Another account.** A payout does not keep the provider's account from being changed, as nothing of ours is under way with it. It waits
   with `no_key` and is read on when a key of its account is entered again.
+
+- **For another module** (`paymentsapi::Payouts`, `modules/payments/src/payout_lookup.rs`): `payout` tells how one stands, with `reason` and
+  `detail`; `payout_lines` gives at most 200 lines a call, in a lasting order, and `next` to go on with. Without a `closed_at` it answers
+  `not_closed`, also for a payout that failed before it had closed. An error, a `NotFound` of an older process included, is no answer.
+- **The event** `payments.payout_changed` tells the id, the provider and the state in the transaction of the change: when a payout is new, and when its
+  state or its `reason` changes, back to none included. A try that ends as the one before is not told, nor is a change of `detail` alone. It carries no
+  sums and no lines: a consumer asks how the payout stands. Nobody listens yet.
 
 ## Settings
 

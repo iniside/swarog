@@ -1,5 +1,7 @@
+use std::sync::Arc;
 use std::time::Duration;
 
+use bus::Bus;
 use sqlx::{PgConnection, PgPool};
 
 /// The schema as the module makes it, twice, as a second start does.
@@ -7,6 +9,15 @@ pub(crate) async fn migrated(pool: &PgPool) {
     for _ in 0..2 {
         crate::schema::ddl(pool).run().await.unwrap();
     }
+}
+
+/// A bus whose events are kept in `asyncevents.events` of the test database.
+pub(crate) async fn bus(pool: &PgPool) -> Arc<Bus> {
+    let plane = asyncevents::Plane::new(pool.clone(), testdb::dsn()).unwrap();
+    plane.migrate().await.unwrap();
+    Arc::new(Bus::with_transport(
+        asyncevents::testing::transport(pool.clone()).handle(),
+    ))
 }
 
 pub(crate) async fn unique(pool: &PgPool) -> String {

@@ -36,6 +36,8 @@ const SCHEDULE_WORD_RATIONALE: &str = "a closed vocabulary: an enum of paymentsa
 
 const METHOD_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid admits only the 36-byte shape of hex digits and hyphens and the call answers as for a method nobody has for anything else before any statement; a bound lookup parameter that is never stored";
 
+const PAYOUT_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid admits only the 36-byte shape of hex digits and hyphens and the call answers as for a payout that does not exist for anything else before any statement; a bound lookup parameter that is never stored";
+
 /// The input policy of the payments operations that take text.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let row = |method: &str, field: &str, exposure, policy| {
@@ -87,6 +89,8 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         wire("payments.moveSchedule", "caller", opaque(SCHEDULE_LOOKUP_RATIONALE)),
         wire("payments.moveSchedule", "first_day", opaque(SCHEDULE_DAY_RATIONALE)),
         wire("payments.moveSchedule", "reference", opaque(SCHEDULE_LOOKUP_RATIONALE)),
+        wire("payments.payout", "payout_id", opaque(PAYOUT_ID_RATIONALE)),
+        wire("payments.payoutLines", "payout_id", opaque(PAYOUT_ID_RATIONALE)),
         wire("payments.refundCharge", "caller", opaque(CHARGE_LOOKUP_RATIONALE)),
         wire("payments.refundCharge", "key", opaque(CHARGE_LOOKUP_RATIONALE)),
         wire(

@@ -179,7 +179,7 @@ impl TakeFact for Taking {
                 refunds::told(conn, &kept.provider, &kept.account, &held.payment_ref, None).await
             }
             WebhookFact::Payout(held) => {
-                payouts::told(conn, &kept.provider, &kept.account, held).await?;
+                payouts::told(conn, &self.bus, &kept.provider, &kept.account, held).await?;
                 Ok(Taken::Done)
             }
             WebhookFact::MethodRemoved { method_ref } => {

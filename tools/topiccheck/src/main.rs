@@ -84,6 +84,8 @@ const ALLOW_UNSUBSCRIBED: &[&str] = &[
     "payments.method_changed",
     "payments.period_due",
     "payments.schedule_changed",
+    // The store copies the lines of a payout when it hears of it (payouts step 3).
+    "payments.payout_changed",
 ];
 
 /// Defined (contract) topics legitimately subscribed same-module on the in-process plane
@@ -236,6 +238,7 @@ fn defined_topics() -> Vec<Contract> {
         of(paymentsevents::CHARGE_REVERSED.contract()),
         of(paymentsevents::PERIOD_DUE.contract()),
         of(paymentsevents::SCHEDULE_CHANGED.contract()),
+        of(paymentsevents::PAYOUT_CHANGED.contract()),
         of(opinionsevents::TOTALS_CHANGED.contract()),
         of(webhooksevents::SOURCE_DECLARED.contract()),
         of(webhooksevents::DISPATCH_REQUESTED.contract()),

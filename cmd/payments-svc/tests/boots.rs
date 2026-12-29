@@ -15,8 +15,9 @@ use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
 use paymentsapi::{
-    CancelAnswer, ChargeAnswer, ChargeState, Charges, HeldMethodState, Interval, IntervalUnit, Methods, NewCharge,
-    NewSchedule, ProviderStatus, Providers, SavedMethods, SavingState, ScheduleAnswer, Schedules, GUEST_ACCOUNT,
+    CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, HeldMethodState, Interval, IntervalUnit, Methods,
+    NewCharge, NewSchedule, PayoutLinesAnswer, PayoutState, Payouts, ProviderStatus, Providers, SavedMethods,
+    SavingState, ScheduleAnswer, Schedules, GUEST_ACCOUNT,
 };
 
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
@@ -209,6 +210,7 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
             let method = a_method_is_saved(caller.clone(), &pool, http_port).await;
             a_method_is_charged(&ctx, method.clone(), &pool, &svc).await;
             a_period_is_told(&ctx, method.clone(), &pool).await;
+            a_payout_is_given_out(caller.clone(), &pool).await;
             a_method_is_removed(caller, method, &pool).await;
             delete_account(&pool, BOB).await;
             wait_marked(&pool, &[ANN, BOB], &svc).await;
@@ -389,7 +391,14 @@ async fn a_method_is_charged(ctx: &Context, method: String, pool: &sqlx::PgPool,
         assert!(Instant::now() < deadline, "{read:?}; log:\n{}", svc.log_text());
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
-    assert_eq!(paid.state, ChargeState::Succeeded);
+    assert_eq!((paid.state, paid.returned), (ChargeState::Succeeded, Some(0)));
+    // Only `charge_by_key` tells what went back.
+    let paid = Charge {
+        returned: None,
+        refunds: None,
+        disputes: None,
+        ..paid
+    };
     assert_eq!(charge(CAT).await.unwrap(), ChargeAnswer::Charge(paid.clone()));
     assert_eq!(cancel("order-1").await.unwrap(), CancelAnswer::Ended(paid.clone()));
     let told: String = sqlx::query_scalar(
@@ -465,6 +474,28 @@ async fn a_period_is_told(ctx: &Context, method: String, pool: &sqlx::PgPool) {
     assert_eq!(told, [("2".to_owned(), today.clone())]);
     let read = read().await.unwrap().unwrap();
     assert_eq!((read.period, read.told_day), (3, Some(today)));
+}
+
+/// Another module asks for a payout and its lines.
+async fn a_payout_is_given_out(caller: Arc<dyn Caller>, pool: &sqlx::PgPool) {
+    let id: String = sqlx::query_scalar(
+        "WITH p AS (INSERT INTO payments.payouts (provider, account, mode, payout_ref, currency, net, arrives_on, state, closed_at) \
+                    VALUES ('fake', 'a', 'test', 'po1', 'PLN', 5, '2027-01-31', 'closed', now()) RETURNING id) \
+         INSERT INTO payments.payout_lines (payout_id, line_ref, reading, kind, provider_kind, amount, fee, net, made_at) \
+         SELECT id, 'l1', 1, 'payment', 'words', 6, 1, 5, now() FROM p RETURNING payout_id",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let payouts = paymentsrpc::payouts_rpc::Client::new(caller);
+    let payout = payouts.payout(id.clone()).await.unwrap().unwrap();
+    assert_eq!((payout.net, payout.state), (5, PayoutState::Closed));
+    let answer = payouts.payout_lines(id, None, 200).await.unwrap();
+    let PayoutLinesAnswer::Lines(page) = answer else {
+        panic!("{answer:?}")
+    };
+    assert_eq!((page.lines.len(), page.lines[0].net, page.next), (1, 5, None));
+    assert_eq!(payouts.payout(CAT.to_owned()).await.unwrap(), None);
 }
 
 /// Its owner sees and removes it, another module asks for it, and the job has the provider remove it.

@@ -11,7 +11,7 @@ use crate::border::{PayoutLine, PayoutLineKind, PayoutList, WebhookEvent, Webhoo
 use crate::facts::{keep, Facts, Taking};
 use crate::registry::tests::{account, kek, set, Acquirer, KEK_A};
 use crate::secrets::{save_secrets, Saved};
-use crate::test_support::{migrated, unique};
+use crate::test_support::{bus, migrated, unique};
 
 /// What the provider knows of its payouts. A place is the number of the next page.
 #[derive(Default)]
@@ -143,7 +143,7 @@ async fn world(pool: &PgPool, pages: Vec<Vec<PayoutLine>>) -> World {
     let name: &'static str = Box::leak(unique(pool).await.into_boxed_str());
     let book = Arc::new(Book::default());
     *book.pages.lock().unwrap() = pages;
-    let payouts = process(pool, name, &book);
+    let payouts = process(pool, name, &book).await;
     let world = World {
         pool: pool.clone(),
         name,
@@ -155,7 +155,7 @@ async fn world(pool: &PgPool, pages: Vec<Vec<PayoutLine>>) -> World {
 }
 
 /// The payouts as one process reads them.
-fn process(pool: &PgPool, name: &'static str, book: &Arc<Book>) -> Payouts {
+async fn process(pool: &PgPool, name: &'static str, book: &Arc<Book>) -> Payouts {
     let kind = Acquirer {
         name,
         pretended: false,
@@ -166,6 +166,7 @@ fn process(pool: &PgPool, name: &'static str, book: &Arc<Book>) -> Payouts {
             kinds: vec![Arc::new(kind)],
             ..Registry::built_in(pool.clone(), Some(kek(KEK_A)))
         }),
+        bus: bus(pool).await,
     }
 }
 
@@ -182,10 +183,24 @@ impl World {
     }
 
     async fn tell(&self, held: &HeldPayout) -> bool {
-        let mut conn = self.pool.acquire().await.unwrap();
-        told(&mut conn, self.name, &account("a", Mode::Live), held)
+        let mut tx = self.pool.begin().await.unwrap();
+        let news = told(&mut tx, &self.payouts.bus, self.name, &account("a", Mode::Live), held)
             .await
-            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+        news
+    }
+
+    /// The states the events told of, in their order.
+    async fn events(&self) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT payload->>'state' FROM asyncevents.events \
+              WHERE topic = 'payments.payout_changed' AND payload->>'provider' = $1 ORDER BY producer_xid, tie_breaker",
+        )
+        .bind(self.name)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
     }
 
     async fn read(&self) -> usize {
@@ -278,7 +293,7 @@ async fn a_signal_that_comes_twice_makes_one_payout_that_is_read_once() {
         pool: pool.clone(),
         providers: vec![w.name],
         taking: Arc::new(Taking {
-            bus: Arc::new(bus::Bus::new()),
+            bus: w.payouts.bus.clone(),
         }),
     };
     for event_id in ["e1", "e2"] {
@@ -293,6 +308,7 @@ async fn a_signal_that_comes_twice_makes_one_payout_that_is_read_once() {
     w.is("closed", None).await;
     assert_eq!(w.lines().await, whole());
     assert_eq!(w.book.asked(), [0, 1]);
+    assert_eq!(w.events().await, ["reading", "closed"]);
     let charges: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT l.line_ref, l.charge_caller, l.charge_id FROM payments.payout_lines l \
            JOIN payments.payouts p ON p.id = l.payout_id WHERE p.provider = $1 AND l.charge_key IS NOT NULL",
@@ -343,6 +359,7 @@ async fn the_daily_look_finds_what_no_signal_told() {
     w.payouts.sweep(&mut Looks::new()).await.unwrap();
     assert!(!w.tell(&payout("po0", 9, PayoutState::Ready)).await);
     assert_eq!(all().await, ["po0 failed", "po1 failed"]);
+    assert_eq!(w.events().await, ["reading", "failed", "closed", "failed"]);
 }
 
 /// The first process ends after one page, and the second gets no answer at first: the page that is in is not asked
@@ -356,7 +373,7 @@ async fn reading_goes_on_after_the_page_that_is_in() {
     assert_eq!(w.stands().await, ("reading".into(), None, Some("1".into()), 0, 1));
     assert_eq!(w.lines().await, whole()[..2]);
 
-    let second = process(&pool, w.name, &w.book);
+    let second = process(&pool, w.name, &w.book).await;
     let errors = [
         ProviderError::Unclear("lost".into()),
         ProviderError::Refused("no such place".into()),
@@ -382,7 +399,7 @@ async fn reading_goes_on_after_the_page_that_is_in() {
 async fn two_workers_count_every_line_once() {
     let Some(pool) = test_pool().await else { return };
     let w = world(&pool, two_pages()).await;
-    let second = process(&pool, w.name, &w.book);
+    let second = process(&pool, w.name, &w.book).await;
     w.tell(&ready(545)).await;
     *w.book.holds.lock().unwrap() = true;
     let late = async {
@@ -412,6 +429,7 @@ async fn two_workers_count_every_line_once() {
     .await
     .unwrap();
     assert_eq!(amount, 1001, "the late page is not written");
+    assert_eq!(w.events().await, ["reading", "closed"]);
 }
 
 /// It stays open with the reason and is read again after longer and longer pauses. A line that comes again otherwise
@@ -530,7 +548,7 @@ async fn a_line_that_is_not_listed_any_more_is_gone_with_the_next_reading() {
     w.later().await;
     assert_eq!(w.payouts.read_due(1).await.unwrap(), 1);
     assert_eq!(w.lines().await.len(), 4, "the reading has not ended");
-    let second = process(&pool, w.name, &w.book);
+    let second = process(&pool, w.name, &w.book).await;
     assert_eq!(second.read_due(10).await.unwrap(), 1);
     w.is("closed", None).await;
     assert_eq!(w.lines().await, whole());
@@ -569,6 +587,93 @@ async fn pages_without_an_end_are_not_asked_for_on_and_on() {
     assert_eq!(w.read().await, 1);
     w.is("closed", None).await;
     assert_eq!(w.lines().await, whole());
+}
+
+/// An event at each change of the state or the reason, and none for a try that ends as the one before.
+#[tokio::test]
+async fn every_change_is_told_and_a_try_that_changes_nothing_is_not() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, two_pages()).await;
+    let mut expected: Vec<String> = Vec::new();
+    let mut news = async |states: &[&str]| {
+        expected.extend(states.iter().map(|s| s.to_string()));
+        assert_eq!(w.events().await, expected);
+    };
+    let reading = "reading";
+    assert!(w.tell(&ready(546)).await);
+    assert!(!w.tell(&ready(546)).await);
+    news(&[reading]).await;
+
+    let lost = || ProviderError::Unclear("lost".into());
+    let refused = || ProviderError::Refused("no such place".into());
+    for error in [lost(), lost(), refused(), refused()] {
+        w.book.errors.lock().unwrap().push_back(error);
+        assert_eq!(w.read().await, 1);
+        w.is("reading", Some("no_answer")).await;
+        w.later().await;
+    }
+    news(&[reading]).await;
+    assert_eq!(w.payouts.read_due(1).await.unwrap(), 1);
+    w.is("reading", None).await;
+    news(&[reading]).await;
+
+    assert_eq!(w.save_key("b", Some(1)).await, Saved::Done);
+    assert_eq!((w.read().await, w.read().await), (0, 0));
+    w.is("reading", Some("no_key")).await;
+    news(&[reading]).await;
+    assert_eq!(w.save_key("a", Some(2)).await, Saved::Done);
+
+    // Two readings that do not add up, with a question between them that is not answered.
+    assert_eq!(w.read().await, 1);
+    w.later().await;
+    w.book.errors.lock().unwrap().push_back(lost());
+    assert_eq!(w.read().await, 1);
+    w.later().await;
+    assert_eq!(w.read().await, 2);
+    w.is("reading", Some("not_adding_up")).await;
+    news(&[reading]).await;
+
+    *w.book.round.lock().unwrap() = Some(1);
+    for _ in 0..2 {
+        w.later().await;
+        assert_eq!(w.read().await, 2);
+        w.is("reading", Some("no_end")).await;
+    }
+    news(&[reading]).await;
+
+    *w.book.round.lock().unwrap() = None;
+    w.book.pages.lock().unwrap()[0][0] = paid("l1", 1001, 30);
+    w.later().await;
+    assert_eq!(w.read().await, 2);
+    news(&["closed"]).await;
+    let failed = payout("po1", 546, PayoutState::Failed);
+    assert!(w.tell(&failed).await);
+    assert!(!w.tell(&failed).await);
+    news(&["failed"]).await;
+}
+
+/// On a bus that takes no event: no change stays that nobody would hear of.
+#[tokio::test]
+async fn a_change_that_cannot_be_told_is_not_made() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, vec![vec![paid("l1", 545, 0)]]).await;
+    let mute = Payouts {
+        bus: Arc::new(Bus::new()),
+        ..process(&pool, w.name, &w.book).await
+    };
+    *w.book.listed.lock().unwrap() = vec![vec![ready(545)]];
+    mute.sweep(&mut Looks::new()).await.unwrap();
+    assert_eq!(w.all().await, []);
+
+    w.tell(&ready(545)).await;
+    mute.read_due(1).await.unwrap_err();
+    assert_eq!(w.stands().await, ("reading".into(), None, None, 0, 1));
+    assert_eq!(w.lines().await, []);
+    w.later().await;
+    assert_eq!(w.save_key("b", Some(1)).await, Saved::Done);
+    mute.read_due(1).await.unwrap_err();
+    w.is("reading", None).await;
+    assert_eq!(w.events().await, ["reading"]);
 }
 
 /// The pages of the list that were asked for since the last call.
