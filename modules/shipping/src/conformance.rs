@@ -181,6 +181,16 @@ pub fn conformance_address_email_rejected(len: usize) -> bool {
     refused.is_some_and(|text| text == format!("email must be at most {MAX_EMAIL_BYTES} bytes"))
 }
 
+#[doc(hidden)]
+pub fn conformance_book_email_rejected(len: usize) -> bool {
+    let email = format!("{:a>len$}", "@x.io");
+    let refused = refusal(|svc| async move {
+        svc.set_address_from_book(PROBE_ID.into(), PROBE_USER.into(), PROBE_ID.into(), email, "pl".into())
+            .await
+    });
+    refused.is_some_and(|text| text == format!("email must be at most {MAX_EMAIL_BYTES} bytes"))
+}
+
 /// Without a store an order with a code within the cap is `Internal`, so only the cap answers `Invalid`.
 #[doc(hidden)]
 pub fn conformance_address_locker_code_rejected(len: usize) -> bool {

@@ -62,6 +62,17 @@ impl Shipments for FakeShipments {
     async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error> {
         Ok(self.addresses.lock().unwrap().get(&order_id).cloned())
     }
+
+    async fn set_address_from_book(
+        &self,
+        _order_id: String,
+        _user_id: String,
+        _address_id: String,
+        _email: String,
+        _language: String,
+    ) -> Result<shippingapi::BookAddressAnswer, Error> {
+        Err(Error::unavailable("erp does not ask this"))
+    }
 }
 
 /// Store's feed rules (D3): a level applies only with a newer `source_rev`, and drops the

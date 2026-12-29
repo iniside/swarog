@@ -555,6 +555,11 @@ shipping.setAddress	email	external
 shipping.setAddress	language	external
 shipping.setAddress	locker_code	external
 shipping.setAddress	order_id	external
+shipping.setAddressFromBook	address_id	wire
+shipping.setAddressFromBook	email	wire
+shipping.setAddressFromBook	language	wire
+shipping.setAddressFromBook	order_id	wire
+shipping.setAddressFromBook	user_id	wire
 shipping.updateAddress	address_id	external
 shipping.updateAddress	entry.address.city	external
 shipping.updateAddress	entry.address.country	external

@@ -61,7 +61,8 @@ Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` ev
 1. **Checkout.** `POST /store/checkout` reserves the lines and creates a `pending` order. All lines must come from one
    product source and one currency. The optional `delivery_method` and `shown_total` are under **Delivery methods**, `code` under **A checkout with a promo code**. `PUT /shipping/orders/{id}/address` sets the delivery address and the optional `email` (**The order's email**); `shipping`
    checks the order belongs to the caller. The customer's saved addresses (`/shipping/addresses`, at most 10, one default) are a list
-   of their own: an order keeps its copy. `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
+   of their own: an order keeps its copy. The wire-only `Shipments::set_address_from_book` copies one of them to an
+   order of that person for a caller without them (`modules/shipping/src/book_address.rs`). `POST /store/orders/{id}/pay` names a provider and an optional `return_url`, and
    returns where to send the customer. `CHECKOUT_TTL` (35 min) is the
    end of the order and its reservations; a provider session ends with the order, or after 23 hours when that is earlier.
    An order answered by `/store/orders` carries `lines_total`, `total` (the amount due), `delivery` (key, both names,

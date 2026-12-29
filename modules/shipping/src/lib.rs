@@ -5,6 +5,8 @@
 //! listable, `store.order_refunded` cancels an unshipped shipment, and `user.deleted` plants a
 //! tombstone the shared `user-purge` sweep drains, deleting addresses and keeping status rows. The
 //! address book (`saved_addresses`) is the user's own list; an order keeps a copy of its address.
+//! `Shipments::set_address_from_book` copies an entry of the book to an order for a caller without the person, by the write of
+//! `set_address` (`book_address`).
 //! An order's email (`order_emails`) is part of its address: written and deleted with it, and read
 //! only through the wire-only `Shipments::address_for`. The language of its mails (`order_languages`) is
 //! written and deleted the same way. `order_mail_jobs` holds the mails owed to the customer; while order mail is on
@@ -27,6 +29,7 @@
 mod address;
 mod address_book;
 mod admin;
+mod book_address;
 mod capabilities;
 mod carrier;
 mod carrier_fake;
@@ -492,6 +495,8 @@ impl Module for ShippingModule {
 
 #[cfg(test)]
 mod address_book_tests;
+#[cfg(test)]
+mod book_address_tests;
 #[cfg(test)]
 mod email_tests;
 #[cfg(test)]

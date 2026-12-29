@@ -11,11 +11,13 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod book_address;
 mod lockers;
 mod order_problems;
 mod parcels;
 mod returns;
 
+pub use book_address::*;
 pub use lockers::*;
 pub use order_problems::*;
 pub use parcels::*;
@@ -201,6 +203,26 @@ pub trait Shipments: Send + Sync {
     /// `line2`, and from this call on `Delivery::set_address` refuses another locker.
     #[retry_safe]
     async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error>;
+
+    /// Gives the order of `user_id` a copy of the address `address_id` of that person's book, with `email` and
+    /// `language`, for a caller who acts without the person: what `Delivery::set_address` with the same values
+    /// writes and emits. `email` is the person's verified one and is held to the rules of `set_address`, but must
+    /// be there; `language` is one of `ORDER_LANGUAGES`. A value that breaks these is `Status::Invalid`.
+    ///
+    /// The book is read as it is now, and a later change of it changes no order. A refusal is an `Ok` of
+    /// `BookAddressAnswer` and writes nothing. An error, `NotFound` from a shipping that does not know the method
+    /// included, is never an answer: the caller asks again.
+    ///
+    /// Retry-safe: a repeat writes the same values again and emits nothing.
+    #[retry_safe]
+    async fn set_address_from_book(
+        &self,
+        order_id: String,
+        user_id: String,
+        address_id: String,
+        email: String,
+        language: String,
+    ) -> Result<BookAddressAnswer, Error>;
 }
 
 /// The customer's side of shipping. Each method takes the caller's identity as the leading
