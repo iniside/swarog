@@ -8,6 +8,15 @@ const OVER_SECS: u64 = 3600;
 /// Without decimals by ISO 4217, but Stripe reads their amounts with two: 500 would charge 5.
 const OTHER_UNITS: [&str; 2] = ["ISK", "UGX"];
 
+pub(super) fn check_units(currency: &str) -> Result<(), ProviderError> {
+    match OTHER_UNITS.contains(&currency) {
+        false => Ok(()),
+        true => Err(ProviderError::Refused(format!(
+            "stripe: {currency} cannot be charged; nothing was sent"
+        ))),
+    }
+}
+
 /// What the last failed try of a payment, an `error` of Stripe, means for the charge.
 fn failure_of(error: &Value) -> ChargeState {
     let is = |words: &[&str]| {
@@ -70,10 +79,7 @@ fn path_of(payment_ref: &str) -> String {
 impl StripeProvider {
     /// The same request every time under one key, so a repeat within a day is given the first answer again.
     pub(super) async fn make_payment(&self, request: &ChargeRequest) -> Result<HeldCharge, ProviderError> {
-        if OTHER_UNITS.contains(&&*request.currency) {
-            let why = format!("stripe: {} cannot be charged; nothing was sent", request.currency);
-            return Err(ProviderError::Refused(why));
-        }
+        check_units(&request.currency)?;
         let params = [
             ("amount", request.amount.to_string()),
             ("currency", request.currency.to_ascii_lowercase()),

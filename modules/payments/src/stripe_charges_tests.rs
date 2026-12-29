@@ -419,7 +419,7 @@ pub(in crate::stripe) struct World {
     webhooks: Webhooks,
     facts: Facts,
     pub(in crate::stripe) name: &'static str,
-    user: String,
+    pub(in crate::stripe) user: String,
     method: String,
 }
 
@@ -431,6 +431,8 @@ pub(in crate::stripe) async fn world(pool: &PgPool) -> World {
     let (rx, stripe, _) = double().await;
     let registry = Arc::new(Registry {
         kinds: vec![Arc::new(Renamed(name, stripe))],
+        current_setting: format!("{name}/current"),
+        origins_setting: format!("{name}/origins"),
         ..Registry::built_in(pool.clone(), Some(kek(KEK_A)))
     });
     let set = sealed();

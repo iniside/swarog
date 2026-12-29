@@ -130,7 +130,7 @@ impl Pretended {
     pub(crate) async fn payouts_since(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
         let question = sqlx::query_scalar(
             "SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY seq), '[]')::text FROM ( \
-               SELECT seq, ref AS payout_ref, net, currency, extract(epoch FROM created_at)::bigint AS arrives_at, \
+               SELECT seq, ref AS payout_ref, net, currency, floor(extract(epoch FROM created_at))::bigint AS arrives_at, \
                       'ready' AS state \
                  FROM payments.fake_payouts WHERE created_at >= to_timestamp($1::bigint) AND seq > $2 \
                 ORDER BY seq LIMIT $3) p",
@@ -153,7 +153,7 @@ impl Pretended {
         let question = sqlx::query_scalar(
             "SELECT COALESCE(jsonb_agg(to_jsonb(l) ORDER BY seq), '[]')::text FROM ( \
                SELECT l.seq, l.ref, l.kind, l.amount, l.fee, l.own_amount, p.currency, l.payment_ref, l.refund_ref, \
-                      l.charge_id, extract(epoch FROM l.made_at)::bigint AS made_at \
+                      l.charge_id, floor(extract(epoch FROM l.made_at))::bigint AS made_at \
                  FROM payments.fake_payout_lines l JOIN payments.fake_payouts p ON p.ref = l.payout_ref \
                 WHERE l.payout_ref = $1 AND l.seq > $2 ORDER BY l.seq LIMIT $3) l",
         )
@@ -255,7 +255,7 @@ BEGIN
 		END IF;
 		PERFORM payments.fake_tell('payout', jsonb_build_object(
 			'payout_ref', v_payout.ref, 'net', v_payout.net, 'currency', v_payout.currency,
-			'arrives_at', extract(epoch FROM v_payout.created_at)::bigint, 'state', 'ready'));
+			'arrives_at', floor(extract(epoch FROM v_payout.created_at))::bigint, 'state', 'ready'));
 		v_made := v_made || to_jsonb(v_payout.ref);
 	END LOOP;
 	RETURN v_made;

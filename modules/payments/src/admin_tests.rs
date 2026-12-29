@@ -247,7 +247,8 @@ async fn without_the_key_the_page_says_so_and_saves_nothing() {
     let answer = page.invoke(&set_secrets(page.provider), 0, &input).await;
     assert_eq!(answer.unwrap_err().status, Status::Unavailable);
     let admins = page.admin.manifest().actions;
-    assert!(admins.iter().all(|a| a.min_role == Role::Admin), "{admins:?}");
+    let mut admins = admins.iter().filter(|a| a.id != pages_page::SETTLE);
+    assert!(admins.all(|a| a.min_role == Role::Admin));
 }
 
 #[tokio::test]

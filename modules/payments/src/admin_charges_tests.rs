@@ -276,9 +276,19 @@ async fn a_payment_page_is_shown_until_it_is_a_charge() {
         rows.into_iter().find(|r| r.item.as_ref() == Some(&id))
     };
     let row = shown().await.expect("the page is listed");
-    assert!(row.highlight && row.actions.is_empty());
-    assert!(row.cells[2].value.contains("not with what it asked for"), "{row:?}");
-    assert!(!format!("{row:?}").contains("ann@mail.example"));
+    assert_eq!(
+        (row.highlight, row.actions),
+        (true, vec![pages_page::SETTLE.to_owned()])
+    );
+    assert!(row.cells[2].value.contains("not with what it asked for"));
+    assert!(!format!("{:?}", row.cells).contains("ann@mail.example"));
+    let too_long = "UPDATE payments.pages SET attention = 'too_long' WHERE id = $1";
+    sqlx::query(too_long).bind(&id).execute(&pool).await.unwrap();
+    assert!(shown().await.unwrap().actions.is_empty(), "it is not known to be paid");
+    let settled = invoke(&admin, pages_page::SETTLE, &id, None).await.unwrap();
+    assert!(matches!(settled, InvokeOutcome::NoOp { .. }), "{settled:?}");
+    let settle = actions().into_iter().find(|a| a.id == pages_page::SETTLE).unwrap();
+    assert_eq!(settle.min_role, Role::Operator);
 
     sqlx::query("SELECT payments.page_paid($1, $1)")
         .bind(&id)
@@ -288,4 +298,21 @@ async fn a_payment_page_is_shown_until_it_is_a_charge() {
     assert!(shown().await.is_none());
     let charges = rows(&admin, CHARGES, Some(&w.user)).await;
     assert!(charges[0].cells[2].value.contains("Paid on a page"), "{charges:?}");
+
+    let taken: String = sqlx::query_scalar(
+        "INSERT INTO payments.pages (caller, key, user_id, amount, currency, title, language, provider, account, mode, state, \
+           page_ref, expires_at, next_ask_at, attention) \
+         VALUES ($1, 'taken', $2, 1299, 'PLN', 'Gift card', 'en', $1, 'a', 'test', 'open', 'r2', now(), now(), 'key_taken') \
+         RETURNING id",
+    )
+    .bind(w.name)
+    .bind(&w.user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(is_done(
+        &invoke(&admin, pages_page::SETTLE, &taken, None).await.unwrap()
+    ));
+    let rows = rows(&admin, pages_page::PAGES, None).await;
+    assert!(rows.iter().all(|r| r.item.as_ref() != Some(&taken)));
 }

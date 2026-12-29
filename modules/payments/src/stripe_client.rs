@@ -14,9 +14,13 @@ use stripewire::{form, str_at, surely_refused};
 
 use crate::border::ProviderError;
 
-/// The version every request names, so a change of the account's own version changes nothing here. A later one needs its
+/// The version every request but one ([`PAY_PAGE_VERSION`]) names, so a change of the account's own version changes nothing here. A later one needs its
 /// changes read first: the newest name the kinds of payment of a page in another parameter.
 pub(crate) const API_VERSION: &str = "2024-10-28.acacia";
+
+/// The first version in which a page can be kept from asking for another currency than ours. Only the request that opens a
+/// payment page names it; Stripe calls everything between the two versions additions.
+pub(crate) const PAY_PAGE_VERSION: &str = "2024-11-20.acacia";
 
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 
@@ -116,7 +120,7 @@ fn refusal(what: &str, status: u16, body: &[u8], request_id: Option<&str>, keyed
 
 impl Client {
     pub(crate) async fn get(&self, path: &str, params: &[(&str, String)]) -> Result<Value, Failed> {
-        self.call(Method::GET, path, params, None).await
+        self.call(Method::GET, path, params, None, API_VERSION).await
     }
 
     /// A page of the list at `path` of what belongs to `of`, the newest first, and the id the next one starts after:
@@ -144,7 +148,7 @@ impl Client {
     }
 
     pub(crate) async fn delete(&self, path: &str) -> Result<Value, Failed> {
-        self.call(Method::DELETE, path, &[], None).await
+        self.call(Method::DELETE, path, &[], None, API_VERSION).await
     }
 
     /// Stripe answers a repeat under the same `key` as it answered the first, for a day, a 500 included. So under a key
@@ -157,7 +161,18 @@ impl Client {
         params: &[(&str, String)],
         key: Option<String>,
     ) -> Result<Value, Failed> {
-        self.call(Method::POST, path, params, key).await
+        self.post_in(API_VERSION, path, params, key).await
+    }
+
+    /// As [`Client::post`], in another version of the API.
+    pub(crate) async fn post_in(
+        &self,
+        version: &'static str,
+        path: &str,
+        params: &[(&str, String)],
+        key: Option<String>,
+    ) -> Result<Value, Failed> {
+        self.call(Method::POST, path, params, key, version).await
     }
 
     async fn call(
@@ -166,6 +181,7 @@ impl Client {
         path: &str,
         params: &[(&str, String)],
         idempotency_key: Option<String>,
+        version: &'static str,
     ) -> Result<Value, Failed> {
         let what = format!("stripe {method} {path}");
         let failed = |error| Failed {
@@ -197,7 +213,7 @@ impl Client {
             .request(method.clone(), &url)
             .ok_or_else(|| not_sent("the address left the validated one"))?
             .header(AUTHORIZATION, auth)
-            .header("Stripe-Version", API_VERSION);
+            .header("Stripe-Version", version);
         if method == Method::POST {
             request = request
                 .header(CONTENT_TYPE, "application/x-www-form-urlencoded")

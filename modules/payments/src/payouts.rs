@@ -542,7 +542,7 @@ impl Payouts {
     }
 
     async fn since(&self) -> Result<i64, Error> {
-        sqlx::query_scalar("SELECT extract(epoch FROM now() - make_interval(days => $1))::bigint")
+        sqlx::query_scalar("SELECT floor(extract(epoch FROM now() - make_interval(days => $1)))::bigint")
             .bind(SWEEP_DAYS)
             .fetch_one(self.pool())
             .await

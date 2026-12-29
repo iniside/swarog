@@ -363,6 +363,33 @@ async fn a_payment_of_another_amount_makes_no_charge_and_is_shown_to_the_operato
     assert_eq!(t.w.give_facts().await, 1, "the trace of the money stays");
 }
 
+/// Settled by the operator: nobody asks about it any more, whatever was under way or is told again.
+#[tokio::test]
+async fn a_page_whose_money_was_given_back_is_settled_for_good() {
+    let Some(pool) = test_pool().await else { return };
+    let t = till(&pool).await;
+    let page = t.ask("k").await;
+    assert!(!settle(&pool, &page.id, "ann").await.unwrap(), "it needs nobody");
+    t.change("UPDATE payments.fake_pages SET amount = 5 WHERE page_id = $1", &page)
+        .await;
+    let held = t.pay(&page, Card::Good).await.unwrap();
+    t.w.webhook(&held).await;
+    t.run().await;
+    let under_way = t.paging.by_key(t.w.name, "k").await.unwrap().unwrap();
+    assert!(settle(&pool, &page.id, "ann").await.unwrap());
+    assert!(!settle(&pool, &page.id, "ann").await.unwrap(), "once");
+    t.paging.ask(&under_way).await.unwrap();
+    assert_eq!(t.kept("k").await.0, None);
+    assert_eq!(t.w.give_facts().await, 0, "the trace of the money is done with");
+    t.w.webhook(&held).await;
+    assert_eq!(t.w.give_facts().await, 0);
+    assert_eq!(t.run().await, 0);
+    assert_eq!(t.read("k").await.state, PageState::Closed);
+    assert_eq!(t.close("k").await, (true, PageState::Closed));
+    t.no_charge("k").await;
+    assert_eq!(t.w.save_key("b", Some(1)).await, Saved::Done, "it holds no account");
+}
+
 /// The refund and the dispute are told first; both count once the charge is there, and it is refunded as any other.
 #[tokio::test]
 async fn a_refund_and_a_dispute_told_before_the_charge_count_when_it_is_made() {

@@ -91,7 +91,7 @@ Disputes, refunds made at the provider and payments paid later are moves of the 
 ## Stripe
 
 `modules/payments/src/stripe.rs` over `stripe_client.rs`, with what is shared with `store` in `shared/stripe-wire`. It saves and
-removes cards, charges them (`stripe_charges.rs`), gives money back and tells of refunds and disputes (`stripe_returns.rs`).
+removes cards, charges them (`stripe_charges.rs`), has a person pay on a page (`stripe_pages.rs`), gives money back and tells of refunds and disputes (`stripe_returns.rs`).
 
 **Setting it up.** The panel **Stripe** takes a secret key of one account (`sk_test_`, `sk_live_`, or `rk_` with the rights to
 write customers, payment methods, setup intents, payment intents, refunds and Checkout sessions and to read disputes and its account; keys of an
@@ -103,7 +103,8 @@ the one of the shop. The endpoint sends `checkout.session.completed`, `checkout.
 or the events for refunds and disputes** at Stripe, refunds wait with a 403 as their last error, or what happens there is seen only with "Look up at
 the provider". The account comes from `GET /v1/account`, the
 mode from the beginning of the key.
-Every request names the version `2024-10-28.acacia`. The newest one no longer takes `payment_method_types` for a page. Of a webhook
+Every request names the version `2024-10-28.acacia`, but the one that opens a payment page `2024-11-20.acacia`, the first with `adaptive_pricing`; between
+the two Stripe only added things. The newest version no longer takes `payment_method_types` for a page. Of a webhook
 only ids, the mark, the label of a card and the state, amount and currency of a payment, refund or dispute, with the last error of the one and the movements of
 money of the other, are read. The endpoint has an API version of its own.
 
@@ -117,6 +118,9 @@ money of the other, are read. The endpoint has an API version of its own.
 | `charge` | `POST /v1/payment_intents` with `confirm` and `off_session`, for cards only | `api/payment_intents/create`, `payments/save-and-reuse`, `declines/codes` |
 | `find_charge` | `GET /v1/payment_intents/{id}`, or the list of the customer's by our mark | `api/payment_intents/list`, `api/pagination`, `search` |
 | `cancel_charge` | `POST /v1/payment_intents/{id}/cancel`; after a refusal `GET` of the payment | `api/payment_intents/cancel`, `payments/paymentintents/lifecycle` |
+| `open_page` | `POST /v1/checkout/sessions` in `payment` mode, for a guest | `api/checkout/sessions/create`, `payments/payment-methods/dynamic-payment-methods`, `currencies` |
+| `page_state` | `GET /v1/checkout/sessions/{id}` with `payment_intent` | `api/checkout/sessions/object`, `checkout/fulfillment`, `payments/paymentintents/lifecycle` |
+| `close_page` | `POST /v1/checkout/sessions/{id}/expire`; after a refusal `GET` of the page | `api/checkout/sessions/expire`, `payments/checkout/managing-limited-inventory` |
 | `refund` | `POST /v1/refunds` with `payment_intent` and `amount` | `api/refunds/create`, `refunds`, `error-codes` |
 | `refunds_of` | `GET /v1/refunds` of the payment, all pages | `api/refunds/list`, `api/refunds/object` |
 | `disputes_of` | `GET /v1/disputes` of the payment, all pages | `api/disputes/list`, `api/disputes/object`, `disputes/how-disputes-work` |
@@ -160,6 +164,21 @@ money of the other, are read. The endpoint has an API version of its own.
   Stripe gives a part of a lost dispute back, as after an earlier refund, `returned` stays too high by that part.
 - **Webhooks of refunds and disputes** do not say whose payment it is, so for one that is not held here the payment is read once; that is every one of the shop's.
   One without a payment intent is not ours.
+- **A payment page** (see **Payment pages**) is a Checkout page for a guest: no customer is made and no card is saved. The mark `payments_charge` with
+  the page's id is on its payment and on the page itself, never an order, so `store` answers its webhooks with 200 and keeps nothing. The key is
+  `payments-page-{id}`.
+  - **Time.** Stripe takes an end from 30 minutes to 24 hours ahead; a page ends 12 hours after the first call. A repeat after a lost answer gets the
+    first page, as a key is kept for a day. When no request arrived before the last half hour, Stripe refuses the page and it ends as `not_opened`.
+  - **What it can be paid with** is set in the Dashboard (Settings → Payment methods), as for the checkout of the shop. Cards, BLIK (from 2.00 PLN) and
+    Przelewy24 are decided at once or within the hour the bank gives. A declined try leaves the page open for another one. A method that pays
+    days later, as a debit from an account, leaves the page `open`, and it cannot be closed, until the payment is decided; when it fails the page ends. Leave such
+    methods off: three days after its time the page would ask for the operator. Refunds of BLIK take up to 2 hours and of Przelewy24 up to 3 business days, and are `waiting` until then.
+  - **Too little.** Stripe refuses less than its smallest amount, 2.00 PLN or about 0.50 EUR, by the currency the account is paid out in. Such a page ends as
+    `not_opened`, so the caller keeps its own smallest amount above that. The same for an email Stripe does not take, and for ISK and UGX.
+  - **Another currency.** Adaptive Pricing is switched off for these pages, as the payment could else be in the currency of the person's country and would not be what was asked for.
+  - **Webhooks.** None beyond those listed above: `payment_intent.succeeded` has the page asked about at once. The two `checkout.session` events of such a page
+    tell nothing here, and one that ran out is found by the job within an hour.
+  - **The email** is given to Stripe for its page and stays there with the payment, also after the account here is deleted.
 - **A page that is refused** after its customer was made is told as refused only when that customer is deleted again.
 - **The page** is taken only at `https://checkout.stripe.com`. An account with a Checkout domain of its own cannot save cards here.
 - **How it stands.** A declined card leaves the page open for another one, so a saving is `declined` only when its page expired after a
@@ -192,6 +211,13 @@ money of the other, are read. The endpoint has an API version of its own.
 16. A refund that is pending first (test card `4000000000007726`) or fails later (`4000000000005126`), with its webhooks.
 17. That a question of the bank (`4000000000001976`) has no movements of money, and whether it stays the same dispute when it becomes one.
 18. What `prevented` looks like in this version, and whether the money then goes back by a refund as well. Both would count twice.
+19. That `adaptive_pricing[enabled]` is taken with `2024-11-20.acacia`, and that such a page can be read and closed with `2024-10-28.acacia`. A refusal would
+    end every page as `not_opened`.
+20. That the payment of a page carries `payments_charge`, and that `payment_intent.succeeded` has it.
+21. A payment by card, BLIK and Przelewy24, each declined first: the page stays open, and its payment ends as `succeeded` in the amount asked for.
+22. What closing answers while the person is at the bank (3-D Secure, Przelewy24), and whether that payment can still succeed. If it does, the webhook makes it a charge.
+23. That a repeat under the same key less than half an hour before the end is given the first page, and what a first request then is refused with.
+24. What an amount under the smallest one is refused with (`amount_too_small` is expected).
 
 ## Saving a payment method
 
@@ -313,7 +339,8 @@ while no lookup is answered, as when the provider's account is closed: it would 
 ## Payment pages
 
 `modules/payments/src/pages.rs`. Another module has a person pay once on the provider's page, without a saved card, by
-`paymentsapi::Pages`. Only the pretended provider has such pages so far; with Stripe the answer is `not_offered` and nothing is kept.
+`paymentsapi::Pages`. The pretended provider and Stripe have such pages; what is special at Stripe is under **Stripe**. An older process answers `not_offered` with
+Stripe, and then nothing is kept.
 
 | Call | What it answers |
 |---|---|
@@ -333,9 +360,10 @@ while no lookup is answered, as when the provider's account is closed: it would 
   and one of a paid payment waits until the charge is there. So does one of a refund or a dispute that comes first.
 - **A deleted account** has its pages closed (a subscription of its own).
 - **Personal data.** The email goes to the provider and is kept only until the page is open or has ended. The `title` stays, so it has none.
-- **The operator** sees the open pages and those with attention on **Economy → Charges**, with nothing to press: `too_long` (three days
+- **The operator** sees the open pages and those with attention on **Economy → Charges**: `too_long` (three days
   after its time), `other_payment` (paid with another amount) and `key_taken` (an older process made a charge under the key). For the last two
-  no charge is made and the money goes back at the provider by hand.
+  no charge is made and the money goes back at the provider by hand. Then "Settled" (role operator) ends the page: it counts as `closed`, nobody asks about it any more, and
+  the webhook of its payment is done with. An older process shows its state as one it does not know.
 
 ## Money that goes back
 

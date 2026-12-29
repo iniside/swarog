@@ -1,7 +1,8 @@
 //! The table of the payment pages and the functions that write it.
 //!
 //! - `state`: `opening` (written down before the provider is asked; nobody has its address), `open`, or an end: `paid`, `closed`,
-//!   `expired`, `not_opened`. Every end but `paid` can still become `paid`: the money counts, not the wish.
+//!   `expired`, `not_opened`, `settled` (paid with money that makes no charge, which the operator gave back). Every end but
+//!   `paid` and `settled` can still become `paid`: the money counts, not the wish.
 //! - The id is the mark on the payment and the key at the provider from the first request on, and becomes the id of the
 //!   charge. A page is `paid` in the transaction that writes its charge ([`paid_page`](self)), and never without one.
 //! - `expires_at` is fixed when the row is written, so every repeat sends the same request.
@@ -250,16 +251,33 @@ BEGIN
 END
 $$;
 
+-- The operator gave the money of a page back that could make no charge: nobody asks about it any more. false when the page is
+-- none of those now. A claim under way loses its number.
+CREATE OR REPLACE FUNCTION payments.settle_page(p_id text, p_by text) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	UPDATE payments.pages
+	   SET state = 'settled', ended_at = coalesce(ended_at, now()), url = NULL, attention = NULL,
+	       last_error = 'settled by ' || p_by, leased_until = '-infinity', next_ask_at = 'infinity', tries = tries + 1
+	 WHERE id = p_id AND state <> 'paid' AND attention IN ('other_payment', 'key_taken');
+	RETURN FOUND;
+END
+$$;
+
 -- As payments.take_told_charge, also for a payment on a page: the provider is asked about the page at once, and a paid
 -- payment "waits" until its charge is there.
 CREATE OR REPLACE FUNCTION payments.take_told_payment(
 	p_provider text, p_account text, p_mode text, p_charge text, p_payment_ref text, p_amount bigint, p_currency text,
 	p_paid boolean
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_state text;
 BEGIN
-	PERFORM 1 FROM payments.pages
+	SELECT state INTO v_state FROM payments.pages
 	 WHERE id = p_charge AND (provider, account, mode) = (p_provider, p_account, p_mode) AND state <> 'paid' FOR UPDATE;
-	IF NOT FOUND THEN
+	IF v_state = 'settled' THEN
+		RETURN jsonb_build_object('done', true);
+	END IF;
+	IF v_state IS NULL THEN
 		RETURN payments.take_told_charge(p_provider, p_account, p_mode, p_charge, p_payment_ref, p_amount, p_currency, p_paid);
 	END IF;
 	UPDATE payments.pages SET next_ask_at = least(next_ask_at, now()) WHERE id = p_charge;

@@ -101,6 +101,19 @@ fn a_refund_of_the_module_payments_is_not_acted_on() {
     }
 }
 
+#[test]
+fn a_page_of_the_module_payments_is_not_acted_on() {
+    for kind in [
+        "checkout.session.completed",
+        "checkout.session.async_payment_succeeded",
+        "checkout.session.expired",
+    ] {
+        let theirs = json!({"id": "cs_1", "object": "checkout.session", "mode": "payment", "payment_status": "paid",
+                            "payment_intent": "pi_1", "amount_total": 4200, "currency": "pln", "metadata": mark()});
+        assert_eq!(event_fact(&event(kind, theirs)), Ok(None), "{kind}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reversal_of_a_payment_with_the_mark_is_received_and_not_kept() {
     let Some(pool) = test_pool().await else { return };

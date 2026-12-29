@@ -1,5 +1,7 @@
 //! A payment on the provider's own page, without a saved method.
 
+use std::fmt;
+
 use async_trait::async_trait;
 use opsapi::Error;
 use rpc_macro::rpc;
@@ -13,7 +15,7 @@ pub const MAX_PAGE_EMAIL_BYTES: usize = 320;
 pub const PAGE_HOURS: i32 = 12;
 
 /// What is to be paid on a page.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewPage {
     /// As in [`crate::NewCharge`]. A page and a charge share the keys of a caller: one key is a page or a charge, never both.
     pub caller: String,
@@ -36,6 +38,22 @@ pub struct NewPage {
     pub return_url: String,
 }
 
+/// Without the email, so that a request can be logged.
+impl fmt::Debug for NewPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewPage")
+            .field("caller", &self.caller)
+            .field("key", &self.key)
+            .field("user_id", &self.user_id)
+            .field("amount", &self.amount)
+            .field("currency", &self.currency)
+            .field("title", &self.title)
+            .field("language", &self.language)
+            .field("return_url", &self.return_url)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageState {
@@ -43,7 +61,7 @@ pub enum PageState {
     Open,
     /// Paid: the charge under the same key and with the same id is there. The only state that never changes.
     Paid,
-    /// Closed before it was paid.
+    /// Closed before it was paid, or paid with money that made no charge and that the operator gave back.
     Closed,
     /// Its time ran out before it was paid.
     Expired,

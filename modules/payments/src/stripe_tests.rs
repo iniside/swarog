@@ -7,7 +7,7 @@ use crate::registry::tests::account;
 
 pub(crate) const KEY: &str = "sk_test_51Secret";
 pub(crate) const HOOK: &str = "whsec_hook";
-const PAGE: &str = "https://checkout.stripe.com/c/pay/cs_1#fid";
+pub(super) const PAGE: &str = "https://checkout.stripe.com/c/pay/cs_1#fid";
 
 fn secrets(key: &str, hook: &str) -> BTreeMap<String, String> {
     BTreeMap::from([
@@ -465,6 +465,12 @@ async fn a_webhook_tells_of_our_savings_and_of_what_is_removed_or_renewed() {
         (
             "checkout.session.completed",
             session("payment", json!({"order_id": "o1"})),
+            None,
+        ),
+        // Its payment tells of a page to pay on.
+        (
+            "checkout.session.completed",
+            session("payment", json!({"payments_charge": "p-1"})),
             None,
         ),
         ("payment_method.detached", method(json!({"customer": null})), removed),

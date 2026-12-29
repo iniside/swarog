@@ -16,7 +16,7 @@ use paymentsapi::{
     MAX_CHARGE_KEY_BYTES, MAX_PAGE_EMAIL_BYTES, MAX_PAGE_TITLE_BYTES, MAX_RETURN_URL_BYTES, NO_PROVIDER, PAGE_HOURS,
 };
 use serde::Deserialize;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
@@ -58,6 +58,8 @@ const WAITS_SQL: &str = "SELECT payments.page_waits_on($1, $2, $3, $4, make_inte
 const ENDED_SQL: &str = "SELECT payments.page_ended($1)::text";
 
 const PAID_SQL: &str = "SELECT payments.page_paid($1, $2)::text";
+
+const SETTLE_SQL: &str = "SELECT payments.settle_page($1, $2)";
 
 const FORGET_SQL: &str = "SELECT payments.forget_pages($1)";
 
@@ -109,7 +111,7 @@ impl Row {
             state: match self.state.as_str() {
                 "opening" | "open" => PageState::Open,
                 "paid" => PageState::Paid,
-                "closed" => PageState::Closed,
+                "closed" | "settled" => PageState::Closed,
                 "expired" => PageState::Expired,
                 "not_opened" => PageState::NotOpened,
                 _ => PageState::Other,
@@ -391,6 +393,17 @@ impl Paging {
 }
 
 type Scalar<'q> = sqlx::query::QueryScalar<'q, sqlx::Postgres, Option<String>, sqlx::postgres::PgArguments>;
+
+/// Ends a page whose money made no charge, for an operator who gave that money back at the provider; `false` when the page
+/// is none of those any more.
+pub(crate) async fn settle(pool: &PgPool, id: &str, by: &str) -> Result<bool, Error> {
+    sqlx::query_scalar(SETTLE_SQL)
+        .bind(id)
+        .bind(by)
+        .fetch_one(pool)
+        .await
+        .map_err(internal)
+}
 
 /// The account was deleted: its pages are closed, by the job where the provider has to be asked.
 pub(crate) async fn forget_person(conn: &mut PgConnection, user: &str) -> Result<(), bus::Error> {

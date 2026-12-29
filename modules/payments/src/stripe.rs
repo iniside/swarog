@@ -1,6 +1,6 @@
 //! Stripe behind the border: a card is saved on a Checkout page in `setup` mode for a customer made for the person and
-//! charged later without the person (`charges`), the money can go back (`returns`), and cards and customers are removed
-//! again. What its documentation says of each call, and what only a real key can show, is in `docs/reference/payments.md`.
+//! charged later without the person (`charges`), a person pays once on a Checkout page in `payment` mode (`pages`), the money
+//! can go back (`returns`), and cards and customers are removed again. What its documentation says of each call, and what only a real key can show, is in `docs/reference/payments.md`.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -22,6 +22,8 @@ use crate::stripe_client::{Client, Endpoint, Failed, MAX_PAGES};
 
 #[path = "stripe_charges.rs"]
 mod charges;
+#[path = "stripe_pages.rs"]
+mod pages;
 #[path = "stripe_returns.rs"]
 mod returns;
 
@@ -167,6 +169,15 @@ fn is_stripes_page(url: &str) -> bool {
     })
 }
 
+fn check_address(url: &str) -> Result<(), ProviderError> {
+    if is_stripes_page(url) {
+        return Ok(());
+    }
+    Err(ProviderError::Refused(format!(
+        "stripe: the page is not at {PAGE_HOST}; a domain of one's own is not supported, and nobody was sent there"
+    )))
+}
+
 /// What a card is shown by; `None` for another kind of method, or for what cannot be the label of a card.
 fn card_of(method: &Value) -> Option<CardLabel> {
     let card = method.get("card")?;
@@ -232,7 +243,8 @@ fn fact_of(event: &Value) -> Result<Option<WebhookFact>, ProviderError> {
         "payment_method.updated" | "payment_method.automatically_updated" => {
             card_of(object).map(|card| WebhookFact::MethodUpdated { method_ref: id, card })
         }
-        // One without our mark is of somebody else on the account, as the payments of the shop's checkout are.
+        // One without our mark is of somebody else on the account, as the payments of the shop's checkout are. The payment of
+        // a page of ours has the mark too, so the page itself has no word here.
         "payment_intent.succeeded"
         | "payment_intent.payment_failed"
         | "payment_intent.requires_action"
@@ -275,7 +287,7 @@ impl StripeProvider {
         id.map(str::to_owned).ok_or_else(|| stuck("a customer without an id"))
     }
 
-    async fn open_page(&self, request: &SavingRequest, customer_ref: &str) -> Result<SavingPage, ProviderError> {
+    async fn open_saving_page(&self, request: &SavingRequest, customer_ref: &str) -> Result<SavingPage, ProviderError> {
         let params = [
             ("mode", "setup".to_owned()),
             ("payment_method_types[0]", "card".to_owned()),
@@ -297,11 +309,7 @@ impl StripeProvider {
         if session.get("customer").and_then(id_of) != Some(customer_ref) {
             return Err(stuck("a page of another customer"));
         }
-        if !is_stripes_page(url) {
-            return Err(ProviderError::Refused(format!(
-                "stripe: the page is not at {PAGE_HOST}; a domain of one's own is not supported, and nobody was sent there"
-            )));
-        }
+        check_address(url)?;
         Ok(SavingPage {
             saving_ref: id.to_owned(),
             customer_ref: customer_ref.to_owned(),
@@ -329,10 +337,10 @@ impl PaymentProvider for StripeProvider {
     /// or the same failure.
     async fn start_saving(&self, request: &SavingRequest) -> Result<SavingPage, ProviderError> {
         if let Some(customer_ref) = &request.customer_ref {
-            return self.open_page(request, customer_ref).await;
+            return self.open_saving_page(request, customer_ref).await;
         }
         let customer_ref = self.make_customer(request).await?;
-        match self.open_page(request, &customer_ref).await {
+        match self.open_saving_page(request, &customer_ref).await {
             // The customer was made all the same, so this start did something until it is gone.
             Err(ProviderError::Refused(why)) => Err(match self.remove_customer(&customer_ref).await {
                 Ok(()) => ProviderError::Refused(why),
@@ -447,6 +455,22 @@ impl PaymentProvider for StripeProvider {
             removed = true;
         }
         Ok(removed)
+    }
+
+    fn offers_pages(&self) -> bool {
+        true
+    }
+
+    async fn open_page(&self, request: &PayPageRequest) -> Result<OpenedPage, ProviderError> {
+        self.open_pay_page(request).await
+    }
+
+    async fn page_state(&self, page_ref: &str) -> Result<PayPageState, ProviderError> {
+        self.pay_page(page_ref).await
+    }
+
+    async fn close_page(&self, page_ref: &str) -> Result<PayPageState, ProviderError> {
+        self.close_pay_page(page_ref).await
     }
 
     fn read_webhook(

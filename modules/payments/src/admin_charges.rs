@@ -390,7 +390,7 @@ pub(super) fn contributions() -> [ContributionDecl; 4] {
     })
 }
 
-pub(super) fn actions() -> [ActionDecl; 6] {
+pub(super) fn actions() -> [ActionDecl; 7] {
     let action = |id: &str, panel: &str, label: &str, icon: &str, order: i32, danger: bool, then: Then| ActionDecl {
         id: id.to_owned(),
         point: ActionPoint::TableRow(panel.to_owned()),
@@ -483,6 +483,23 @@ pub(super) fn actions() -> [ActionDecl; 6] {
                 "End as failed",
             ),
         ),
+        ActionDecl {
+            min_role: Role::Operator,
+            ..action(
+                pages_page::SETTLE,
+                pages_page::PAGES,
+                "Settled…",
+                "check",
+                10,
+                true,
+                confirm(
+                    "Was the money given back?",
+                    pages_page::SETTLE_WARNING,
+                    ReasonReq::None,
+                    "Settled",
+                ),
+            )
+        },
         action(
             GIVE_UP,
             REMOVALS,
@@ -586,12 +603,24 @@ impl PaymentsAdmin {
     /// The actions of this page; `None` for one of another page.
     pub(super) async fn charges_action(&self, req: &InvokeCall) -> Result<Option<InvokeOutcome>, Error> {
         let action = req.action.as_str();
-        if ![LOOK_AGAIN, CANCEL, END, TAKE_WORD, refunds_page::END_REFUND, GIVE_UP].contains(&action) {
+        let known = [
+            LOOK_AGAIN,
+            CANCEL,
+            END,
+            TAKE_WORD,
+            refunds_page::END_REFUND,
+            pages_page::SETTLE,
+            GIVE_UP,
+        ];
+        if !known.contains(&action) {
             return Ok(None);
         }
         let item = req.item.as_deref().unwrap_or_default();
         if action == GIVE_UP {
             return self.give_up(item, req).await.map(Some);
+        }
+        if action == pages_page::SETTLE {
+            return self.settle_page(item, req).await.map(Some);
         }
         if action == refunds_page::END_REFUND {
             return self.end_refund(item, req).await.map(Some);

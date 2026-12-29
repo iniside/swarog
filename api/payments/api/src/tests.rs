@@ -119,6 +119,23 @@ fn a_page_is_read_with_words_this_process_does_not_know() {
     assert_eq!(not_offered, r#""not_offered""#);
 }
 
+#[test]
+fn a_request_for_a_page_is_printed_without_the_email() {
+    let request = NewPage {
+        caller: "giftcards".into(),
+        key: "k-1".into(),
+        user_id: "u-1".into(),
+        amount: 5000,
+        currency: "PLN".into(),
+        title: "Gift card".into(),
+        email: "ann@mail.example".into(),
+        language: "pl".into(),
+        return_url: "https://shop.test/".into(),
+    };
+    let printed = format!("{request:?}");
+    assert!(printed.contains("k-1") && !printed.contains("ann"), "{printed}");
+}
+
 /// No route leads to a schedule, and every call may be repeated: each says what is to be, not by how much it changes.
 #[test]
 fn a_schedule_has_no_route_and_can_be_asked_for_again() {
