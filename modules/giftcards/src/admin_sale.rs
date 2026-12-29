@@ -69,7 +69,7 @@ struct ReturnRow {
 }
 
 /// How the money of a sale that was taken back stands, with the reason when it is late.
-fn money_cell(state: &str, last_error: Option<String>) -> Cell {
+pub(super) fn money_cell(state: &str, last_error: Option<String>) -> Cell {
     let shown = match state {
         "made" => badge("given back", Some(Tone::Ok)),
         "failed" => badge("failed", Some(Tone::Err)),

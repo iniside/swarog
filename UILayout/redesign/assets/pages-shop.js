@@ -284,8 +284,18 @@ const ledger = list("What came and went", ["When (UTC)", "What", "Amount", "Orde
 const changes = list("Blocked and unblocked", ["When (UTC)", "Operator", "Change", "Why"], c.changes.map(x => [dim(x[0]), x[1], badge(x[2], ""), esc(x[3])]), "The card was never blocked");
 return P.head("Gift card " + esc(c.number), `${c.origin} · made ${c.made} UTC`, badge(c.state, giftTone[c.state])) + `<div class="stack">${state}${facts}${ledger}${changes}</div>`;
   };
+  const SALE_TABS = [["all", "All"], ["waiting", "Waiting for the day"], ["sent", "Sent"], ["stranded", "Could not be sent"], ["taken back", "Taken back"]];
+  const SALE_BADGE = { waiting: ["waits for its day", "info"], sent: ["sent", "ok"], stranded: ["could not be sent", "warn"], "taken back": ["taken back", ""] };
   const giftSelling = () => panel({ c: pg("giftcards", "PropertyList"), title: "Selling", tools: `<button class="btn sm" onclick="PAGES.giftForm('selling')">${icon("edit")} Change selling…</button>`,
 body: `<div style="padding:12px 14px">${props([["Selling", badge("on", "ok")], ["Amounts", "50.00 PLN, 100.00 PLN, 200.00 PLN"], ["Free amount", "20.00 PLN to 2000.00 PLN"], ["Changed (UTC)", dim("2026-12-20 09:05") + " ola"]])}<div class="muted" style="font-size:12px;margin-top:8px">${GIFT_SELLING}</div></div>` });
+  const giftSales = () => {
+const tab = P.saleTab || "all";
+const of = k => S.giftSales.filter(s => k === "all" || s.state === k);
+const counts = SALE_TABS.map(([k, l]) => `<div class="q-count ${tab === k ? "on" : ""}" onclick="PAGES.saleTab='${k}';REG.render()"><div class="n">${of(k).length}</div><div class="l">${l}</div></div>`).join("");
+return panel({ c: pg("giftcards", "WorkQueue"), flush: true, title: "Sales", body: `<div class="q-counts">${counts}</div>` + table({ searchPlaceholder: "Number of a card, key of the payment or id of the buyer",
+  cols: ["Card", "Sale", "Price", "Buyer", "Paid (UTC)", "Day of the mail", "Used for orders", "Money back"].map(label => ({ label })),
+  rows: of(tab).map(s => [mono(s.number), badge(...SALE_BADGE[s.state]) + (s.why ? sub(esc(s.why)) : ""), m(s.price, S.currency), s.user ? UI.userCell(s.user) : none("a deleted account"), dim(s.paid), dim(s.day), m(s.used, S.currency), s.money ? badge(s.money, s.money === "given back" ? "ok" : "info") : dash]), total: `${of(tab).length} sales`, page: "1 / 1" }) });
+  };
   P.giftCards = {
 meta: { nav: "gift-cards", crumbs: [shop, ["Gift cards"]] },
 render: () => {
@@ -302,7 +312,7 @@ render: () => {
     body: `<div class="q-counts">${counts}</div>` + table({ searchPlaceholder: "Number of a card, or id of a card or user",
       cols: [{ label: "Number" }, { label: "State" }, { label: "On the card" }, { label: "Made with" }, { label: "Belongs to" }, { label: "Comes from" }, { label: "Made (UTC)" }],
       rows: list.map(c => [`<a href="gift-cards.html?c=${c.id}">${mono(c.number)}</a>`, badge(c.state, giftTone[c.state]), giftLeft(c), m(c.value, S.currency), giftOwner(c), c.origin, dim(c.made)]), total: `${list.length} cards`, page: "1 / 1" }) });
-  return P.head("Gift cards", "Cards customers pay with: what is on them, whose they are, and giving one away.", "") + code + `<div class="stack">${settings}${giftSelling()}${t}</div>`;
+  return P.head("Gift cards", "Cards customers pay with: what is on them, whose they are, and giving one away.", "") + code + `<div class="stack">${settings}${giftSelling()}${giftSales()}${t}</div>`;
 },
   };
 

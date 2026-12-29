@@ -1,4 +1,4 @@
-//! The provider of the admin, and its page Gift cards of the Shop section: whether cards are on, what is sold (`admin_selling`), the sales taken back (`admin_sale`), the list of the cards and
+//! The provider of the admin, and its page Gift cards of the Shop section: whether cards are on, what is sold (`admin_selling`), the sales (`admin_sales`), the money of those taken back (`admin_sale`), the list of the cards and
 //! the form that gives one away. The page of one card is in `admin_card`. No panel is cached, so the portal keeps nothing
 //! of a deleted account.
 
@@ -21,7 +21,7 @@ use url::Url;
 
 use crate::adding::registered;
 use crate::issuing::{issue, Issue, Issued, To, SHOP_BASE_URL_ENV};
-use crate::reading::{can_be_a_card, unavailable};
+use crate::reading::{can_be_a_card, decode_cursor, unavailable};
 use crate::selling::CURRENCY;
 use crate::ContactsSlot;
 
@@ -29,6 +29,8 @@ use crate::ContactsSlot;
 mod card;
 #[path = "admin_sale.rs"]
 mod sale;
+#[path = "admin_sales.rs"]
+mod sales;
 #[path = "admin_selling.rs"]
 mod selling;
 
@@ -543,7 +545,9 @@ impl GiftcardsAdmin {
     /// A search without a chosen tab looks among all of them.
     async fn cards(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let search = req.search.as_deref().map(str::trim).filter(|q| !q.is_empty());
-        let tab = match (req.queue_state.as_deref(), search) {
+        // A tab in the address of the page reaches both of its queues.
+        let asked = req.queue_state.as_deref().filter(|tab| !sales::has_tab(tab));
+        let tab = match (asked, search) {
             (Some(tab), _) => tab,
             (None, Some(_)) => ALL,
             (None, None) => TABS[0].0,
@@ -715,6 +719,7 @@ fn manifest() -> Manifest {
         contribution(SETTINGS, on_page(), 0, "Settings"),
         contribution(selling::SELLING, on_page(), 5, "Selling"),
         contribution(sale::RETURNS, on_page(), 7, "Money to give back"),
+        contribution(sales::SALES, on_page(), 8, "Sales"),
         contribution(CARDS, on_page(), 10, "Cards"),
     ];
     contributions.extend(card::contributions());
@@ -758,7 +763,7 @@ fn manifest() -> Manifest {
             head_actions: Vec::new(),
             tiles: Vec::new(),
             layout: Layout::Stack(
-                [SETTINGS, selling::SELLING, sale::RETURNS, CARDS]
+                [SETTINGS, selling::SELLING, sale::RETURNS, sales::SALES, CARDS]
                     .map(str::to_owned)
                     .into(),
             ),
@@ -783,6 +788,7 @@ impl Provider for GiftcardsAdmin {
             SETTINGS => self.settings().await,
             selling::SELLING => self.selling().await,
             sale::RETURNS => self.returns().await,
+            sales::SALES => self.sales(&req).await,
             CARDS => self.cards(&req).await,
             _ => self.card_panel(&req).await,
         }

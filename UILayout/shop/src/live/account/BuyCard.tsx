@@ -64,16 +64,21 @@ export function BuyCard({ userId, changed }: { userId: string; changed: () => vo
       setRefusal(undefined);
       setPaid(false);
       const card: NewCard = { amount: amount!, currency: sold!.currency, recipient_email: email.trim(), recipient_name: name.trim(), message: message.trim(), day, language: lang };
-      const of = JSON.stringify(card);
+      // The server does not compare the language of a repeat, so another one is no other purchase.
+      const of = JSON.stringify({ ...card, language: undefined });
       if (request.current?.of !== of) request.current = { of, key: purchaseKey() };
       answer.current = await buyCard(request.current.key, card, userId);
     },
     saved: () => {
       const { url, state } = answer.current!;
       if (url) return go(url);
-      request.current = undefined;
-      if (state === 'unpaid' || state === 'not_paid') setRefusal({ body: x.ended });
-      else setPaid(true);
+      // Without a page an unpaid one can still be paid, so the next press asks for it again.
+      if (state === 'unpaid') setRefusal({ body: x.noPage });
+      else {
+        request.current = undefined;
+        if (state === 'not_paid') setRefusal({ body: x.ended });
+        else setPaid(true);
+      }
       changed();
     },
     refused: (status, reason) => {

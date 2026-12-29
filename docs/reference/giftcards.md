@@ -90,6 +90,8 @@ list of the cards by state, found by number, card id or user id, and the form th
 - **Selling** (`admin_selling.rs`), off at the start: up to 12 amounts, and a smallest and a largest free amount or neither. Each is
   above 2.00 PLN, the least Stripe charges, and at most 10 000 PLN. Cards are sold only while they are switched on, `GIFTCARDS_SHOP_BASE_URL` is set and
   a process takes the mails.
+- **Sales** (`admin_sales.rs`): every card that was paid for, newest first, by how far it got, also those that could not be sent because the buyer's account was deleted.
+  Each has its price, buyer, day, what orders used and how its money goes back; `last_error` tells why a due one waits. It names no recipient.
 - **Issuing** (`issuing.rs`), at most 10 000 PLN, always with a reason. For an account the card is there at once, and a guest is refused.
   For an email address the code goes in a mail, Polish or English, requested in the transaction that makes the card; the address is not kept
   with the card. It needs `GIFTCARDS_SHOP_BASE_URL`, cards that are on and a process that takes the mails. Otherwise the code is

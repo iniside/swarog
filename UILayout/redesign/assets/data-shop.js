@@ -84,6 +84,13 @@ DATA.shop = (() => {
 { id: "gc-4", number: "GC-1B6D-0009", state: "closed", since: "2026-12-01 08:00", user: "", left: 0, held: 0, value: 5000, origin: "issued by an operator", made: "2026-11-02 10:00", owned: "",
   lines: [["2026-12-01 08:00", "removed, the card is closed", -5000, "", "", ""], ["2026-11-02 10:00", "made with", 5000, "", "A complaint", "ola"]], changes: [] },
   ];
+  // giftcards.purchases that were paid, newest first. card: one of giftCards, or none here; money: how the price goes back.
+  const giftSales = [
+{ number: "GC-5R1V-0036", state: "waiting", price: 10000, user: "kestrel", paid: "2026-12-20 16:12", day: "2026-12-24", used: 0, money: "" },
+{ number: "GC-2N7C-0034", state: "stranded", why: "the buyer's account was deleted before the day", price: 5000, user: "", paid: "2026-12-19 11:30", day: "2027-01-06", used: 0, money: "on its way" },
+{ number: "GC-8W4J-0029", state: "sent", price: 20000, user: "MiraVoss", paid: "2026-12-18 19:05", day: "2026-12-19", used: 7500, money: "" },
+{ number: "GC-6D3H-0025", state: "taken back", price: 5000, user: "Volkhv", paid: "2026-12-16 08:44", day: "2026-12-16", used: 0, money: "given back" },
+  ];
   // subscriptions.subscriptions with their periods, orders, mails and operator_changes. attention: [reason, since, detail].
   const subscriptions = [
 { id: "sub-41", user: "MiraVoss", product: "Blade oil 100 ml", wish: "2 pcs, every month", percent: 10, state: "active", since: "2026-10-22 09:14", started: "2026-10-22 09:12", next: "2026-12-22", nextNote: "not mailed yet",
@@ -147,5 +154,5 @@ fakeOrders: [
 ],
   };
   const money = (n, c) => (n / 100).toFixed(2) + " " + c;
-  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, payoutLook, missingPayouts, subscriptions, giftCards, shipments, returns, fulfilJobs, erp, money };
+  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, payoutLook, missingPayouts, subscriptions, giftCards, giftSales, shipments, returns, fulfilJobs, erp, money };
 })();

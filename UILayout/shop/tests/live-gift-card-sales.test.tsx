@@ -20,6 +20,8 @@ class Shop {
   /** How a purchase stands when it is asked about alone. */
   stands: Record<string, Partial<Bought>> = {};
   buying: [number, string?][] = [];
+  /** What the next purchases answer, in turn; then the page to pay on. */
+  answers: Bought[] = [];
   sending: [number, string?, (() => void)?][] = [];
   calls: { route: string; body: Record<string, unknown> }[] = [];
   signedIn = true;
@@ -50,7 +52,7 @@ class Shop {
     if (url === '/giftcards/purchases') {
       const refusal = this.buying.shift();
       if (refusal) return fail(refusal);
-      return json(bought('new', 'unpaid', { url: 'https://pay.example/new' }));
+      return json(this.answers.shift() ?? bought('new', 'unpaid', { url: 'https://pay.example/new' }));
     }
     const [, id, send] = /^\/giftcards\/purchases\/([^/]+)(\/send)?$/.exec(url) ?? [];
     if (send) {
@@ -121,6 +123,37 @@ it('buys a card once although the first answer was lost, and leaves to pay for i
     language: 'en',
     return_url: `${window.location.origin}${window.location.pathname}#/account/gift-cards`,
   });
+});
+
+it('goes on with the same purchase after the language was changed', async () => {
+  shop.buying = [[0]];
+  await open();
+  await fill();
+  await press(/^Buy a card for/);
+  expect(await says(/^We got no answer, and nothing was charged/)).toBeTruthy();
+  act(() => app.useSettings.setState({ lang: 'pl' }));
+  await press(/^Kup kartę na/);
+  await waitFor(() => expect(left).toHaveBeenCalledWith('https://pay.example/new'));
+  const [first, second] = shop.made('/giftcards/purchases');
+  expect(second!.idempotency_key).toBe(first!.idempotency_key);
+  expect((second!.purchase as { language: string }).language).toBe('pl');
+});
+
+it.each([
+  ['its page is not ready', 'unpaid', 'The payment page is not ready. Try again in a moment.', true],
+  ['its page has ended', 'not_paid', /^The payment page of this purchase has ended/, false],
+  ['it is already paid', 'waiting', /^This card is already paid/, false],
+] as const)('says of a purchase without a page that %s, and starts another one only when it is over', async (_, state, words, same) => {
+  shop.answers = [bought('new', state)];
+  await open();
+  await fill();
+  await press(/^Buy a card for/);
+  expect(await says(words)).toBeTruthy();
+  expect(left).not.toHaveBeenCalled();
+  await press(/^Buy a card for/);
+  await waitFor(() => expect(left).toHaveBeenCalledWith('https://pay.example/new'));
+  const [first, second] = shop.made('/giftcards/purchases');
+  expect(second!.idempotency_key === first!.idempotency_key).toBe(same);
 });
 
 it('takes a free amount within its limits, and another purchase has another key', async () => {
