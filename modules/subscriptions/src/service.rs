@@ -1,0 +1,144 @@
+//! What a visitor is told of the offers, and the questions to `store` and `payments` behind it.
+//!
+//! An answer that does not come is an error, never "no offer": nothing is remembered of it and the next question asks
+//! again.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use opsapi::Error;
+use paymentsapi::Providers;
+use sqlx::PgPool;
+use storeapi::{ProductCheck, ProductKind, Storefront, MAX_CART_LINES};
+use subscriptionsapi::{Offer, Offers, MAX_ASKED_PRODUCTS};
+
+use crate::offers::{active_offers, StoredOffer};
+
+/// Whether a customer can start a subscription. While it is off visitors are told of no offer, and the operator
+/// prepares them.
+pub(crate) const START_OPEN: bool = false;
+
+/// How long a visitor or a save waits for another module.
+pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(crate) struct Service {
+    pub(crate) pool: PgPool,
+    pub(crate) start_open: bool,
+    pub(crate) storefront: OnceLock<Arc<dyn Storefront>>,
+    pub(crate) providers: OnceLock<Arc<dyn Providers>>,
+}
+
+impl Service {
+    pub(crate) fn new(pool: PgPool, start_open: bool) -> Service {
+        Service {
+            pool,
+            start_open,
+            storefront: OnceLock::new(),
+            providers: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn storefront(&self) -> Result<&Arc<dyn Storefront>, Error> {
+        self.storefront
+            .get()
+            .ok_or_else(|| Error::internal("subscriptions: the storefront is not wired"))
+    }
+
+    /// Whether a payment provider is armed.
+    pub(crate) async fn armed(&self, within: Duration) -> Result<bool, Error> {
+        let asked = async {
+            let providers = self.providers.get();
+            let providers = providers.ok_or_else(|| Error::internal("subscriptions: payments is not wired"))?;
+            providers.provider_status().await
+        };
+        Ok(answer("payments", within, asked).await?.armed)
+    }
+
+    /// The products `store` knows of `ids`, on sale or not, by id.
+    pub(crate) async fn products(
+        &self,
+        ids: &[String],
+        within: Duration,
+    ) -> Result<HashMap<String, ProductCheck>, Error> {
+        let asked = async {
+            let store = self.storefront()?;
+            let calls = ids
+                .chunks(MAX_CART_LINES)
+                .map(|some| store.check_products(some.to_vec()));
+            futures::future::try_join_all(calls).await
+        };
+        let known = answer("store", within, asked).await?;
+        Ok(known.into_iter().flatten().map(|p| (p.product_id.clone(), p)).collect())
+    }
+
+    /// Fails unless the product is a physical one. `store` sells no other kind, so an offer is judged once, when it is
+    /// switched on; the pattern stops compiling when `store` gets a second kind.
+    pub(crate) async fn is_physical(&self, id: &str) -> Result<(), Error> {
+        let asked = async { self.storefront()?.get_product(id.to_owned()).await };
+        let ProductKind::Physical = answer("store", ASK_TIMEOUT, asked).await?.product.kind;
+        Ok(())
+    }
+
+    /// The ones of `stored` that can be bought now. A sold-out product keeps its offer: a delivery waits for stock.
+    async fn sellable(&self, stored: Vec<StoredOffer>) -> Result<Vec<Offer>, Error> {
+        if stored.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<String> = stored.iter().map(|o| o.product_id.clone()).collect();
+        let (armed, products) = tokio::try_join!(self.armed(ASK_TIMEOUT), self.products(&ids, ASK_TIMEOUT))?;
+        if !armed {
+            return Ok(Vec::new());
+        }
+        let on_sale = |o: &StoredOffer| products.get(&o.product_id).is_some_and(|p| p.on_sale);
+        Ok(stored
+            .into_iter()
+            .filter(on_sale)
+            .filter(|o| !o.rhythms.is_empty())
+            .map(|o| Offer {
+                product_id: o.product_id,
+                discount_percent: o.discount_percent,
+                rhythms: o.rhythms,
+            })
+            .collect())
+    }
+}
+
+#[async_trait]
+impl Offers for Service {
+    async fn list_offers(&self, product_ids: Vec<String>) -> Result<Vec<Offer>, Error> {
+        if product_ids.len() > MAX_ASKED_PRODUCTS {
+            return Err(Error::invalid(format!(
+                "at most {MAX_ASKED_PRODUCTS} products per call"
+            )));
+        }
+        if !self.start_open {
+            return Ok(Vec::new());
+        }
+        let stored = active_offers(&self.pool, &product_ids).await.map_err(internal)?;
+        self.sellable(stored).await
+    }
+}
+
+/// What `peer` answered. Every failure is `Unavailable`: a `NotFound` of a process that does not know the call yet must
+/// not pass for an answer of this one.
+pub(crate) async fn answer<T>(
+    peer: &str,
+    within: Duration,
+    asked: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    let answer = tokio::time::timeout(within, asked)
+        .await
+        .unwrap_or_else(|_| Err(Error::unavailable("no answer in time")));
+    answer.map_err(|e| {
+        tracing::warn!(error = %e, peer, "subscriptions: a question was not answered");
+        Error::unavailable(format!("subscriptions: {peer} did not answer; try again later"))
+    })
+}
+
+pub(crate) fn internal<E: std::fmt::Display>(e: E) -> Error {
+    tracing::error!(error = %e, "subscriptions: database error");
+    Error::internal("subscriptions: database error")
+}

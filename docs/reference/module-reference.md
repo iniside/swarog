@@ -190,8 +190,8 @@ the secrets of its providers, answers whether one is armed, receives their webho
 
 ## Subscriptions
 
-`subscriptions` (`SubscriptionsModule` `modules/subscriptions/src/lib.rs`) will deliver products of the shop again and again; today it only
-answers that nothing can be subscribed to. See [subscriptions](subscriptions.md).
+`subscriptions` (`SubscriptionsModule` `modules/subscriptions/src/lib.rs`) will deliver products of the shop again and again; today
+the operator prepares the offers, and it answers that nothing can be subscribed to. See [subscriptions](subscriptions.md).
 
 ## Reading order
 

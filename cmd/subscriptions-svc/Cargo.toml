@@ -14,7 +14,10 @@ app = { workspace = true }
 edge = { workspace = true }
 lifecycle = { workspace = true }
 metrics = { workspace = true }
+remote = { workspace = true }
 subscriptions = { workspace = true }
+storerpc = { workspace = true }
+paymentsrpc = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
 anyhow = { workspace = true }
 tracing = { workspace = true }
@@ -22,9 +25,15 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 accountsevents = { workspace = true }
+async-trait = { workspace = true }
 asyncevents = { workspace = true }
 bus = { workspace = true }
+# The page of the offers over the edge, as admin-svc asks for it.
+controlplane = { workspace = true }
+controlplanerpc = { workspace = true }
 opsapi = { workspace = true }
+paymentsapi = { workspace = true }
+storeapi = { workspace = true }
 subscriptionsapi = { workspace = true }
 subscriptionsrpc = { workspace = true }
 reqwest = { workspace = true }

@@ -1,10 +1,12 @@
 //! The subscriptions entry and its rows of the input policy (split from `policy.rs`, which only takes them).
 
+use std::sync::Arc;
+
 use super::na;
 use crate::input_inventory::{Exposure, InputKey};
-use crate::model::{Convention, Entry, InputPolicy};
+use crate::model::{CapCase, Convention, Entry, Fixture, InputPolicy, OutageCase, OutageClass, Stance};
 
-const ASKED_PRODUCTS_RATIONALE: &str = "at most subscriptionsapi::MAX_ASKED_PRODUCTS per call: subscriptions refuses a longer list as Invalid, and the ids of a shorter one are neither compared nor stored, since no product can be offered yet";
+const ASKED_PRODUCTS_RATIONALE: &str = "at most subscriptionsapi::MAX_ASKED_PRODUCTS per call: subscriptions refuses a longer list as Invalid before any statement; an id is only a bound parameter compared with the stored offers, one without an offer is left out, and what store is asked about and the answer names are the stored ids, never the caller's";
 
 /// The input policy of `subscriptions.listOffers`.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
@@ -19,6 +21,14 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     vec![(key, policy)]
 }
 
+fn outage(answer: Result<(), opsapi::Error>) -> OutageClass {
+    match answer {
+        Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+        Err(error) => OutageClass::Other(format!("unexpected error status {:?}: {}", error.status, error.msg)),
+        Ok(()) => OutageClass::Other("the call succeeded with its peer down".into()),
+    }
+}
+
 pub(crate) fn entry() -> Entry {
     Entry {
         module: "subscriptions",
@@ -29,11 +39,24 @@ pub(crate) fn entry() -> Entry {
             ),
             (
                 Convention::InputByteCaps,
-                na("the one operation, subscriptions.listOffers, takes product ids and keeps none of them"),
+                Stance::Applies(Fixture::InputByteCaps(vec![CapCase {
+                    name: "cp.invoke subscriptions input value",
+                    cap: subscriptions::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
+                    exact: false,
+                    writer: Some("subscriptions"),
+                    credential: None,
+                    proves: &[],
+                    probe: Arc::new(subscriptions::conformance::conformance_cp_invoke_input_rejected),
+                }])),
             ),
             (
                 Convention::InfraOutage503,
-                na("subscriptions asks no other module, and its one operation reads nothing"),
+                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
+                    name: "subscriptions provider question over a Providers capability that answers Unavailable",
+                    probe: Arc::new(|| {
+                        Box::pin(async { outage(subscriptions::conformance::conformance_payments_outage().await) })
+                    }),
+                }])),
             ),
             (
                 Convention::ArgonParity,

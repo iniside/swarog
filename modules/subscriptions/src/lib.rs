@@ -1,40 +1,44 @@
 //! `subscriptions` — products of the shop delivered again and again at a lower price. It keeps what is wanted and
 //! when; orders stay in `store`, addresses in `shipping` and cards in `payments`, and none of them calls it back.
 //!
-//! `Offers` tells what can be subscribed to; no product can be offered yet, so the answer is always empty.
-//! `user.deleted` marks the account (`purge`). The tables, and the rules each writer of them keeps, are described in
-//! `schema`.
+//! The operator prepares the offers (`offers`) on a page of the admin (`admin`). `Offers` tells a visitor what can be
+//! subscribed to (`service`): `store` says what is on sale and `payments` whether anything can be charged. As long as
+//! nobody can start a subscription (`service::START_OPEN`) the answer is empty. `user.deleted` marks the account
+//! (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
 
+mod admin;
+#[doc(hidden)]
+pub mod conformance;
+mod offers;
 mod purge;
 mod schema;
+mod service;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
-use opsapi::Error;
-use subscriptionsapi::{Offer, Offers, MAX_ASKED_PRODUCTS};
+use paymentsapi::Providers;
+use storeapi::Storefront;
+use subscriptionsapi::Offers;
 
-struct Service;
-
-#[async_trait]
-impl Offers for Service {
-    async fn list_offers(&self, product_ids: Vec<String>) -> Result<Vec<Offer>, Error> {
-        if product_ids.len() > MAX_ASKED_PRODUCTS {
-            return Err(Error::invalid(format!(
-                "at most {MAX_ASKED_PRODUCTS} products per call"
-            )));
-        }
-        Ok(Vec::new())
-    }
-}
+use crate::service::{Service, START_OPEN};
 
 #[derive(Default)]
-pub struct SubscriptionsModule;
+pub struct SubscriptionsModule {
+    svc: OnceLock<Arc<Service>>,
+}
 
 impl SubscriptionsModule {
     pub fn new() -> SubscriptionsModule {
-        SubscriptionsModule
+        SubscriptionsModule::default()
+    }
+
+    fn svc(&self) -> Arc<Service> {
+        self.svc
+            .get()
+            .expect("subscriptions.register must run before init")
+            .clone()
     }
 }
 
@@ -45,12 +49,19 @@ impl Module for SubscriptionsModule {
     }
 
     fn requires(&self) -> Vec<String> {
-        vec![]
+        vec!["store".into(), "payments".into()]
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("subscriptions requires a DB pool"))?;
+        let svc = Arc::new(Service::new(pool.clone(), START_OPEN));
+        self.svc
+            .set(svc.clone())
+            .map_err(|_| anyhow::anyhow!("subscriptions.register ran twice"))?;
         ctx.registry()
-            .provide::<dyn Offers>(subscriptionsapi::offers_rpc::REGISTRY_KEY, Arc::new(Service));
+            .provide::<dyn Offers>(subscriptionsapi::offers_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -62,6 +73,15 @@ impl Module for SubscriptionsModule {
     }
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        let svc = self.svc();
+        let _ = svc.storefront.set(
+            ctx.registry()
+                .require::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY),
+        );
+        let _ = svc.providers.set(
+            ctx.registry()
+                .require::<dyn Providers>(paymentsapi::providers_rpc::REGISTRY_KEY),
+        );
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
@@ -72,7 +92,8 @@ impl Module for SubscriptionsModule {
                 })
             },
         );
-        let svc = Arc::new(Service);
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::SubscriptionsAdmin::new(svc.clone()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         for op in subscriptionsapi::offers_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
@@ -87,5 +108,7 @@ impl Module for SubscriptionsModule {
     }
 }
 
+#[cfg(test)]
+mod fake_shop;
 #[cfg(test)]
 mod tests;

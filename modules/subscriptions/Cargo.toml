@@ -8,21 +8,31 @@ publish = false
 [package.metadata.swarog]
 category = "economy"
 
-# The subscriptions impl module: owns schema `subscriptions` (purge tombstones). An impl crate — no OTHER module
-# imports it.
+# The subscriptions impl module: owns schema `subscriptions` (the offers, purge tombstones). An impl crate — no OTHER
+# module imports it.
 [dependencies]
 lifecycle = { workspace = true }
+# The page of the offers in the admin portal.
+controlplane = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
 subscriptionsapi = { workspace = true }
 # The edge register_server face of the subscriptions contract (its own glue).
 subscriptionsrpc = { workspace = true }
+# Which products are on sale, and their names (`Storefront`).
+storeapi = { workspace = true }
+# Whether a payment provider is armed (`Providers`).
+paymentsapi = { workspace = true }
 # The purge tombstone on `user.deleted`.
 accountsevents = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+futures = { workspace = true }
+tracing = { workspace = true }
+# The time limit of a question to another module and the runtime of the conformance probe.
+tokio = { workspace = true, features = ["rt", "time", "macros"] }
 
 [dev-dependencies]
 testdb = { workspace = true }

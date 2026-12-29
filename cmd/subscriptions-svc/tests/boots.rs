@@ -1,16 +1,22 @@
-//! The real subscriptions-svc binary against an empty database of its own, started twice: it migrates, gets ready, answers
-//! over its own edge, as gateway-svc calls it, and takes the deletion of an account from the log, one from before its
-//! first start too.
+//! The real subscriptions-svc binary against an empty database of its own, started twice: it migrates, gets ready once it
+//! reaches the edges of its `store` and `payments`, answers over its own edge, as gateway-svc and admin-svc call it, and
+//! takes the deletion of an account from the log, one from before its first start too.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bus::AnyTx;
+use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Status};
 use subscriptionsapi::{Offers, MAX_ASKED_PRODUCTS};
+
+#[path = "../../../modules/subscriptions/src/fake_shop.rs"]
+mod fake_shop;
+use fake_shop::FakeShop;
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
@@ -45,7 +51,7 @@ fn free_udp_port() -> u16 {
     probe.local_addr().expect("udp local addr").port()
 }
 
-fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str) -> SvcProcess {
+fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, shop: SocketAddr, dsn: &str) -> SvcProcess {
     let log = dir.join("subscriptions.log");
     let out = std::fs::File::create(&log).expect("create log");
     let err = out.try_clone().expect("clone log handle");
@@ -55,6 +61,8 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str) -> SvcProces
         .env("EDGE_ADDR", format!("127.0.0.1:{edge_port}"))
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
+        .env("STORE_EDGE_ADDR", shop.to_string())
+        .env("PAYMENTS_EDGE_ADDR", shop.to_string())
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -90,7 +98,7 @@ async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn subscriptions_svc_boots_alone_offers_nothing_and_marks_a_deleted_account() {
+async fn subscriptions_svc_keeps_an_offer_tells_none_yet_and_marks_a_deleted_account() {
     let Some(shared) = testdb::test_pool().await else {
         return;
     };
@@ -125,9 +133,11 @@ async fn subscriptions_svc_boots_alone_offers_nothing_and_marks_a_deleted_accoun
     plane.migrate().await.unwrap();
     delete_account(&pool, ANN).await;
 
-    for gone in [vec![ANN], vec![ANN, BOB]] {
+    // The first start finds a `store` and a `payments` that know no call yet, the second one those of today.
+    for (gone, answers) in [(vec![ANN], false), (vec![ANN, BOB], true)] {
         let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
-        let mut svc = spawn_svc(&dir, http_port, edge_port, &dsn);
+        let peers = listen_as_peers(&ca, answers);
+        let mut svc = spawn_svc(&dir, http_port, edge_port, peers.local_addr(), &dsn);
         wait_ready(&mut svc, http_port).await;
         let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
         let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
@@ -145,6 +155,7 @@ async fn subscriptions_svc_boots_alone_offers_nothing_and_marks_a_deleted_accoun
         let too_many = vec![PRODUCT.to_owned(); MAX_ASKED_PRODUCTS + 1];
         let refused = offers.list_offers(too_many).await.unwrap_err();
         assert_eq!(refused.status, Status::Invalid);
+        offer_the_product(caller, answers).await;
         if gone.contains(&BOB) {
             delete_account(&pool, BOB).await;
         }
@@ -154,6 +165,62 @@ async fn subscriptions_svc_boots_alone_offers_nothing_and_marks_a_deleted_accoun
     pool.close().await;
     drop_database(&shared, &database).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Both peers behind one edge; without `answers` they know none of the calls.
+fn listen_as_peers(ca: &edge::DevCA, answers: bool) -> edge::RunningServer {
+    let mut server = edge::Server::new();
+    if answers {
+        let shop = Arc::new(FakeShop::new());
+        let product = (PRODUCT.to_owned(), "Oil".to_owned(), true);
+        shop.products.lock().unwrap().push(product);
+        storerpc::storefront_rpc::register_server(&mut server, shop.clone());
+        paymentsrpc::providers_rpc::register_server(&mut server, shop);
+    }
+    server
+        .listen("127.0.0.1:0".parse().unwrap(), ca)
+        .expect("listen as the peers")
+}
+
+/// The page of the offers as the portal in admin-svc uses it: an offer is kept only once `store` answers.
+async fn offer_the_product(caller: Arc<dyn Caller>, answers: bool) {
+    let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
+    let manifest = portal.manifests().await.expect("the control-plane face").remove(0);
+    let input = [
+        ("active", "true"),
+        ("discount_percent", "10"),
+        ("rhythms", r#"["every month"]"#),
+    ];
+    let call = InvokeCall {
+        module: "subscriptions".into(),
+        action: manifest.actions[1].id.clone(),
+        entity: None,
+        input: input.map(|(k, v)| (k.to_owned(), v.to_owned())).into(),
+        expected_revision: Some(0),
+        reason: None,
+        operator: "ann".into(),
+        item: Some(PRODUCT.into()),
+        items: Vec::new(),
+        request_id: None,
+    };
+    match portal.invoke(call).await {
+        Ok(outcome) => assert!(answers && matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}"),
+        Err(e) => assert!(!answers && e.status == Status::Unavailable, "{e:?}"),
+    }
+    let query = PanelQuery {
+        module: "subscriptions".into(),
+        contribution: manifest.contributions[0].id.clone(),
+        entity: None,
+        search: None,
+        cursor: None,
+        before: None,
+        queue_state: None,
+        range: None,
+        params: Default::default(),
+        refs: Vec::new(),
+    };
+    let body = portal.panel(query).await.expect("the panel over the edge");
+    assert_eq!(format!("{body:?}").contains("Oil"), answers, "{body:?}");
 }
 
 /// Logs the deletion of an account, as accounts does.

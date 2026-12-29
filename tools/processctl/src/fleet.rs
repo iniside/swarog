@@ -976,7 +976,9 @@ pub fn game_backend_fleet_with_environment(
     let mut companies = service("companies-svc", 8111, Some(9028), vec!["accounts-svc"]);
     peer(&mut companies.env, "ACCOUNTS", 9003);
     let mut payments = service("payments-svc", 8112, Some(9029), vec![]);
-    let subscriptions = service("subscriptions-svc", 8113, Some(9030), vec![]);
+    let mut subscriptions = service("subscriptions-svc", 8113, Some(9030), vec!["store-svc", "payments-svc"]);
+    peer(&mut subscriptions.env, "STORE", 9022);
+    peer(&mut subscriptions.env, "PAYMENTS", 9029);
     let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
     peer(&mut erp.env, "STORE", 9022);
     peer(&mut erp.env, "SHIPPING", 9023);
@@ -1102,6 +1104,7 @@ pub fn game_backend_fleet_with_environment(
             "wishes-svc",
             "companies-svc",
             "payments-svc",
+            "subscriptions-svc",
         ],
     );
     for (name, port) in [
@@ -1128,6 +1131,7 @@ pub fn game_backend_fleet_with_environment(
         ("WISHES", 9027),
         ("COMPANIES", 9028),
         ("PAYMENTS", 9029),
+        ("SUBSCRIPTIONS", 9030),
     ] {
         peer(&mut admin.env, name, port);
     }

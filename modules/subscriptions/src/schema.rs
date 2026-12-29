@@ -3,6 +3,10 @@
 //! A restarted older process writes its own version of the functions it knows again, so a new rule goes into a
 //! function with a new name, and a new consequence of a deleted account into a subscription of its own.
 //!
+//! - `offers`: what the operator keeps for one product, on or off. A row is never deleted. Every change adds one to
+//!   `version` and names who made it (`updated_by`), and a writer names the version it saw. The rhythms and the largest
+//!   discount of the contract are judged by the writer, not here, so that they can grow; a reader leaves out a rhythm it
+//!   does not know.
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`subscriptions.lock_user`).
 //!   A writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
@@ -12,6 +16,16 @@ use sqlx::PgPool;
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS subscriptions;
+
+CREATE TABLE IF NOT EXISTS subscriptions.offers (
+	product_id       text        CONSTRAINT offers_pkey PRIMARY KEY CHECK (product_id <> ''),
+	active           boolean     NOT NULL,
+	discount_percent bigint      NOT NULL CHECK (discount_percent BETWEEN 0 AND 100),
+	rhythms          bigint[]    NOT NULL CHECK (cardinality(rhythms) > 0),
+	version          bigint      NOT NULL DEFAULT 1,
+	updated_by       text        NOT NULL,
+	updated_at       timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS subscriptions.purged_users (
 	user_id    text        CONSTRAINT purged_users_pkey PRIMARY KEY,
