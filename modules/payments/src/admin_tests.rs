@@ -2,8 +2,11 @@ use opsapi::Status;
 use testdb::test_pool;
 
 use super::*;
-use crate::border::Mode;
+use crate::border::{Mode, PaymentProvider};
 use crate::registry::tests::{account, kek, registry, KEK_A, KEK_B};
+use crate::registry::SecretField;
+use crate::stripe::tests::{double, HOOK, KEY};
+use crate::stripe::{Stripe, API_KEY, WEBHOOK_SECRET};
 
 const A_CHARGE_OF_A: &str = "SELECT 'a charge' WHERE $1 <> '' AND ($2, $3) <> ('a', 'test')";
 
@@ -266,4 +269,63 @@ async fn return_addresses_are_listed_whole_or_not_at_all() {
     assert!(page.panel(RETURNS).await.banner.is_none());
     assert!(is_ok(&set(1, "").await));
     assert_eq!(listed().await, "");
+}
+
+/// Stripe under a name of its own, so that no stored key of somebody else is touched.
+struct Renamed(&'static str, Stripe);
+
+#[async_trait]
+impl Kind for Renamed {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+    fn label(&self) -> &'static str {
+        self.1.label()
+    }
+    fn pretended(&self) -> bool {
+        self.1.pretended()
+    }
+    fn secrets(&self) -> &'static [SecretField] {
+        self.1.secrets()
+    }
+    fn lacks(&self) -> Option<&'static str> {
+        self.1.lacks()
+    }
+    async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount> {
+        self.1.account_of(secrets).await
+    }
+    fn connect(&self, set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
+        self.1.connect(set)
+    }
+}
+
+/// Stripe is armed with the account it names itself, and wherever the operator meets it stands that it cannot charge yet.
+#[tokio::test]
+async fn stripe_is_armed_and_its_page_says_what_it_cannot_do_yet() {
+    let Some(pool) = test_pool().await else { return };
+    let (rx, stripe, _) = double().await;
+    let mut registry = registry(&pool, KEK_A, false).await;
+    registry.kinds = vec![Arc::new(Renamed(registry.kinds[0].name(), stripe))];
+    let page = Page::new(registry);
+    let says = |body: &PanelBody| warning(body).contains("cannot charge");
+    assert!(says(&page.secrets().await), "before a key is entered");
+    let secrets = [(API_KEY, KEY), (WEBHOOK_SECRET, HOOK)];
+    let away = outbound::testing::Reply::status(503);
+    rx.reply(away);
+    let answer = page.invoke(&set_secrets(page.provider), 0, &secrets).await;
+    assert_eq!(answer.unwrap_err().status, Status::Unavailable);
+    rx.reply(outbound::testing::Reply::status(200).body(r#"{"id":"acct_1"}"#));
+    let saved = page.save(0, &secrets).await;
+    assert!(is_ok(&saved), "{saved:?}");
+    assert_eq!(page.stored().await.account, account("acct_1", Mode::Test));
+    let chosen = page.invoke(CHOOSE, 0, &[(FIELD_CURRENT, page.provider)]).await.unwrap();
+    assert!(is_ok(&chosen), "{chosen:?}");
+    let (current, form) = (page.panel(CURRENT).await, page.secrets().await);
+    assert_eq!(
+        (current.tag.as_deref(), form.tag.as_deref()),
+        (Some("armed"), Some("armed"))
+    );
+    assert!(says(&current) && says(&form), "{current:?} {form:?}");
+    let shown = format!("{current:?} {form:?} {saved:?}");
+    assert!(!shown.contains(KEY) && !shown.contains(HOOK), "{shown}");
 }

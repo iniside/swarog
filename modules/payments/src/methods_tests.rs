@@ -5,8 +5,8 @@ use testdb::test_pool;
 
 use super::*;
 use crate::border::WebhookFact;
-use crate::savings::tests::support::{world, World};
-use crate::savings::tests::{events, take};
+use crate::savings::tests::support::{world, Fate, World};
+use crate::savings::tests::{events, take, take_again};
 
 async fn removed_by(w: &World, user: &str, method: &str) -> Result<(), Error> {
     w.savings.remove_method(Identity::user(user), method.to_owned()).await
@@ -161,4 +161,118 @@ async fn old_savings_are_deleted_and_what_they_brought_stays() {
     assert_eq!(w.states().await, ["open"]);
     assert_eq!(listed(&w).await, [(method, MethodState::Active)]);
     assert_eq!(w.read(&open.saving_id).await.unwrap().state, SavingState::Open);
+}
+
+async fn refs(w: &World, method: &str) -> (String, String) {
+    sqlx::query_as("SELECT method_ref, customer_ref FROM payments.methods WHERE id = $1")
+        .bind(method)
+        .fetch_one(&w.pool)
+        .await
+        .unwrap()
+}
+
+/// Told by a webhook, and again: the cards that went along are out of use and the next saving makes a new customer. One of
+/// a deleted account ends by its removal, and one a start may still bring waits.
+#[tokio::test]
+async fn a_customer_deleted_at_the_provider_takes_its_methods_out_of_use() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool).await;
+    let old = w.save().await;
+    let (_, customer_ref) = refs(&w, &old).await;
+    let deleted = |customer_ref: &str| WebhookFact::CustomerRemoved {
+        customer_ref: customer_ref.to_owned(),
+    };
+    assert_eq!(
+        take(&w, "b", deleted(&customer_ref)).await,
+        Taken::Done,
+        "another account"
+    );
+    assert_eq!(held(&w, &old).await.unwrap().state, HeldMethodState::Active);
+    for _ in 0..2 {
+        assert_eq!(take(&w, "a", deleted(&customer_ref)).await, Taken::Done);
+        assert_eq!(held(&w, &old).await.unwrap().state, HeldMethodState::Removed);
+    }
+    assert_eq!(told(&w).await, ["removed"]);
+
+    w.provider.fates.lock().unwrap().push_back(Fate::AnswerLost);
+    w.start().await.unwrap_err();
+    assert!(matches!(take(&w, "a", deleted("ours?")).await, Taken::NotYet(_)));
+    let new = w.save().await;
+    assert_eq!(w.founders().len(), 2);
+    let (_, customer_ref) = refs(&w, &new).await;
+    w.delete_person().await;
+    assert_eq!(take(&w, "a", deleted(&customer_ref)).await, Taken::Done);
+    assert_eq!(w.customer().await, "removing");
+    assert!(w.methods().await.iter().all(|(state, _)| state == "removed"));
+}
+
+/// The bank renewed the card: it is the same method with a new label, in use again when it had run out. An older event
+/// changes nothing, and a card out of use gets no label.
+#[tokio::test]
+async fn a_renewed_card_is_shown_as_it_is_now_and_can_be_used_again() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool).await;
+    let method = w.save().await;
+    let (method_ref, _) = refs(&w, &method).await;
+    let card = |last_four: &str, expiry_year| WebhookFact::MethodUpdated {
+        method_ref: method_ref.clone(),
+        card: CardLabel {
+            brand: "visa".into(),
+            last_four: last_four.into(),
+            expiry_month: 2,
+            expiry_year,
+        },
+    };
+    let shown = async || {
+        let methods = w
+            .savings
+            .my_methods(Identity::user(w.user.as_str()))
+            .await
+            .unwrap()
+            .methods;
+        let m = methods.into_iter().next().unwrap();
+        (m.last_four, m.expiry_year, m.state)
+    };
+    let runs_out = async || {
+        let past = "UPDATE payments.methods SET expiry_month = 1, expiry_year = 2020 WHERE id = $1";
+        sqlx::query(past).bind(&method).execute(&pool).await.unwrap();
+        w.savings.tidy().await.unwrap();
+    };
+    assert_eq!(take(&w, "a", card("0000", 2080)).await, Taken::Done);
+    assert_eq!(shown().await, ("0000".into(), 2080, MethodState::Active));
+    assert!(told(&w).await.is_empty(), "renewed before it ran out");
+    runs_out().await;
+    assert_eq!(take(&w, "a", card("1111", 2021)).await, Taken::Done);
+    assert_eq!(shown().await, ("1111".into(), 2021, MethodState::Expired));
+    assert_eq!(take(&w, "b", card("2222", 2090)).await, Taken::Done, "another account");
+    assert_eq!(take(&w, "a", card("3333", 2091)).await, Taken::Done);
+    assert_eq!(take(&w, "a", card("4444", 2090)).await, Taken::Done, "an older event");
+    assert_eq!(shown().await, ("3333".into(), 2091, MethodState::Active));
+    assert_eq!(held(&w, &method).await.unwrap().state, HeldMethodState::Active);
+    assert_eq!(told(&w).await, ["expired", "renewed"]);
+    runs_out().await;
+    assert_eq!(told(&w).await, ["expired", "renewed", "expired"]);
+
+    w.delete_person().await;
+    assert_eq!(take(&w, "a", card("5555", 2092)).await, Taken::Done);
+    assert_eq!(w.methods().await, [("removing".into(), None)]);
+}
+
+/// A saving that is not over can still bring the card, but then with its label of that time.
+#[tokio::test]
+async fn the_label_of_an_unknown_card_waits_only_for_a_minute() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool).await;
+    w.start().await.unwrap();
+    let label = WebhookFact::MethodUpdated {
+        method_ref: "unknown".into(),
+        card: CardLabel {
+            brand: "visa".into(),
+            last_four: "4242".into(),
+            expiry_month: 2,
+            expiry_year: 2090,
+        },
+    };
+    assert!(matches!(take_again(&w, "a", label.clone(), 6).await, Taken::NotYet(_)));
+    assert_eq!(take_again(&w, "a", label, 7).await, Taken::Done);
 }

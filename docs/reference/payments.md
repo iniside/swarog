@@ -7,8 +7,8 @@ here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
 armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
-on the page of the provider, see it and remove it, and another module charges it without the person. The only provider this
-version knows is the pretended one. A charge can be neither cancelled nor refunded yet.
+on the page of the provider, see it and remove it, and another module charges it without the person. Two providers are
+known, the pretended one and Stripe, which only saves and removes cards yet. A charge can be neither cancelled nor refunded yet.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -76,6 +76,62 @@ lost for the module too and only a lookup finds it.
 
 Disputes, refunds made at the provider and payments paid later are moves of the tests (`pretended_outside.rs`).
 
+## Stripe
+
+`modules/payments/src/stripe.rs` over `stripe_client.rs`, with what is shared with `store` in `shared/stripe-wire`. **It saves
+and removes cards and cannot charge yet**: a charge or refund is refused before anything is sent, a lookup of a payment
+answers that it cannot tell, and the panels on the admin page say so.
+
+**Setting it up.** The panel **Stripe** takes a secret key of one account (`sk_test_`, `sk_live_`, or `rk_` with the rights to
+write customers, payment methods, setup intents and Checkout sessions and to read its account; keys of an organization are
+refused) and the signing secret (`whsec_`) of a webhook endpoint of its own at `https://<host>/payments/webhooks/stripe`, beside
+the one of the shop. The endpoint sends `checkout.session.completed`, `checkout.session.expired`, `payment_method.detached`,
+`payment_method.updated`, `payment_method.automatically_updated` and `customer.deleted`. The account comes from `GET /v1/account`, the
+mode from the beginning of the key.
+Every request names the version `2024-10-28.acacia`. The newest one no longer takes `payment_method_types` for a page. Of a webhook
+only ids, the mark and the label of a card are read, which the version of the endpoint does not change.
+
+| Call | Requests | Documentation at docs.stripe.com |
+|---|---|---|
+| `start_saving` | `POST /v1/customers` when the person has none, then `POST /v1/checkout/sessions` in `setup` mode for cards | `api/customers/create`, `api/checkout/sessions/create`, `payments/save-and-reuse` |
+| `saving_state` | `GET /v1/checkout/sessions/{id}` with `setup_intent.payment_method` | `api/checkout/sessions/object`, `api/setup_intents/object`, `api/payment_methods/object` |
+| `remove_method` | `POST /v1/payment_methods/{id}/detach`; after a refusal `GET` of the method | `api/payment_methods/detach` |
+| `remove_customer`, `holds_customer` | `DELETE` and `GET /v1/customers/{id}` | `api/customers/delete`, `api/customers/retrieve` |
+| `remove_lost_customer` | `GET /v1/customers/search` by our mark, then `DELETE` | `api/customers/search`, `search` |
+| `read_webhook` | none | `webhooks`, `api/events/types`, `payments/cards/overview` |
+| the account of a key | `GET /v1/account` | `api/accounts/retrieve`, `keys` |
+
+- **The mark** `payments_saving` with the saving's id is in the metadata of the customer, the page and its setup intent. Never
+  `order_id`, `refund_id` or `client_reference_id`: by those `store` knows its own.
+- **Repeats.** The customer and the page have a key each (`payments-saving-{id}-customer`, `-page`) and the same body every time. A
+  detach has none: it does no harm twice. **An answered failure is final for its key**: Stripe gives a 500 again under it for a day. So a
+  request with a key is repeated only when nothing was answered, or a 409 says that the first is still at work; everything else that is no
+  refusal is `Stuck`, and the saving ends at once. For a charge or a refund it is not "not made": it is looked up by its mark first.
+- **Errors** (`api/errors`, `error-codes`, `error-low-level`, `api/idempotent_requests`, `rate-limits`). 400, 402 and 404 of the type
+  `invalid_request_error` did nothing (`Refused`). 401, 403 and 429, a `lock_timeout` included, were turned away before anything was done, and
+  without a connection nothing arrived (`NotSent`). 409, a key in use and no answer are `Unclear`. An
+  `idempotency_error`, 424, 5xx and anything that cannot be read are `Stuck` for a request with a key, else `Unclear`. The text has Stripe's type, code, parameter and request id, never its message, which can repeat a key or an email.
+- **A page that is refused** after its customer was made is told as refused only when that customer is deleted again.
+- **The page** is taken only at `https://checkout.stripe.com`. An account with a Checkout domain of its own cannot save cards here.
+- **How it stands.** A declined card leaves the page open for another one, so a saving is `declined` only when its page expired after a
+  failed try, else `ended`. A page is open for 24 hours. The last repeat of a start is sent within 23 hours, so none is open after 47, and it is
+  asked about for 72.
+- **A card** with an expiry month outside 1 to 12, a year without four digits or anything but four last digits is not taken over: the
+  saving stays open and the log says why. The same for a method that is no card.
+- **Gone already** is a yes: a 404 `resource_missing`, a method without a customer, a customer with `deleted`. The documentation names no code for
+  detaching twice, so after a refusal the object itself is asked for.
+
+**Only a real key can show**, so check these in test mode before the first live key:
+
+1. What detaching twice and deleting a customer twice answer. Any refusal leads to the lookup.
+2. Whether deleting a customer sends `payment_method.detached` for each card, and what a `GET` of such a card says. Nothing here waits for it:
+   `customer.deleted` takes the cards out of use by itself. The documentation says only that all card details go.
+3. Whether an open page of a deleted customer can still be finished. A customer is deleted here only when none is open.
+4. Whether `last_setup_error` stays on the setup intent of an expired page. Without it a declined saving is told as ended.
+5. Whether a restricted key may read `GET /v1/account`, and with which right. A refusal is told at the field.
+6. Whether `card` alone keeps Link off the page, and what a wallet brings as the method.
+7. That the search finds a customer by its metadata, and which right a restricted key needs for it; it does not exist for accounts in India.
+
 ## Saving a payment method
 
 `modules/payments/src/savings.rs`. The caller shows the consent, starts the saving with its version, sends the person to
@@ -89,7 +145,8 @@ Disputes, refunds made at the provider and payments paid later are moves of the 
   (then nothing can be saved), and at most 1900 bytes long.
 - **One customer** per person, provider, account and mode. While its reference is not known only the saving that founds
   it is sent, always the same request under the same key, so a lost answer leaves no second one behind. It is repeated for
-  23 hours; providers forget a key after 24.
+  23 hours; providers forget a key after 24. A failure that a repeat only brings again (`ProviderError::Stuck`) ends it at once, and the next
+  saving makes a customer of its own.
 - **The end** comes from the provider only, through `Savings::settle`, whoever asks: the person who is back, or the job
   every 5 s for what is due. A page is asked about after a minute, then in growing steps up to an hour, for 3 days, and
   then up to five times more within some hours, also when nobody could ask before. Without an answer it is `not_known` and
@@ -99,7 +156,11 @@ Disputes, refunds made at the provider and payments paid later are moves of the 
 - **A customer somebody deleted at the provider** is found when a page is refused: the methods that went with it are out of
   use, and the same call starts again with a new customer.
 - **Old savings** are deleted 90 days after their end, at most 500 at a time, once an hour. The consent and the method stay.
-- **The event** `payments.method_changed` (`paymentsevents`) tells of a saved method once.
+- **A customer nobody answered about.** A start that ended without a clear answer, after 23 hours or with a final failure, may have made one,
+  with the person's email. An hour later the job of the removals has the provider look for it by the saving's id and delete it; when none is
+  found, once more six hours after that, as a search can lag behind. A provider that refuses the search is asked on, and the log says once what
+  the operator can do. Until that is done, or the saving is deleted after 90 days, the account of the provider cannot be changed and a deleted person's customer is not finished.
+- **The event** `payments.method_changed` (`paymentsevents`) tells of a saved method once. How to read the further changes is written at the event.
 - An open saving keeps the provider's account from being changed.
 
 **In the live shop** the page is `/account/payment-methods` (`UILayout/shop/src/live/account/PaymentMethodsPage.tsx`). Its entry in the account
@@ -109,11 +170,14 @@ and then seven times more within about 80 s, and again on a button, a reload or 
 
 ## Methods out of use
 
-`modules/payments/src/methods.rs`, with the functions of `methods_schema.rs`. Each way tells `payments.method_changed` once:
+`modules/payments/src/methods.rs`, with the functions of `methods_schema.rs`. Each real change tells `payments.method_changed` once:
 
-- **Removed** by its owner, with the account, or at the provider (its webhook says so, or its customer is gone there).
+- **Removed** by its owner, with the account, or at the provider (its webhook or the one of its customer says so, or the customer is
+  found gone).
 - **Expired** when the month of the card has passed, in UTC, looked for once an hour. It is still shown and can be removed;
-  it does not count for the 10 a person may have.
+  it does not count for the 10 a person may have. When the provider tells that the bank renewed the card, it is the same method with its
+  new label. One that had run out is in use again and is told as `renewed`, and later as `expired` again; one that was still good tells nothing.
+  An earlier expiry than the kept one is an older event. The label of a card nobody knows here waits for a minute, for a lookup under way.
 
 A method the person or the account takes out of use is `removing` until the provider has removed it too, then `removed`; the row
 stays. The job of `modules/payments/src/removals.rs` asks every 5 s for what is due. Only the provider's yes ends a removal,
@@ -127,7 +191,7 @@ name nobody any more, its methods have no label and are removed, and a card whos
 without an event. Its customer at the provider is deleted last, when no saving is `starting` or `open`, every method is
 `removed` and every charge has ended; what else has to end first belongs into `CLAIM_SQL` of `removals.rs`. A saving that was given up holds nothing up: the
 customer takes a card saved there along. With the customer go its savings. The email of a start without an answer stays for the
-at most 23 hours it is repeated. If that never gets an answer, a customer without a card can remain at the provider, unknown here.
+at most 23 hours it is repeated.
 
 ## Charging
 
@@ -143,7 +207,7 @@ to it.
 - **It does not wait for the provider.** A new charge is `waiting`; the job takes it on at once and the event
   `payments.charge_changed` tells each end once. Ends: `succeeded`, `declined` with a reason (`no_funds`, `expired`, `refused`),
   `cancelled`, `not_made`. They never change.
-- **Sending.** The request is written down before it goes out. After an answer that is lost, the payment is looked up by our mark and
+- **Sending.** The request is written down before it goes out. After an answer that is lost, or a failure that is final for its key, the payment is looked up by our mark and
   the customer; only when there is none is the same request sent again, for 23 hours after the first one and never later. A
   provider's refusal ends the charge as `not_made` only when no earlier request can have worked. A charge nobody could send for
   three days is `not_made` too.
@@ -172,8 +236,8 @@ stored now, then the webhook is read; its body is never kept.
 
 **Whose payment.** A charge held here, by its id in the mark or by the provider's reference, is ours (`HELD_CHARGE_SQL`). Otherwise the mark decides. A charge brings its own; for a refund or a dispute the provider is asked
 about the payment once, for at most 5 s. Without the mark the event is received and not kept. The same with the mark of a charge that is not held here,
-which is also logged: another installation may use the account. No clear answer gives 503. Events about a saving or a
-removed method are always kept.
+which is also logged: another installation may use the account. No clear answer gives 503. Events about a saving, a
+method or a customer are always kept; the label of a card goes from the fact once it is taken.
 
 **Facts.** What an event told is kept in `payments.webhook_facts` once per event, with its account and mode, for 90 days
 (`modules/payments/src/facts.rs`). A job gives each fact to `Taking::take_on`, the one place where a part of the module

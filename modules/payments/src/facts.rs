@@ -60,8 +60,9 @@ UPDATE payments.webhook_facts f SET attempts = f.attempts + 1, next_attempt_at =
  WHERE (f.provider, f.account, f.mode, f.event_id) = (due.provider, due.account, due.mode, due.event_id) \
 RETURNING f.provider, f.account, f.mode, f.event_id, f.fact::text, f.attempts";
 
+/// The label of a card stays with its method only, where it goes with the account.
 const DONE_SQL: &str = "\
-UPDATE payments.webhook_facts SET done_at = now(), waits_for = NULL \
+UPDATE payments.webhook_facts SET done_at = now(), waits_for = NULL, fact = fact #- '{method_updated,card}' \
  WHERE provider = $1 AND account = $2 AND mode = $3 AND event_id = $4 AND attempts = $5 AND done_at IS NULL";
 
 const WAIT_SQL: &str = "\
@@ -86,6 +87,9 @@ const LEASE: Duration = Duration::from_secs(60);
 
 /// Under [`LEASE`], so nobody works on after it.
 const TAKE_LIMIT: Duration = Duration::from_secs(30);
+
+/// How often the label of an unknown card is given: for about a minute.
+const LABEL_ATTEMPTS: i32 = 6;
 
 const PAUSE_MAX_SECS: f64 = 3600.0;
 
@@ -167,6 +171,19 @@ impl TakeFact for Taking {
             WebhookFact::Dispute(_) => nothing_keeps("disputes"),
             WebhookFact::MethodRemoved { method_ref } => {
                 methods::gone_at_provider(conn, &self.bus, &kept.provider, &kept.account, method_ref).await
+            }
+            WebhookFact::CustomerRemoved { customer_ref } => {
+                methods::customer_deleted(conn, &self.bus, &kept.provider, &kept.account, customer_ref).await
+            }
+            WebhookFact::MethodUpdated { method_ref, card } => {
+                let taken =
+                    methods::card_updated(conn, &self.bus, &kept.provider, &kept.account, method_ref, card).await?;
+                // A card saved later comes with its label of then: only a lookup that is under way is waited for.
+                Ok(if kept.attempts > LABEL_ATTEMPTS {
+                    Taken::Done
+                } else {
+                    taken
+                })
             }
         }
     }

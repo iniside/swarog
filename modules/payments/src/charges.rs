@@ -238,6 +238,7 @@ fn words(error: ProviderError) -> String {
         ProviderError::Refused(why) => format!("refused: {why}"),
         ProviderError::NotSent(why) => format!("not sent: {why}"),
         ProviderError::Unclear(why) => format!("no clear answer: {why}"),
+        ProviderError::Stuck(why) => format!("a failure that a repeat brings again: {why}"),
     }
 }
 
@@ -444,7 +445,7 @@ impl Charging {
             Err(e) => e,
         };
         let refused = matches!(error, ProviderError::Refused(_));
-        let undone = !matches!(error, ProviderError::Unclear(_));
+        let undone = matches!(error, ProviderError::Refused(_) | ProviderError::NotSent(_));
         let why = words(error);
         if refused {
             let unpaid = Unpaid {

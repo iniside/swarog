@@ -35,7 +35,7 @@ pub(crate) enum Fate {
 }
 
 pub(crate) struct Between {
-    fake: Pretended,
+    inner: Arc<dyn PaymentProvider>,
     pub(crate) starts: Mutex<Vec<SavingRequest>>,
     pub(crate) fates: Mutex<VecDeque<Fate>>,
     /// What was asked to be removed, by its reference.
@@ -45,11 +45,11 @@ pub(crate) struct Between {
 }
 
 impl Between {
-    async fn removal(
+    async fn removal<T>(
         &self,
         reference: &str,
-        done: impl Future<Output = Result<(), ProviderError>>,
-    ) -> Result<(), ProviderError> {
+        done: impl Future<Output = Result<T, ProviderError>>,
+    ) -> Result<T, ProviderError> {
         if self.away.load(Ordering::SeqCst) {
             return Err(ProviderError::NotSent("away".into()));
         }
@@ -73,9 +73,9 @@ impl PaymentProvider for Between {
         self.starts.lock().unwrap().push(request.clone());
         let fate = self.fates.lock().unwrap().pop_front();
         match fate {
-            None => self.fake.start_saving(request).await,
+            None => self.inner.start_saving(request).await,
             Some(Fate::AnswerLost) => {
-                self.fake.start_saving(request).await?;
+                self.inner.start_saving(request).await?;
                 Err(ProviderError::Unclear("lost on its way back".into()))
             }
             Some(Fate::RequestLost) => Err(ProviderError::Unclear("lost on its way".into())),
@@ -86,7 +86,7 @@ impl PaymentProvider for Between {
         if self.away.load(Ordering::SeqCst) {
             return Err(ProviderError::NotSent("away".into()));
         }
-        self.fake.saving_state(saving_ref).await
+        self.inner.saving_state(saving_ref).await
     }
     async fn charge(&self, _: &ChargeRequest) -> Result<HeldCharge, ProviderError> {
         unreachable!()
@@ -107,14 +107,18 @@ impl PaymentProvider for Between {
         unreachable!()
     }
     async fn remove_method(&self, method_ref: &str) -> Result<(), ProviderError> {
-        self.removal(method_ref, self.fake.remove_method(method_ref)).await
+        self.removal(method_ref, self.inner.remove_method(method_ref)).await
     }
     async fn holds_customer(&self, customer_ref: &str) -> Result<bool, ProviderError> {
-        self.fake.holds_customer(customer_ref).await
+        self.inner.holds_customer(customer_ref).await
     }
     async fn remove_customer(&self, customer_ref: &str) -> Result<(), ProviderError> {
-        self.removal(customer_ref, self.fake.remove_customer(customer_ref))
+        self.removal(customer_ref, self.inner.remove_customer(customer_ref))
             .await
+    }
+    /// The search finds nothing.
+    async fn remove_lost_customer(&self, saving_id: &str) -> Result<bool, ProviderError> {
+        self.removal(&format!("lost/{saving_id}"), async { Ok(false) }).await
     }
     fn read_webhook(&self, _: &[(String, String)], _: &[u8]) -> Result<Option<WebhookEvent>, ProviderError> {
         unreachable!()
@@ -187,12 +191,17 @@ pub(crate) struct World {
 
 /// The savings with one provider of a name of its own, armed for the test account `a`.
 pub(crate) async fn world(pool: &PgPool) -> World {
+    world_of(pool, Arc::new(Pretended::new(pool.clone(), "sixteen-letters!"))).await
+}
+
+/// [`world`] with the provider `inner`.
+pub(crate) async fn world_of(pool: &PgPool, inner: Arc<dyn PaymentProvider>) -> World {
     let plane = asyncevents::Plane::new(pool.clone(), testdb::dsn()).unwrap();
     plane.migrate().await.unwrap();
     migrated(pool).await;
     let name: &'static str = Box::leak(unique(pool).await.into_boxed_str());
     let provider = Arc::new(Between {
-        fake: Pretended::new(pool.clone(), "sixteen-letters!"),
+        inner,
         starts: Mutex::default(),
         fates: Mutex::default(),
         removals: Mutex::default(),

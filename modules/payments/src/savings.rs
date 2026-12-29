@@ -68,6 +68,12 @@ const READ_SQL: &str = concat!(
      WHERE s.id = $1 AND s.user_id = $2"
 );
 
+/// No page was opened: this request surely did nothing, had no answer, or was answered with a failure that a repeat only
+/// brings again.
+const NOT_OPENED_SQL: &str = "SELECT payments.saving_not_opened($1, true, $2)";
+const NO_ANSWER_SQL: &str = "SELECT payments.saving_not_opened($1, false, $2)";
+const STUCK_SQL: &str = "SELECT payments.saving_stuck($1, $2)";
+
 const CUSTOMER_GONE_SQL: &str = "SELECT * FROM payments.customer_gone($1, $2)";
 
 /// Longer than any webhook of a saving still comes: the facts of webhooks are kept as long.
@@ -281,7 +287,7 @@ impl Savings {
                         match self.open(&armed, &founder).await {
                             Ok(page) => saving.customer_ref = Some(page.customer_ref),
                             Err(e) => {
-                                self.not_opened(&saving.id, true, "another saving had to be answered first")
+                                self.not_opened(&saving.id, NOT_OPENED_SQL, "another saving had to be answered first")
                                     .await?;
                                 return Err(e);
                             }
@@ -363,7 +369,7 @@ impl Savings {
             Ok(_turn) => armed.provider.start_saving(&request).await,
             Err(e) => Err(e),
         };
-        let (surely, why) = match asked {
+        let (sql, why) = match asked {
             Ok(page) => {
                 let opened: bool = sqlx::query_scalar("SELECT payments.saving_opened($1, $2, $3)")
                     .bind(&start.id)
@@ -374,11 +380,12 @@ impl Savings {
                     .map_err(internal)?;
                 return if opened { Ok(page) } else { Err(not_now()) };
             }
-            Err(ProviderError::Refused(why) | ProviderError::NotSent(why)) => (true, why),
-            Err(ProviderError::Unclear(why)) => (false, why),
+            Err(ProviderError::Refused(why) | ProviderError::NotSent(why)) => (NOT_OPENED_SQL, why),
+            Err(ProviderError::Unclear(why)) => (NO_ANSWER_SQL, why),
+            Err(ProviderError::Stuck(why)) => (STUCK_SQL, why),
         };
         tracing::warn!(provider = armed.name, saving = %start.id, error = %why, "payments: no page to save a method was opened");
-        self.not_opened(&start.id, surely, &why).await?;
+        self.not_opened(&start.id, sql, &why).await?;
         Err(not_now())
     }
 
@@ -409,10 +416,9 @@ impl Savings {
         Ok(true)
     }
 
-    async fn not_opened(&self, saving: &str, surely: bool, why: &str) -> Result<(), Error> {
-        sqlx::query("SELECT payments.saving_not_opened($1, $2, $3)")
+    async fn not_opened(&self, saving: &str, sql: &'static str, why: &str) -> Result<(), Error> {
+        sqlx::query(sql)
             .bind(saving)
-            .bind(surely)
             .bind(why)
             .execute(&self.registry.pool)
             .await
@@ -510,7 +516,7 @@ impl Savings {
             (Some(saving_ref), armed) => self.settle(&armed?, saving_ref).await.map(drop),
             (None, Ok(armed)) => self.open(&armed, start).await.map(drop),
             // Claimed as sent, and it was not.
-            (None, Err(e)) => self.not_opened(&start.id, true, &e.msg).await,
+            (None, Err(e)) => self.not_opened(&start.id, NOT_OPENED_SQL, &e.msg).await,
         }
     }
 

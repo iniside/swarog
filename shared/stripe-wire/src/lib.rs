@@ -14,6 +14,10 @@ pub const CHARGE_MARK: &str = "payments_charge";
 /// The metadata key every refund made by the module `payments` carries, with that module's id of the refund.
 pub const REFUND_MARK: &str = "payments_refund";
 
+/// The metadata key every customer and page made to save a card carries, with the id of the saving of the module
+/// `payments` it was made for.
+pub const SAVING_MARK: &str = "payments_saving";
+
 const SIGNATURE_TOLERANCE_SECS: u64 = 300;
 
 const MAX_ERROR_CHARS: usize = 200;

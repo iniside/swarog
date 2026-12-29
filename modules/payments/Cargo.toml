@@ -36,6 +36,9 @@ returnorigins = { workspace = true }
 # The webhooks of the pretended provider are signed the way Stripe signs its own.
 ring = { workspace = true }
 stripewire = { workspace = true }
+# The calls to Stripe: a checked address, no proxy, no redirect.
+outbound = { workspace = true }
+reqwest = { workspace = true }
 # The route of the webhooks and the page of the pretended provider.
 axum = { workspace = true }
 sqlx = { workspace = true }
@@ -51,5 +54,7 @@ tracing = { workspace = true }
 # The module subscribes to durable events, so a test context needs `bus::Transport`.
 asyncevents = { workspace = true }
 testdb = { workspace = true }
+# A double of Stripe's API over HTTPS.
+outbound = { workspace = true, features = ["testing"] }
 tower = { version = "0.5", features = ["util"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

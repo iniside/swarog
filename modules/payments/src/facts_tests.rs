@@ -306,3 +306,36 @@ fn the_stored_form_of_a_fact_stays() {
         assert_eq!(serde_json::from_value::<WebhookFact>(stored).unwrap(), fact);
     }
 }
+
+/// The label of a card goes with the account, so it stays in no fact that was taken.
+#[tokio::test]
+async fn a_taken_fact_keeps_no_label_of_a_card() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(pool.clone(), vec![Ok(Taken::NotYet("nobody".into()))], false).await;
+    let card = CardLabel {
+        brand: "visa".into(),
+        last_four: "4242".into(),
+        expiry_month: 8,
+        expiry_year: 2031,
+    };
+    let method_ref = "pm_1".into();
+    let fact = WebhookFact::MethodUpdated { method_ref, card };
+    let event_id = "e1".into();
+    let event = WebhookEvent { event_id, fact };
+    assert!(keep(&pool, w.provider, &account(), &event).await.unwrap());
+    let kept = async || -> Value {
+        let fact = sqlx::query_scalar::<_, String>("SELECT fact::text FROM payments.webhook_facts WHERE provider = $1");
+        let fact = fact.bind(w.provider).fetch_one(&pool).await.unwrap();
+        serde_json::from_str(&fact).unwrap()
+    };
+    w.facts.work_off(1).await.unwrap();
+    assert_eq!(
+        kept().await["method_updated"]["card"]["last_four"],
+        "4242",
+        "not taken yet"
+    );
+    w.run(DUE_NOW).await;
+    w.facts.work_off(1).await.unwrap();
+    assert_eq!(w.script.given.lock().unwrap()[1].fact, event.fact);
+    assert_eq!(kept().await, json!({"method_updated": {"method_ref": "pm_1"}}));
+}

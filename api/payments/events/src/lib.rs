@@ -3,15 +3,15 @@
 //!
 //! **No event carries card data**, the last four digits included: a consumer asks `payments` for them.
 //!
-//! Evolve additively: a new field needs `#[serde(default)]` or must be `Option`; anything else, a new enum variant
-//! included, is a new version.
+//! Evolve additively: a new field needs `#[serde(default)]` or must be `Option`. A new [`MethodChange`] is additive too, as
+//! an older consumer reads it as [`MethodChange::Other`]. Anything else is a new version.
 
 use std::sync::LazyLock;
 
 use bus::{define, EventType, HistoryPolicy};
 use serde::{Deserialize, Serialize};
 
-/// What became of a saved payment method. On the wire as `"saved"`, `"removed"` or `"expired"`.
+/// What became of a saved payment method. On the wire as `"saved"`, `"removed"`, `"expired"` or `"renewed"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MethodChange {
@@ -19,15 +19,21 @@ pub enum MethodChange {
     Saved,
     /// It can never be charged again.
     Removed,
-    /// Its card has run out.
+    /// Its card has run out. A renewal can bring it back.
     Expired,
+    /// Its card had run out, and the bank renewed it: it can be charged again.
+    Renewed,
+    /// A change this process does not know: ask `paymentsapi::SavedMethods::saved_method` for the state.
+    #[serde(other)]
+    Other,
 }
 
-/// A person's payment method changed. At most one event per `(method_id, change)`: a consumer keys on both. `user_id` is
-/// its owner, `provider` where it is kept.
+/// A person's payment method changed. At most one event per real change of its state: `Saved` and `Removed` come once for
+/// a method, `Expired` and `Renewed` can come again. So a consumer keys on the event, not on `(method_id, change)`, and
+/// asks `paymentsapi::SavedMethods::saved_method` for the state. `user_id` is its owner, `provider` where it is kept.
 ///
-/// `Removed` can arrive before `Saved` when a saving settles while the account is being deleted: who hears it asks
-/// `paymentsapi::SavedMethods::saved_method`.
+/// A card renewed before it ran out is no change here. `Removed` can arrive before `Saved` when a saving settles while the
+/// account is being deleted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MethodChanged {
     pub method_id: String,

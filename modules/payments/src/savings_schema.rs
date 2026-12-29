@@ -4,7 +4,8 @@
 //!   only when the provider holds it no more (`payments.customer_gone`). While it is unknown, `founding_saving` names the saving whose start makes the record: only
 //!   that start is sent without a reference, and it is sent again until it is answered, before any other of the person.
 //! - `savings`: a page opened to save a method. `unanswered` counts the requests to open it that may have worked for
-//!   all we know; one that surely did nothing is taken off. `email` is kept only until the page is open.
+//!   all we know; one that surely did nothing is taken off. An `ended` one without a `saving_ref` that still has some may
+//!   have left a customer at the provider, which is looked for there (`removals`). `email` is kept only until the page is open.
 //!   `asks_left` counts how often one that is too old, or was given up, is still asked about; a webhook sets it anew.
 //! - `methods`: what was saved. Brand, digits and expiry are emptied with the account; the references stay. One in
 //!   `removing` is out of use and waits to be removed at the provider (`methods_schema`).
@@ -21,6 +22,17 @@
 //! the provider's secrets next. An event is logged only after the person's lock is held.
 
 use lifecycle::Ddl;
+
+/// Whether the saving `s` may have left a customer at the provider that nobody here knows. An answer that came after the
+/// end of the saving made its customer known.
+macro_rules! may_have_lost_a_customer {
+    () => {
+        "s.state = 'ended' AND s.saving_ref IS NULL AND s.unanswered > 0 \
+         AND NOT EXISTS (SELECT 1 FROM payments.customers f \
+                          WHERE f.id = s.customer_id AND f.founding_saving = s.id AND f.customer_ref IS NOT NULL)"
+    };
+}
+pub(crate) use may_have_lost_a_customer;
 
 const TABLES_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS payments.customers (
@@ -180,6 +192,15 @@ LANGUAGE sql VOLATILE AS $$
 	       email      = CASE WHEN p_surely AND unanswered <= 1 THEN NULL ELSE email END,
 	       settled_at = CASE WHEN p_surely AND unanswered <= 1 THEN now() END,
 	       last_error = p_why
+	 WHERE id = p_saving AND state = 'starting'
+$$;
+
+-- A request to open the page was answered with a failure that a repeat only brings again, so the saving ends and the next
+-- one makes a customer of its own. `unanswered` stays: this start may have made one.
+CREATE OR REPLACE FUNCTION payments.saving_stuck(p_saving text, p_why text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	UPDATE payments.savings
+	   SET state = 'ended', email = NULL, settled_at = now(), next_ask_at = 'infinity', last_error = p_why
 	 WHERE id = p_saving AND state = 'starting'
 $$;
 

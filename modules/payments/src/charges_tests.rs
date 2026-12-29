@@ -213,6 +213,19 @@ async fn a_charge_that_surely_did_nothing_ends_as_not_made_or_is_sent_later() {
     assert_eq!(w.state("later").await, Stands::Succeeded);
 }
 
+/// An answered outage may have made the payment, so a later refusal does not end the charge as not made.
+#[tokio::test]
+async fn a_charge_answered_with_a_final_failure_is_looked_up_and_not_told_as_not_made() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, Card::Good).await;
+    w.provider.fates.lock().unwrap().extend([Fate::Stuck, Fate::Refused]);
+    w.charge("k").await;
+    w.run().await;
+    w.run_again().await;
+    assert_eq!((w.sent().len(), w.state("k").await), (2, Stands::Waiting));
+    assert_eq!(w.told("k").await, Vec::<String>::new());
+}
+
 /// Turned away for 23 hours, and nobody could send it for three days: nobody expects them any more.
 #[tokio::test]
 async fn a_charge_nobody_could_send_is_given_up() {

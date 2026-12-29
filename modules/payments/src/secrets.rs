@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
 use crate::border::ProviderAccount;
+use crate::savings_schema::may_have_lost_a_customer;
 
 /// What is sealed as one value.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +58,8 @@ pub(crate) enum Saved {
 /// Every table with savings, charges, refunds or removals that wait for the provider is asked here. A writer of such a row
 /// holds the provider's row of `payments.secrets` `FOR SHARE`, at the version it read the account from: then either
 /// this question sees the row or the writer sees the new version.
-pub(crate) const OPEN_ELSEWHERE_SQL: &str = "\
+pub(crate) const OPEN_ELSEWHERE_SQL: &str = concat!(
+    "\
 SELECT what FROM ( \
   SELECT 'a page to save a payment method on', provider, account, mode FROM payments.savings \
    WHERE state IN ('starting', 'open') \
@@ -68,8 +70,13 @@ SELECT what FROM ( \
    WHERE state IN ('waiting', 'needs_customer') \
   UNION ALL \
   SELECT 'the removal of a deleted account', provider, account, mode FROM payments.customers WHERE state = 'removing' \
-) AS open (what, provider, account, mode) \
- WHERE provider = $1 AND (account, mode) <> ($2, $3) LIMIT 1";
+  UNION ALL \
+  SELECT 'a search for a customer nobody answered about', provider, account, mode FROM payments.savings s \
+   WHERE ",
+    may_have_lost_a_customer!(),
+    ") AS open (what, provider, account, mode) \
+ WHERE provider = $1 AND (account, mode) <> ($2, $3) LIMIT 1"
+);
 
 const LOAD_SQL: &str = "\
 SELECT provider, nonce, sealed, version, updated_by, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \

@@ -3,10 +3,10 @@ pub(crate) mod support;
 
 use opsapi::Status;
 use paymentsapi::{MethodState, SavingState as Stands};
-use serde_json::Value;
+use serde_json::{json, Value};
 use testdb::test_pool;
 
-use self::support::{contact, world, Fate, World, BACK};
+use self::support::{contact, world, world_of, Fate, World, BACK};
 use super::*;
 use crate::border::WebhookFact;
 use crate::facts::{KeptFact, TakeFact, Taking};
@@ -17,10 +17,11 @@ fn word(e: Error) -> (Status, String) {
     (e.status, e.msg.split(':').next().unwrap_or_default().to_owned())
 }
 
-/// The events that told of the person's methods.
+/// The events that told of the person's methods, in their order.
 pub(crate) async fn events(w: &World) -> Vec<Value> {
     let sql = "SELECT payload::text FROM asyncevents.events \
-                WHERE topic = 'payments.method_changed' AND payload->>'user_id' = $1";
+                WHERE topic = 'payments.method_changed' AND payload->>'user_id' = $1 \
+                ORDER BY producer_xid, tie_breaker";
     let told = sqlx::query_scalar::<_, String>(sql).bind(&w.user);
     let told = told.fetch_all(&w.pool).await.unwrap();
     told.iter().map(|told| serde_json::from_str(told).unwrap()).collect()
@@ -28,6 +29,11 @@ pub(crate) async fn events(w: &World) -> Vec<Value> {
 
 /// What becomes of a fact of the account `account`.
 pub(crate) async fn take(w: &World, account: &str, fact: WebhookFact) -> Taken {
+    take_again(w, account, fact, 1).await
+}
+
+/// [`take`] when the fact is given for the `attempts`th time.
+pub(crate) async fn take_again(w: &World, account: &str, fact: WebhookFact, attempts: i32) -> Taken {
     let kept = KeptFact {
         provider: w.name.to_owned(),
         account: ProviderAccount {
@@ -36,7 +42,7 @@ pub(crate) async fn take(w: &World, account: &str, fact: WebhookFact) -> Taken {
         },
         event_id: "e".into(),
         fact,
-        attempts: 1,
+        attempts,
     };
     let mut tx = w.pool.begin().await.unwrap();
     let taking = Taking {
@@ -278,6 +284,44 @@ async fn a_lost_answer_leaves_no_second_customer_behind() {
             let starts = w.provider.starts.lock().unwrap();
             assert!(starts.iter().skip(1).any(|s| *s == starts[0]), "the same request again");
         }
+    }
+}
+
+/// Stripe repeats an answered 500 under the same key for a day, so the saving that got one ends at once, whichever of its
+/// two requests it was, and the next one is sent under keys of its own.
+#[tokio::test]
+async fn an_outage_of_stripe_stops_nobody_from_the_next_try() {
+    use outbound::testing::Reply;
+    let Some(pool) = test_pool().await else { return };
+    let customer = |id: &str| Reply::status(200).body(json!({ "id": id }).to_string());
+    for page_fails in [false, true] {
+        let (rx, _, stripe) = crate::stripe::tests::double().await;
+        rx.repeat_by("idempotency-key");
+        let w = world_of(&pool, stripe).await;
+        if page_fails {
+            rx.reply(customer("cus_1"));
+        }
+        rx.reply(Reply::status(500));
+        rx.reply(customer("cus_2"));
+        let url = "https://checkout.stripe.com/c/pay/cs_1";
+        rx.reply(Reply::status(200).body(json!({"id": "cs_1", "customer": "cus_2", "url": url}).to_string()));
+
+        assert_eq!(w.start().await.unwrap_err().status, Status::Unavailable);
+        let (unanswered, email): (i32, Option<String>) = sqlx::query_as(
+            "SELECT unanswered::int, email FROM payments.savings WHERE user_id = $1 AND state = 'ended'",
+        )
+        .bind(&w.user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((unanswered, email), (1, None), "its customer is looked for");
+        assert_eq!(w.start().await.unwrap().url, url);
+        assert_eq!(w.states().await, ["ended", "open"]);
+        let sent = rx.received();
+        let mut keys: Vec<_> = sent.iter().filter_map(|r| r.header("idempotency-key")).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), sent.len(), "nothing is sent twice");
     }
 }
 

@@ -26,6 +26,7 @@ pub(crate) enum Fate {
     RequestLost,
     Refused,
     NotSent,
+    Stuck,
 }
 
 impl Fate {
@@ -34,6 +35,7 @@ impl Fate {
             Fate::RequestLost => ProviderError::Unclear("lost on its way".into()),
             Fate::Refused => ProviderError::Refused("not like this".into()),
             Fate::NotSent => ProviderError::NotSent("too many at once".into()),
+            Fate::Stuck => ProviderError::Stuck("an outage".into()),
         }
     }
 }

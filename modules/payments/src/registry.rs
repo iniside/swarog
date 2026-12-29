@@ -13,6 +13,7 @@ use sqlx::PgPool;
 use crate::border::{PaymentProvider, ProviderAccount};
 use crate::fake::Fake;
 use crate::secrets::{load_current, load_secrets, SealedSet, StoredSecrets, OPEN_ELSEWHERE_SQL};
+use crate::stripe::Stripe;
 
 /// The setting with the name of the provider new methods are saved at; JSON `null` for none.
 pub(crate) const CURRENT_PROVIDER: &str = "current_provider";
@@ -31,8 +32,10 @@ pub(crate) struct SecretField {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NoAccount {
     /// The secret `field` is no good.
-    Refused { field: &'static str, why: String },
-    #[cfg_attr(not(test), expect(dead_code, reason = "the pretended provider has nobody to ask"))]
+    Refused {
+        field: &'static str,
+        why: String,
+    },
     Unavailable(String),
 }
 
@@ -48,6 +51,11 @@ pub(crate) trait Kind: Send + Sync {
     fn pretended(&self) -> bool;
 
     fn secrets(&self) -> &'static [SecretField];
+
+    /// What this version cannot do with it yet, for the operator.
+    fn lacks(&self) -> Option<&'static str> {
+        None
+    }
 
     /// Whose key this is, by the provider's own answer.
     async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount>;
@@ -83,7 +91,7 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> Error {
 impl Registry {
     pub(crate) fn built_in(pool: PgPool, kek: Option<Kek>) -> Registry {
         Registry {
-            kinds: vec![Arc::new(Fake { pool: pool.clone() })],
+            kinds: vec![Arc::new(Fake { pool: pool.clone() }), Arc::new(Stripe::default())],
             pool,
             kek,
             current_setting: CURRENT_PROVIDER.to_owned(),

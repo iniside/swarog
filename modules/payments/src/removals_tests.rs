@@ -2,6 +2,7 @@ use opsapi::Identity;
 use paymentsapi::Methods;
 use testdb::test_pool;
 
+use super::refused;
 use crate::savings::tests::events;
 use crate::savings::tests::support::{world, Fate, World};
 use crate::secrets::Saved;
@@ -158,6 +159,91 @@ async fn a_removal_under_a_replaced_account_waits_for_its_key_and_stops_no_rotat
     assert_eq!(w.save_key("a", Some(3)).await, Saved::Done);
     w.remove().await;
     assert_eq!(w.methods().await[0].0, "removed");
+}
+
+/// The start that makes the customer never had an answer: what it may have made is looked for by the saving, an hour after
+/// the start was given up and once more some hours after it was not found, and until then neither the account changes nor
+/// the end of a deleted person is reached.
+#[tokio::test]
+async fn a_customer_a_lost_start_may_have_made_is_looked_for() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool).await;
+    w.provider.fates.lock().unwrap().push_back(Fate::AnswerLost);
+    w.start().await.unwrap_err();
+    w.later(23).await;
+    w.savings.ask_due().await.unwrap();
+    assert_eq!(w.states().await, ["ended"]);
+    w.delete_person().await;
+    w.remove().await;
+    assert!(w.provider.removals.lock().unwrap().is_empty(), "too early");
+    assert_eq!(w.customer().await, "removing");
+    assert!(matches!(w.save_key("b", Some(1)).await, Saved::StillOpen(_)));
+
+    let saving: String = sqlx::query_scalar(
+        "UPDATE payments.savings SET settled_at = now() - interval '61 minutes' WHERE user_id = $1 RETURNING id",
+    )
+    .bind(&w.user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    w.provider.fates.lock().unwrap().push_back(Fate::RequestLost);
+    w.provider.fates.lock().unwrap().push_back(Fate::Refused);
+    let due_now = async || {
+        let due = sqlx::query("UPDATE payments.removal_tries SET next_try_at = now() WHERE id = $1");
+        due.bind(&saving).execute(&pool).await.unwrap();
+    };
+    let tried = async || -> (f64, Option<String>) {
+        let tried = "SELECT extract(epoch FROM next_try_at - now())::float8, last_error \
+                       FROM payments.removal_tries WHERE id = $1";
+        let tried = sqlx::query_as(tried).bind(&saving);
+        tried.fetch_one(&pool).await.unwrap()
+    };
+    w.remove().await;
+    assert!(!refused(&tried().await.1.unwrap()));
+    due_now().await;
+    w.remove().await;
+    assert!(refused(&tried().await.1.unwrap()), "the operator is told once");
+    due_now().await;
+    w.remove().await;
+    let (pause, error) = tried().await;
+    assert!(pause > 5.0 * 3600.0 && error.is_none(), "{pause} {error:?}");
+    w.remove().await;
+    assert_eq!(w.provider.removals.lock().unwrap().len(), 3, "not yet");
+    assert_eq!(w.customer().await, "removing", "the search can lag behind");
+    due_now().await;
+    w.remove().await;
+    assert_eq!(*w.provider.removals.lock().unwrap(), vec![format!("lost/{saving}"); 4]);
+    w.remove().await;
+    assert_eq!((w.customer().await.as_str(), w.states().await.len()), ("removed", 0));
+    assert_eq!(w.provider.removals.lock().unwrap().len(), 4);
+    assert_eq!(w.save_key("b", Some(1)).await, Saved::Done);
+}
+
+/// The answer came after the end of the saving, so its customer is known and in use; and a start that surely did nothing
+/// left none.
+#[tokio::test]
+async fn a_customer_that_is_known_is_never_taken_for_a_lost_one() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool).await;
+    w.provider.fates.lock().unwrap().push_back(Fate::Refused);
+    w.start().await.unwrap_err();
+    w.provider.fates.lock().unwrap().push_back(Fate::AnswerLost);
+    w.start().await.unwrap_err();
+    w.later(23).await;
+    w.savings.ask_due().await.unwrap();
+    assert_eq!(w.states().await, ["ended", "ended"]);
+    let late =
+        "SELECT payments.saving_opened(founding_saving, 'late', 'known') FROM payments.customers WHERE user_id = $1";
+    let opened: bool = sqlx::query_scalar(late).bind(&w.user).fetch_one(&pool).await.unwrap();
+    assert!(!opened, "nobody is sent to the page");
+    sqlx::query("UPDATE payments.savings SET settled_at = now() - interval '2 hours' WHERE user_id = $1")
+        .bind(&w.user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    w.remove().await;
+    assert!(w.provider.removals.lock().unwrap().is_empty());
+    assert_eq!(w.save_key("b", Some(1)).await, Saved::Done);
 }
 
 /// A charge without an answer is looked up by the customer, so the customer stays until the charge has ended.

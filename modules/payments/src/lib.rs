@@ -4,8 +4,8 @@
 //! A provider is reached through one border (`border`). `registry` knows the providers of this build and which of
 //! them can be used. A person saves a card on the provider's page (`savings`, asked about by `savings_job`) after agreeing
 //! to a text (`consent`), and removes it again (`methods`, `removals`). Another module charges a saved card once per key
-//! (`charges`). The only provider is pretended (`pretended`), with a page of its own. The secrets of a provider are kept
-//! sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
+//! (`charges`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe (`stripe`), which cannot
+//! charge yet. The secrets of a provider are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. A provider tells what happened by webhooks
 //! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted`
 //! marks the account (`purge`) and has what is kept of it at the providers removed. The tables, and the rules each writer of them keeps, are described in `schema`.
@@ -35,6 +35,8 @@ mod savings_schema;
 mod schema;
 mod secrets;
 mod settings;
+mod stripe;
+mod stripe_client;
 mod webhooks;
 mod worker;
 

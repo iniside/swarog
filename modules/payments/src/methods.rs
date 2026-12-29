@@ -1,4 +1,4 @@
-//! Saved payment methods: who sees them, and every way out of use, each told once.
+//! Saved payment methods: who sees them, every way out of use and the way back of a renewed card, each told once.
 
 use async_trait::async_trait;
 use bus::{AnyTx, Bus};
@@ -7,7 +7,7 @@ use paymentsapi::{HeldMethod, HeldMethodState, MethodState, PaymentMethod, Saved
 use paymentsevents::{MethodChange, MethodChanged, METHOD_CHANGED};
 use sqlx::{PgConnection, PgPool};
 
-use crate::border::ProviderAccount;
+use crate::border::{CardLabel, ProviderAccount};
 use crate::facts::Taken;
 use crate::registry::internal;
 
@@ -35,6 +35,8 @@ const HELD_SQL: &str = concat!(
 const REMOVE_SQL: &str = "SELECT * FROM payments.take_out($1, $2)";
 const FORGET_SQL: &str = "SELECT * FROM payments.forget_person($1)";
 const GONE_SQL: &str = "SELECT * FROM payments.method_gone($1, $2, $3, $4)";
+const CARD_UPDATED_SQL: &str = "SELECT * FROM payments.card_updated($1, $2, $3, $4, $5, $6, $7, $8)";
+const CUSTOMER_DELETED_SQL: &str = "SELECT * FROM payments.customer_deleted($1, $2, $3, $4)";
 const EXPIRE_SQL: &str = "SELECT * FROM payments.expire_method($1)";
 
 const EXPIRED_SQL: &str = "\
@@ -48,6 +50,12 @@ const KNOWN_OR_FOREIGN_SQL: &str = "\
 SELECT EXISTS (SELECT 1 FROM payments.methods WHERE (provider, account, mode, method_ref) = ($1, $2, $3, $4)) \
     OR NOT EXISTS (SELECT 1 FROM payments.savings \
                     WHERE (provider, account, mode) = ($1, $2, $3) AND state IN ('starting', 'open', 'not_known'))";
+
+/// Whether nobody has to wait for the customer `$4`: it is kept here, or no start of ours can still bring it.
+const CUSTOMER_KNOWN_OR_FOREIGN_SQL: &str = "\
+SELECT EXISTS (SELECT 1 FROM payments.customers WHERE (provider, account, mode, customer_ref) = ($1, $2, $3, $4)) \
+    OR NOT EXISTS (SELECT 1 FROM payments.savings \
+                    WHERE (provider, account, mode) = ($1, $2, $3) AND state = 'starting')";
 
 const EXPIRE_BATCH: i64 = 100;
 
@@ -88,7 +96,7 @@ struct HeldRow {
     in_use: bool,
 }
 
-/// A method that was in use until now, as the functions of `methods_schema` answer it.
+/// A method whose state changed just now, as the functions of `methods_schema` answer it.
 #[derive(sqlx::FromRow)]
 pub(crate) struct Gone {
     gone_id: String,
@@ -185,19 +193,78 @@ pub(crate) async fn gone_at_provider(
         .await
         .map_err(internal)?;
     tell(bus, conn, MethodChange::Removed, gone).await.map_err(internal)?;
-    let done: bool = sqlx::query_scalar(KNOWN_OR_FOREIGN_SQL)
+    known_or_foreign(conn, KNOWN_OR_FOREIGN_SQL, provider, account, method_ref).await
+}
+
+async fn known_or_foreign(
+    conn: &mut PgConnection,
+    sql: &'static str,
+    provider: &str,
+    account: &ProviderAccount,
+    reference: &str,
+) -> Result<Taken, Error> {
+    let done: bool = sqlx::query_scalar(sql)
         .bind(provider)
         .bind(&account.id)
         .bind(account.mode.word())
-        .bind(method_ref)
+        .bind(reference)
         .fetch_one(conn)
         .await
         .map_err(internal)?;
     Ok(if done {
         Taken::Done
     } else {
-        Taken::NotYet("a saving may still bring the method".into())
+        Taken::NotYet("a saving may still bring it".into())
     })
+}
+
+/// A webhook told that a customer was deleted at the provider, by us or by somebody there.
+pub(crate) async fn customer_deleted(
+    conn: &mut PgConnection,
+    bus: &Bus,
+    provider: &str,
+    account: &ProviderAccount,
+    customer_ref: &str,
+) -> Result<Taken, Error> {
+    // Asked first: afterwards the reference is given up.
+    let taken = known_or_foreign(conn, CUSTOMER_KNOWN_OR_FOREIGN_SQL, provider, account, customer_ref).await?;
+    let gone: Vec<Gone> = sqlx::query_as(CUSTOMER_DELETED_SQL)
+        .bind(provider)
+        .bind(&account.id)
+        .bind(account.mode.word())
+        .bind(customer_ref)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(internal)?;
+    tell(bus, conn, MethodChange::Removed, gone).await.map_err(internal)?;
+    Ok(taken)
+}
+
+/// A webhook told what a card is shown by now. One that had run out and is good again is told as renewed.
+pub(crate) async fn card_updated(
+    conn: &mut PgConnection,
+    bus: &Bus,
+    provider: &str,
+    account: &ProviderAccount,
+    method_ref: &str,
+    card: &CardLabel,
+) -> Result<Taken, Error> {
+    let renewed: Vec<Gone> = sqlx::query_as(CARD_UPDATED_SQL)
+        .bind(provider)
+        .bind(&account.id)
+        .bind(account.mode.word())
+        .bind(method_ref)
+        .bind(&card.brand)
+        .bind(&card.last_four)
+        .bind(i16::from(card.expiry_month))
+        .bind(card.expiry_year as i16)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(internal)?;
+    tell(bus, conn, MethodChange::Renewed, renewed)
+        .await
+        .map_err(internal)?;
+    known_or_foreign(conn, KNOWN_OR_FOREIGN_SQL, provider, account, method_ref).await
 }
 
 /// Tells of the cards whose month has passed, each once; how many.

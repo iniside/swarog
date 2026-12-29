@@ -5,11 +5,13 @@
 //! the end of the account takes it out of use; it is `removed` once the provider holds it no more. A customer goes from
 //! `kept` to `removing` with the account and to `removed` the same way.
 //!
+//! A card the bank renews stays the same method: its label changes, and one that was `expired` is `active` again.
+//!
 //! Each function that takes methods out of use answers those that were in use until then, so that everyone is told once.
 
 use lifecycle::Ddl;
 
-/// `id` is the one of a method or a customer in `removing`; one without a row was not asked for yet.
+/// `id` is the one of a method or a customer in `removing`, or of a saving that may have left a customer behind; one without a row was not asked for yet.
 const TABLE_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS payments.removal_tries (
 	id          text        CONSTRAINT removal_tries_pkey PRIMARY KEY,
@@ -96,6 +98,74 @@ BEGIN
 END
 $$;
 
+-- The provider told that the customer p_ref is deleted there, and its methods with it. One that waits to be removed keeps
+-- its reference: the job of the removals ends it.
+CREATE OR REPLACE FUNCTION payments.customer_deleted(p_provider text, p_account text, p_mode text, p_ref text)
+RETURNS TABLE (gone_id text, gone_user text, gone_provider text) LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_user text;
+BEGIN
+	SELECT user_id INTO v_user FROM payments.customers
+	 WHERE (provider, account, mode, customer_ref) = (p_provider, p_account, p_mode, p_ref);
+	IF v_user IS NULL THEN
+		RETURN;
+	END IF;
+	PERFORM payments.lock_user(v_user);
+	UPDATE payments.customers SET customer_ref = NULL, founding_saving = NULL
+	 WHERE (provider, account, mode, customer_ref) = (p_provider, p_account, p_mode, p_ref) AND state = 'kept';
+	RETURN QUERY SELECT * FROM payments.mark_removed(ARRAY(
+		SELECT id FROM payments.methods
+		 WHERE user_id = v_user AND (provider, account, mode, customer_ref) = (p_provider, p_account, p_mode, p_ref)));
+END
+$$;
+
+-- What the card p_ref is shown by now. Events come in any order and a card is only ever renewed for longer, so an earlier
+-- expiry is an older event. One out of use has no label. Answers the method when it had run out and is in use again.
+CREATE OR REPLACE FUNCTION payments.card_updated(
+	p_provider text, p_account text, p_mode text, p_ref text, p_brand text, p_last_four text, p_month smallint,
+	p_year smallint
+) RETURNS TABLE (gone_id text, gone_user text, gone_provider text) LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_good boolean := make_date(p_year, p_month, 1) + interval '1 month' > now() AT TIME ZONE 'UTC';
+BEGIN
+	PERFORM payments.lock_user(user_id) FROM payments.methods
+	 WHERE (provider, account, mode, method_ref) = (p_provider, p_account, p_mode, p_ref);
+	RETURN QUERY
+		WITH was AS (
+			SELECT id, v_good AND state = 'expired' AS renewed FROM payments.methods
+			 WHERE (provider, account, mode, method_ref) = (p_provider, p_account, p_mode, p_ref)
+			   AND state IN ('active', 'expired') AND (p_year, p_month) >= (expiry_year, expiry_month)
+			   FOR UPDATE
+		), shown AS (
+			UPDATE payments.methods m
+			   SET brand = p_brand, last_four = p_last_four, expiry_month = p_month, expiry_year = p_year,
+			       state       = CASE WHEN was.renewed THEN 'active' ELSE m.state END,
+			       state_since = CASE WHEN was.renewed THEN now() ELSE m.state_since END
+			  FROM was WHERE m.id = was.id
+			RETURNING m.id, m.user_id, m.provider, was.renewed
+		)
+		SELECT id, user_id, provider FROM shown WHERE renewed;
+END
+$$;
+
+-- The customer that the start p_saving, which brought no page, may have made was looked for. When it is not surely gone,
+-- because the search may not know it yet, it is looked for once more some hours later: next_ask_at of an ended
+-- saving is 'infinity' until then.
+CREATE OR REPLACE FUNCTION payments.lost_customer_asked(p_saving text, p_surely boolean) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM payments.lock_user(user_id) FROM payments.savings WHERE id = p_saving;
+	UPDATE payments.savings SET next_ask_at = now() + interval '6 hours'
+	 WHERE id = p_saving AND state = 'ended' AND next_ask_at = 'infinity' AND NOT p_surely;
+	IF FOUND THEN
+		UPDATE payments.removal_tries SET next_try_at = now() + interval '6 hours', last_error = NULL WHERE id = p_saving;
+		RETURN;
+	END IF;
+	UPDATE payments.savings SET unanswered = 0 WHERE id = p_saving AND state = 'ended' AND saving_ref IS NULL;
+	DELETE FROM payments.removal_tries WHERE id = p_saving;
+END
+$$;
+
 -- A card is good to the end of its month.
 CREATE OR REPLACE FUNCTION payments.expire_method(p_method text)
 RETURNS TABLE (gone_id text, gone_user text, gone_provider text) LANGUAGE plpgsql VOLATILE AS $$
@@ -135,6 +205,15 @@ pub(crate) fn with_table(ddl: Ddl) -> Ddl {
         .index(
             "payments.customers_removing_idx",
             "CREATE INDEX customers_removing_idx ON payments.customers (provider) WHERE state = 'removing'",
+        )
+        .index(
+            "payments.customers_ref_idx",
+            "CREATE INDEX customers_ref_idx ON payments.customers (provider, account, mode, customer_ref)",
+        )
+        .index(
+            "payments.savings_lost_idx",
+            "CREATE INDEX savings_lost_idx ON payments.savings (settled_at) \
+             WHERE state = 'ended' AND saving_ref IS NULL AND unanswered > 0",
         )
         .index(
             "payments.methods_expiry_idx",

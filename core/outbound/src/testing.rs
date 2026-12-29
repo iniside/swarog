@@ -2,7 +2,7 @@
 //! and scripted replies. A client trusts it through [`crate::ClientBuilder::add_root_certificate`]
 //! with [`HttpsReceiver::ca_certificate`].
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -60,12 +60,20 @@ impl Reply {
     }
 }
 
+/// The header a repeat is known by, and the answers that were given under its values.
+#[derive(Default)]
+struct Repeats {
+    header: Option<&'static str>,
+    given: HashMap<String, Reply>,
+}
+
 /// Serves HTTPS on a loopback port until dropped; every connection carries one request.
 pub struct HttpsReceiver {
     addr: SocketAddr,
     ca_pem: String,
     received: Arc<Mutex<Vec<Received>>>,
     replies: Arc<Mutex<VecDeque<Reply>>>,
+    repeats: Arc<Mutex<Repeats>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -76,14 +84,17 @@ impl HttpsReceiver {
         let addr = listener.local_addr().expect("the bound address");
         let received = Arc::new(Mutex::new(Vec::new()));
         let replies = Arc::new(Mutex::new(VecDeque::new()));
+        let repeats = Arc::new(Mutex::new(Repeats::default()));
         let task = tokio::spawn({
             let received = received.clone();
             let replies = replies.clone();
+            let repeats = repeats.clone();
             async move {
                 while let Ok((stream, _)) = listener.accept().await {
                     let acceptor = acceptor.clone();
                     let received = received.clone();
                     let replies = replies.clone();
+                    let repeats = repeats.clone();
                     tokio::spawn(async move {
                         let Ok(mut tls) = acceptor.accept(stream).await else {
                             return;
@@ -91,12 +102,20 @@ impl HttpsReceiver {
                         let Some(request) = read_request(&mut tls).await else {
                             return;
                         };
+                        let reply = {
+                            let mut repeats = repeats.lock().unwrap();
+                            let key = repeats.header.and_then(|name| request.header(name)).map(str::to_owned);
+                            let given = key.as_ref().and_then(|key| repeats.given.get(key)).cloned();
+                            given.unwrap_or_else(|| {
+                                let queued = replies.lock().unwrap().pop_front();
+                                let reply = queued.unwrap_or_else(|| Reply::status(200));
+                                if let Some(key) = key.filter(|_| !(400..500).contains(&reply.status)) {
+                                    repeats.given.insert(key, reply.clone());
+                                }
+                                reply
+                            })
+                        };
                         received.lock().unwrap().push(request);
-                        let reply = replies
-                            .lock()
-                            .unwrap()
-                            .pop_front()
-                            .unwrap_or_else(|| Reply::status(200));
                         let _ = tls.write_all(&encode(&reply)).await;
                         let _ = tls.shutdown().await;
                     });
@@ -108,6 +127,7 @@ impl HttpsReceiver {
             ca_pem,
             received,
             replies,
+            repeats,
             task,
         }
     }
@@ -128,6 +148,12 @@ impl HttpsReceiver {
     /// Queues `reply` for the next request; with none queued a request gets an empty 200.
     pub fn reply(&self, reply: Reply) {
         self.replies.lock().unwrap().push_back(reply);
+    }
+
+    /// From now on a request with a value of `header` that was answered before gets that answer again, a 5xx included,
+    /// and takes none from the queue. An answer of 4xx is not kept.
+    pub fn repeat_by(&self, header: &'static str) {
+        self.repeats.lock().unwrap().header = Some(header);
     }
 
     /// The requests read so far, oldest first.

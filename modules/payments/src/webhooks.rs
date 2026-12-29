@@ -66,7 +66,9 @@ impl Webhooks {
             Ok(Some(event)) => event,
             Ok(None) => return Ok(Received::NotOurs),
             Err(ProviderError::Refused(why)) => return Err(Error::invalid(why)),
-            Err(ProviderError::NotSent(why) | ProviderError::Unclear(why)) => return Err(Error::unavailable(why)),
+            Err(ProviderError::NotSent(why) | ProviderError::Unclear(why) | ProviderError::Stuck(why)) => {
+                return Err(Error::unavailable(why))
+            }
         };
         let ours = self
             .is_ours(name, &armed.account, armed.provider.as_ref(), &event.fact)
@@ -90,7 +92,10 @@ impl Webhooks {
         fact: &WebhookFact,
     ) -> Result<bool, Error> {
         let (payment_ref, told_mark) = match fact {
-            WebhookFact::Saving { .. } | WebhookFact::MethodRemoved { .. } => return Ok(true),
+            WebhookFact::Saving { .. }
+            | WebhookFact::MethodRemoved { .. }
+            | WebhookFact::CustomerRemoved { .. }
+            | WebhookFact::MethodUpdated { .. } => return Ok(true),
             WebhookFact::Charge(held) => (&held.payment_ref, held.charge_id.as_deref()),
             WebhookFact::Refund(held) => (&held.payment_ref, None),
             WebhookFact::Dispute(held) => (&held.payment_ref, None),

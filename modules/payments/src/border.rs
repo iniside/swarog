@@ -48,6 +48,9 @@ pub enum ProviderError {
     NotSent(String),
     /// It may or may not have happened: only a lookup tells.
     Unclear(String),
+    /// As `Unclear`, and the same request under the same key is only given this answer again. A saving ends, and its
+    /// customer is looked for. A charge or refund is looked up: this never says that it was not made.
+    Stuck(String),
 }
 
 /// A person who saves a method.
@@ -85,6 +88,15 @@ pub enum SavingState {
 pub struct SavedMethod {
     pub method_ref: String,
     pub customer_ref: String,
+    pub brand: String,
+    pub last_four: String,
+    pub expiry_month: u8,
+    pub expiry_year: u16,
+}
+
+/// What a saved card is shown by, as the provider tells it after a change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardLabel {
     pub brand: String,
     pub last_four: String,
     pub expiry_month: u8,
@@ -227,6 +239,16 @@ pub enum WebhookFact {
     MethodRemoved {
         method_ref: String,
     },
+    /// The provider holds the customer no more, nor its methods.
+    CustomerRemoved {
+        customer_ref: String,
+    },
+    /// The bank or somebody at the provider changed the card; it is the same method. The label goes from the stored
+    /// fact once it is taken.
+    MethodUpdated {
+        method_ref: String,
+        card: CardLabel,
+    },
 }
 
 #[async_trait]
@@ -264,6 +286,13 @@ pub trait PaymentProvider: Send + Sync {
 
     /// Its saved methods and open pages go with it. `Ok` also for a customer that is gone already.
     async fn remove_customer(&self, customer_ref: &str) -> Result<(), ProviderError>;
+
+    /// Removes the customer the start of the saving made, when that start never had an answer and is sent no more.
+    /// Whether surely none is left: `false` when none was found by a search that can lag behind. `Refused` when the
+    /// provider will not search or delete for this key.
+    async fn remove_lost_customer(&self, _saving_id: &str) -> Result<bool, ProviderError> {
+        Ok(true)
+    }
 
     /// Checks the signature over the raw bytes, then reads them without asking the provider. `None` for an event the
     /// module does not act on, `Refused` for a wrong signature or a body that cannot be read.
