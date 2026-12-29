@@ -1,4 +1,5 @@
-//! What a caller or an operator does to a charge that was made: cancel it, look at it again, end it by hand.
+//! What a caller or an operator does to a charge that was made: cancel it, look at it again, end it by hand or on the word
+//! of a webhook.
 
 use std::time::Duration;
 
@@ -9,9 +10,7 @@ const CANCEL_KEY_SQL: &str =
 
 const CANCEL_SEEN_SQL: &str = "SELECT payments.ask_cancel($1, $2, $3)::text";
 
-const LOOK_AGAIN_SQL: &str = "\
-UPDATE payments.charges SET next_at = least(next_at, now()) \
- WHERE id = $1 AND state IN ('waiting', 'needs_customer')";
+const LOOK_AGAIN_SQL: &str = "SELECT payments.look_at_charge($1)";
 
 const SEEN_SQL: &str = "\
 SELECT jsonb_build_object('charge', to_jsonb(c), 'settled', payments.nothing_on_its_way(c), \
@@ -21,8 +20,10 @@ SELECT jsonb_build_object('charge', to_jsonb(c), 'settled', payments.nothing_on_
 
 const END_BY_HAND_SQL: &str = "SELECT payments.end_by_hand($1, $2, $3, $4)::text";
 
+const END_BY_WORD_SQL: &str = "SELECT payments.end_by_word($1, $2, $3, $4)::text";
+
 /// Under the limit of the portal for one action.
-const LOOK_LIMIT: Duration = Duration::from_secs(8);
+pub(super) const LOOK_LIMIT: Duration = Duration::from_secs(8);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,15 +102,16 @@ impl Charging {
         })
     }
 
-    /// Has the charge looked up at the provider with the next pass; `false` when it is not open.
+    /// Has the charge, or what went back of a paid one, looked up at the provider with the next pass; `false` when it is
+    /// neither open nor paid.
     pub(crate) async fn look_again(&self, id: &str) -> Result<bool, Error> {
-        let due = sqlx::query(LOOK_AGAIN_SQL)
+        let due: bool = sqlx::query_scalar(LOOK_AGAIN_SQL)
             .bind(id)
-            .execute(&self.registry.pool)
+            .fetch_one(&self.registry.pool)
             .await
             .map_err(internal)?;
         self.made.notify_one();
-        Ok(due.rows_affected() == 1)
+        Ok(due)
     }
 
     /// Ends the charge `id` as not made for an operator who saw it as `seen`, when nothing can come of it any more: no
@@ -179,6 +181,40 @@ impl Charging {
             }
         };
         emit(&self.bus, &mut tx, row, ChargeChange::NotMade).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(ByHand::Done)
+    }
+
+    /// Ends the charge `id` as succeeded on the word of a signed webhook that told of its payment, for an operator who saw
+    /// it as `seen`. Only while no lookup is answered: else the provider's own answer ends it.
+    pub(crate) async fn take_word(&self, id: &str, seen: &str, by: &str, why: &str) -> Result<ByHand, Error> {
+        let open: Option<String> = sqlx::query_scalar(SEEN_SQL)
+            .bind(id)
+            .bind(seen)
+            .fetch_optional(&self.registry.pool)
+            .await
+            .map_err(internal)?;
+        let Some(open) = open else { return Ok(ByHand::Changed) };
+        let open: Seen = read(&open)?;
+        if let Ok(Ok(_)) = tokio::time::timeout(LOOK_LIMIT, self.look_up(&open.charge)).await {
+            self.look_again(id).await?;
+            return Ok(ByHand::NotNow(
+                "The provider answers lookups, so the end comes from there; it is looked at now.".into(),
+            ));
+        }
+        let mut tx = self.registry.pool.begin().await.map_err(internal)?;
+        let ended: String = sqlx::query_scalar(END_BY_WORD_SQL)
+            .bind(id)
+            .bind(seen)
+            .bind(by)
+            .bind(format!("ended by hand on the word of a webhook: {why}"))
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+        let HandEnding::Ended(row) = read(&ended)? else {
+            return Ok(ByHand::Changed);
+        };
+        emit(&self.bus, &mut tx, *row, ChargeChange::Succeeded).await?;
         tx.commit().await.map_err(internal)?;
         Ok(ByHand::Done)
     }

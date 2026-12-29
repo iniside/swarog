@@ -109,6 +109,22 @@ pub fn conformance_charge_statement_rejected(len: usize) -> bool {
     charge_rejected(len, |charge, text| charge.statement = text)
 }
 
+/// Whether a refund under a key of `len` bytes is refused as invalid.
+#[doc(hidden)]
+pub fn conformance_refund_key_rejected(len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let answer = rt.block_on(async {
+        let charging = Charging::new(dead_registry(), Arc::new(bus::Bus::new()));
+        charging
+            .refund_charge("store".into(), "order".into(), "a".repeat(len), 1)
+            .await
+    });
+    matches!(answer, Err(e) if e.status == Status::Invalid)
+}
+
 /// Whether a schedule is refused as invalid once `change` has put a text of `len` bytes into it.
 fn schedule_rejected(len: usize, change: fn(&mut NewSchedule, String)) -> bool {
     let rt = tokio::runtime::Builder::new_current_thread()

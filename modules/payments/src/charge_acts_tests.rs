@@ -6,6 +6,7 @@ use super::*;
 use crate::charges::tests::support::{world, Fate, World};
 use crate::charges::tests::{held, take};
 use crate::pretended::Card;
+use crate::secrets::Saved;
 
 async fn seen(w: &World, key: &str) -> (String, String) {
     let sql = "SELECT id, payments.charge_seen(c) FROM payments.charges c WHERE caller = $1 AND key = $2";
@@ -265,6 +266,61 @@ async fn a_charge_a_webhook_told_to_be_paid_is_not_ended_by_hand() {
         assert_eq!(w.give_facts().await, 0);
         assert_eq!(w.told("k").await, ["succeeded"]);
     }
+}
+
+/// The provider can never be asked again: the operator takes the word of a webhook, for the payment that was asked for only.
+#[tokio::test]
+async fn the_word_of_a_webhook_is_taken_only_while_no_lookup_is_answered() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, Card::LostMade).await;
+    let charge = w.charge("k").await;
+    w.run().await;
+    w.provider.away.store(true, Ordering::SeqCst);
+    let word = async |key: &str| {
+        let (id, seen) = seen(&w, key).await;
+        w.charging.take_word(&id, &seen, "ann", "account closed").await.unwrap()
+    };
+    assert_eq!(word("k").await, ByHand::Changed, "nobody told");
+    let paid = held(&w, &charge).await;
+    for other in [
+        HeldCharge {
+            amount: 1,
+            ..paid.clone()
+        },
+        HeldCharge {
+            currency: "EUR".into(),
+            ..paid.clone()
+        },
+        HeldCharge {
+            charge_id: None,
+            ..paid.clone()
+        },
+    ] {
+        w.webhook(&other).await;
+        assert_eq!(word("k").await, ByHand::Changed, "{other:?}");
+    }
+    w.webhook(&paid).await;
+    w.provider.away.store(false, Ordering::SeqCst);
+    assert!(matches!(word("k").await, ByHand::NotNow(why) if why.contains("answers lookups")));
+    w.provider.away.store(true, Ordering::SeqCst);
+    assert_eq!(word("k").await, ByHand::Done);
+    let read = w.read("k").await;
+    assert_eq!(
+        (read.state, read.payment_ref),
+        (Stands::Succeeded, Some(paid.payment_ref))
+    );
+    assert_eq!(w.told("k").await, ["succeeded"]);
+    let by: String = sqlx::query_scalar("SELECT ended_by FROM payments.charges WHERE id = $1")
+        .bind(&charge.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(by, "ann");
+    assert_eq!(
+        w.save_key("b", Some(1)).await,
+        Saved::Done,
+        "nothing keeps the account any more"
+    );
 }
 
 #[tokio::test]

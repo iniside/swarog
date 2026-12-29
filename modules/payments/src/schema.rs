@@ -14,11 +14,12 @@
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`payments.lock_user`). A
 //!   writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
-//! - `webhook_facts` (in `facts`): what a checked webhook told, once per event and never its body, for 90 days, with
+//! - `webhook_facts` (in `facts`): what a checked webhook told, once per event and never its body, for 90 days, a paid payment nothing has taken for longer, with
 //!   the account and the mode it is true for. It waits for a part of the module and not for the provider, so it does not
 //!   keep the account from being changed.
 //! - `customers`, `savings`, `methods`, `consents`: saved payment methods, described in `savings_schema`.
 //! - `charges`: what other modules asked to charge, described in `charges_schema`.
+//! - `refunds`, `disputes`, `charge_returns`: the money of charges that goes back, described in `refunds_schema`.
 //! - `schedules`: the dates other modules are told of, described in `schedules_schema`.
 //! - `removal_tries`: how often a provider was asked to remove something, described in `methods_schema`.
 //! - `given_up_removals`: the removals an operator ended without the provider, described in `given_up`.
@@ -27,7 +28,9 @@
 use lifecycle::Ddl;
 use sqlx::PgPool;
 
-use crate::{charges_schema, facts, fake_schema, given_up, methods_schema, savings_schema, schedules_schema};
+use crate::{
+    charges_schema, facts, fake_schema, given_up, methods_schema, refunds_schema, savings_schema, schedules_schema,
+};
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS payments;
@@ -71,6 +74,7 @@ $$;
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     let ddl = facts::with_table(Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL));
     let ddl = methods_schema::with_table(savings_schema::with_tables(ddl));
-    let ddl = schedules_schema::with_table(charges_schema::with_table(ddl));
+    let ddl = refunds_schema::with_tables(charges_schema::with_table(ddl));
+    let ddl = schedules_schema::with_table(ddl);
     fake_schema::with_tables(given_up::with_table(ddl))
 }

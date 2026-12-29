@@ -8,7 +8,7 @@ here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
 armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
 on the page of the provider, see it and remove it, and another module charges it without the person and is told when the next period of a schedule is due. Two providers are
-known, the pretended one and Stripe, which only saves and removes cards yet. A charge can be cancelled and not refunded yet.
+known, the pretended one and Stripe, which only saves and removes cards yet. A charge can be cancelled and, once it is paid, given back whole or in part.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -206,7 +206,8 @@ to it.
 | Call | What it answers |
 |---|---|
 | `payments.charge` with `caller`, `key`, `user_id`, `method_id`, `amount` (minor units), `currency`, `statement` (at most 22 characters of ASCII) | `charge`: the charge under the key, made now or before; or `other_contents`, `no_such_method` (also a removed one or another person's), `method_expired`, `account_deleted`, and then nothing is kept. 503 while the provider of the method is not armed |
-| `payments.chargeByKey` with `caller`, `key` | the charge, or none. It never makes one |
+| `payments.chargeByKey` with `caller`, `key` | the charge, or none. It never makes one. Only here come `returned`, `refunds` and `disputes`; an older process leaves them out, which never means none |
+| `payments.refundCharge` with `caller`, `key` (of the charge), `refund_key`, `amount` | `refund`: the refund under its key, asked for now or before; or `other_contents`, `too_much` with what is `left`, `not_paid`, `no_such_charge`, and then nothing is kept. 503 while the provider of the charge is not armed |
 | `payments.cancelCharge` with `caller`, `key` | `ended`: it is certain, and the charge's `state` tells how it ended, `succeeded` included; `asked`: the provider has to confirm it, and the charge can still end in any way; or `no_such_charge`. An older process gives a 404, which is no answer |
 
 - **Once per key.** `(caller, key)` names everything; every call can be repeated. An error is never an answer.
@@ -227,7 +228,7 @@ to it.
   is found, nothing is certain: it becomes the operator's (`unanswered`).
 - **Late.** A payment that comes after another end leaves the end, sets `paid_late` and `payment_ref`, and is told once as
   `succeeded_late`: the caller gives the money back. A second payment beside it, or one of another amount, stays on the page of the charges
-  until something can give it back.
+  until a webhook tells that it was refunded whole, in one refund, on the provider's own page: no caller can give it back.
 - **The operator's.** Such a charge stays open with a word in `attention`, holds no turn and is looked up every six hours:
   `unanswered` (no answer in 23 hours, or the method was removed or the charge cancelled meanwhile), `other_payment` (another amount under our mark), `too_long` (open for three
   days). The log has one warning when the word is set.
@@ -245,6 +246,34 @@ an hour after the cancellation was asked for. The provider is asked once more: a
 may be ended while the provider does not answer. It is refused when a webhook told that the charge was paid. A payment of another amount under its
 mark is shown with the charge, before and after the end. Cancelling and ending do nothing when the charge changed since the page was
 drawn.
+An open charge that a signed webhook told to be paid, with its mark, amount and currency, can be **taken as paid** by an admin with a reason
+while no lookup is answered, as when the provider's account is closed: it would stay open and keep the account from being replaced.
+
+## Money that goes back
+
+`modules/payments/src/refunds.rs`, with the sums in `refunds_schema.rs`. The caller asks for a refund with `payments.refundCharge`, of a charge that
+`succeeded` or was paid late, also after the deletion of the account.
+
+- **Never more than was paid.** A refund is written down only when it fits beside the refunds that have not failed and the disputes that
+  are not won, and before it is sent the provider is asked for both, so a refund on the provider's own page or a dispute in between
+  counts. One that does not fit any more fails.
+- **States** of a refund: `waiting`, `made`, `failed` (never made, or made and failed later; its money is free again, and another try has another
+  key). Of a dispute: `opened`, `won`, `lost`. `returned` is what is gone now: refunds made and disputes not won. A dispute after a refund can bring
+  it over what was paid.
+- **Sending.** One key at the provider for all tries of a refund. A refusal ends it when a lookup after it does not find it; what surely never arrived is sent again. After a
+  lost answer, or a failure that is final for its key, it is looked up, and sent again only an hour later when it is still not found.
+- **An open dispute** holds the refunds that wait: the provider refuses them. When it is won they are sent, when it is lost they fail if
+  too little is left. One that was refused because the dispute was opened just before waits too; if the bank decides within the day the provider
+  remembers a key, that refusal is given again and the refund fails.
+- **`payments.charge_reversed`** tells each change: `kind` (`refund`, `dispute`), `state`, `refund_key` (none for a refund made at the provider), the
+  provider's `reference`, `amount`, and `returned` of the whole charge. It comes from a lookup; a webhook only makes the charge due for one. A state
+  between two lookups is not told, so a consumer reads the charge.
+- **The operator** sees open refunds in a table of their own on **Economy → Charges**, with a line in the log after three days. An admin can end one as failed, with a
+  reason, an hour after it was last sent and when the provider does not hold it, not even as pending; one that cannot be looked up only after a day. If a later lookup finds it all the
+  same, it counts as made. "Look up at the provider" on a paid charge asks for its refunds and disputes now.
+- A refund that waits keeps the provider's account from being replaced; an open dispute does not, as the bank can take months. After a replacement charges
+  of the old account cannot be refunded here, nobody is asked about their refunds and disputes any more, and the page of the charges says so. When the old
+  account is entered again, "Look up at the provider" asks again.
 
 ## Schedules
 
@@ -301,7 +330,7 @@ method or a customer are always kept; the label of a card goes from the fact onc
 **Facts.** What an event told is kept in `payments.webhook_facts` once per event, with its account and mode, for 90 days
 (`modules/payments/src/facts.rs`). A job gives each fact to `Taking::take_on`, the one place where a part of the module
 takes it; its effect and the end of the fact are committed together. A fact nobody takes is given again after a pause that
-doubles from 1 s to an hour, also one whose charge is open, `waits_for` says why, and after 90 days it is deleted with a line in the log. Savings and charges take theirs; those of a removed method take it out of use; those of refunds and disputes wait. A fact
+doubles from 1 s to an hour, also one whose charge is open, `waits_for` says why, and after 90 days it is deleted with a line in the log, but never one of a paid payment that nothing has taken. Savings and charges take theirs; those of a removed method take it out of use; those of a refund or a dispute have the paid charge looked up. A fact
 tells the state at the time of its event; where it disagrees with what is kept, a lookup at the provider decides, made by
 the job of the thing it speaks of.
 
@@ -321,6 +350,6 @@ admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `refunds`, `disputes`, `charge_returns` (`modules/payments/src/refunds_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

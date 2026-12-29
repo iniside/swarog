@@ -1,4 +1,5 @@
-//! What the webhooks told: kept once per event for 90 days, and worked off by a job.
+//! What the webhooks told: kept once per event for 90 days, and worked off by a job. One of a paid payment that nothing here
+//! has taken stays until it is taken, as it is the trace of the money.
 //!
 //! [`Taking::take_on`] is the one place a fact reaches the savings, charges, refunds and disputes it speaks of.
 
@@ -11,7 +12,8 @@ use lifecycle::Ddl;
 use opsapi::Error;
 use sqlx::{PgConnection, PgPool};
 
-use crate::border::{Mode, ProviderAccount, WebhookEvent, WebhookFact};
+use crate::border::{Mode, ProviderAccount, RefundState, WebhookEvent, WebhookFact};
+use crate::charges::refunds;
 use crate::registry::internal;
 use crate::{charges, methods, savings};
 
@@ -72,6 +74,7 @@ UPDATE payments.webhook_facts SET next_attempt_at = now() + make_interval(secs =
 const EMPTY_SQL: &str = "\
 WITH old AS ( \
   SELECT ctid FROM payments.webhook_facts WHERE received_at < now() - make_interval(days => $1) \
+     AND (done_at IS NOT NULL OR fact #>> '{charge,state}' IS DISTINCT FROM 'succeeded') \
    ORDER BY received_at LIMIT $2 FOR UPDATE SKIP LOCKED \
 ), gone AS ( \
   DELETE FROM payments.webhook_facts f USING old WHERE f.ctid = old.ctid RETURNING f.done_at \
@@ -136,7 +139,7 @@ pub(crate) enum Taken {
     /// What it did stays, and it is given again as after `NotYet`: the thing it speaks of has not come to its end.
     Until(String),
     /// What it speaks of is not here yet, in words for the operator. It is given again after a growing pause, at most
-    /// an hour, until it is 90 days old.
+    /// an hour, until it is 90 days old; one of a paid payment for good.
     NotYet(String),
 }
 
@@ -163,14 +166,18 @@ pub(crate) struct Taking {
 #[async_trait]
 impl TakeFact for Taking {
     async fn take_on(&self, conn: &mut PgConnection, kept: &KeptFact) -> Result<Taken, Error> {
-        let nothing_keeps = |what: &str| Ok(Taken::NotYet(format!("this version keeps no {what}")));
         match &kept.fact {
             WebhookFact::Saving { saving_ref } => {
                 savings::saving_moved(conn, &kept.provider, &kept.account, saving_ref).await
             }
             WebhookFact::Charge(held) => charges::told(conn, &self.bus, &kept.provider, &kept.account, held).await,
-            WebhookFact::Refund(_) => nothing_keeps("refunds"),
-            WebhookFact::Dispute(_) => nothing_keeps("disputes"),
+            WebhookFact::Refund(held) => {
+                let given_back = (held.state == RefundState::Made).then_some((held.amount, held.currency.as_str()));
+                refunds::told(conn, &kept.provider, &kept.account, &held.payment_ref, given_back).await
+            }
+            WebhookFact::Dispute(held) => {
+                refunds::told(conn, &kept.provider, &kept.account, &held.payment_ref, None).await
+            }
             WebhookFact::MethodRemoved { method_ref } => {
                 methods::gone_at_provider(conn, &self.bus, &kept.provider, &kept.account, method_ref).await
             }
@@ -312,7 +319,7 @@ impl Facts {
         Ok(taken)
     }
 
-    /// Deletes what is older than 90 days, also what nobody took.
+    /// Deletes what is older than 90 days, also what nobody took, but no paid payment that was not taken.
     pub(crate) async fn empty_old(&self) -> Result<(), Error> {
         loop {
             let (gone, never_taken): (i64, i64) = sqlx::query_as(EMPTY_SQL)

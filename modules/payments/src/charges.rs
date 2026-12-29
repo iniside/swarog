@@ -3,7 +3,7 @@
 //! [`Charging::charge`] only writes a charge down; the job ([`run`]) takes it to its end. [`Charging::follow`] is the
 //! one way a charge moves: it is looked up when a request may have worked, sent when surely none did, and ended by what
 //! the provider holds. So a lost answer, a restart and a webhook, which only makes a charge due ([`told`]), all end
-//! there. The table and what is written together are in `charges_schema`.
+//! there. The table and what is written together are in `charges_schema`; what goes back of a payment is in `refunds`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use bus::{AnyTx, Bus};
 use opsapi::Error;
 use paymentsapi::{
-    CancelAnswer, Charge, ChargeAnswer, ChargeState as Stands, Charges, DeclineReason as Reason, NewCharge,
-    MAX_CALLER_BYTES, MAX_CHARGE_AMOUNT, MAX_CHARGE_KEY_BYTES, MAX_STATEMENT_BYTES,
+    CancelAnswer, Charge, ChargeAnswer, ChargeState as Stands, Charges, DeclineReason as Reason, Dispute, NewCharge,
+    Refund, RefundAnswer, MAX_CALLER_BYTES, MAX_CHARGE_AMOUNT, MAX_CHARGE_KEY_BYTES, MAX_STATEMENT_BYTES,
 };
 use paymentsevents::{ChargeChange, ChargeChanged, CHARGE_CHANGED};
 use serde::Deserialize;
@@ -48,7 +48,7 @@ const TOO_LONG_HOURS: i32 = 72;
 
 const MAKE_SQL: &str = "SELECT payments.make_charge_once($1, $2, $3, $4, $5, $6, $7, $8)::text";
 
-const READ_SQL: &str = "SELECT to_jsonb(c)::text FROM payments.charges c WHERE caller = $1 AND key = $2";
+const READ_SQL: &str = "SELECT (to_jsonb(c) || jsonb_build_object('back', payments.charge_back(c)))::text FROM payments.charges c WHERE caller = $1 AND key = $2";
 
 /// Only charges of the providers this build knows, `$1`. One that waits for its turn is claimed only to be cancelled.
 const CLAIM_SQL: &str = "\
@@ -84,6 +84,14 @@ const TOLD_SQL: &str = "SELECT payments.take_told_charge($1, $2, $3, $4, $5, $6,
 
 const FORGET_SQL: &str = "SELECT payments.forget_charges($1)";
 
+/// What went back of a charge, by `payments.charge_back`.
+#[derive(Clone, Deserialize)]
+pub(crate) struct Back {
+    pub(crate) returned: i64,
+    pub(crate) refunds: Vec<Refund>,
+    pub(crate) disputes: Vec<Dispute>,
+}
+
 /// A row of `payments.charges`.
 #[derive(Clone, Deserialize)]
 struct Row {
@@ -107,6 +115,9 @@ struct Row {
     tries: i32,
     cancel_asked_at: Option<String>,
     late_paid_at: Option<String>,
+    /// Read by its key only.
+    #[serde(default)]
+    back: Option<Back>,
 }
 
 impl Row {
@@ -137,6 +148,10 @@ impl Row {
     }
 
     fn shown(self) -> Charge {
+        let (returned, refunds, disputes) = match self.back {
+            Some(back) => (Some(back.returned), Some(back.refunds), Some(back.disputes)),
+            None => (None, None, None),
+        };
         Charge {
             id: self.id,
             state: self.state,
@@ -147,6 +162,9 @@ impl Row {
             provider: self.provider,
             payment_ref: self.payment_ref,
             paid_late: self.late_paid_at.is_some(),
+            returned,
+            refunds,
+            disputes,
         }
     }
 
@@ -253,7 +271,7 @@ struct Unpaid<'a> {
 pub(crate) struct Charging {
     pub(crate) registry: Arc<Registry>,
     bus: Arc<Bus>,
-    /// A charge was made here, so nobody waits for the next tick.
+    /// A charge or a refund was asked for here, so nobody waits for the next tick.
     made: Notify,
 }
 
@@ -774,7 +792,7 @@ pub(crate) async fn told(
     }
 }
 
-/// The job that takes the charges to their ends.
+/// The job that takes the charges and their refunds to their ends.
 pub(crate) async fn run(charging: Arc<Charging>, stop: watch::Receiver<bool>) {
     futures::future::join_all((0..LANES).map(|_| lane(&charging, stop.clone()))).await;
 }
@@ -790,13 +808,15 @@ async fn lane(charging: &Charging, mut stop: watch::Receiver<bool>) {
             _ = tick.tick() => {}
         }
         while !*stop.borrow() {
-            match charging.next().await {
-                Ok(true) => {}
-                Ok(false) => break,
-                Err(e) => {
-                    tracing::warn!(error = %e.msg, "payments: a pass over the charges failed");
-                    break;
+            let mut worked = false;
+            for pass in [charging.next().await, charging.next_return().await] {
+                match pass {
+                    Ok(done) => worked |= done,
+                    Err(e) => tracing::warn!(error = %e.msg, "payments: a pass over the charges failed"),
                 }
+            }
+            if !worked {
+                break;
             }
         }
     }
@@ -839,10 +859,23 @@ impl Charges for Charging {
     async fn cancel_charge(&self, caller: String, key: String) -> Result<CancelAnswer, Error> {
         self.cancel_by_key(&caller, &key).await
     }
+
+    async fn refund_charge(
+        &self,
+        caller: String,
+        key: String,
+        refund_key: String,
+        amount: i64,
+    ) -> Result<RefundAnswer, Error> {
+        self.refund(&caller, &key, &refund_key, amount).await
+    }
 }
 
 #[path = "charge_acts.rs"]
 pub(crate) mod acts;
+
+#[path = "refunds.rs"]
+pub(crate) mod refunds;
 
 #[cfg(test)]
 #[path = "charges_tests.rs"]

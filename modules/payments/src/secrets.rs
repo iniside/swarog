@@ -69,6 +69,9 @@ SELECT what FROM ( \
   SELECT 'a charge that has not ended', provider, account, mode FROM payments.charges \
    WHERE state IN ('waiting', 'needs_customer') \
   UNION ALL \
+  SELECT 'a refund that has not ended', c.provider, c.account, c.mode \
+    FROM payments.refunds r JOIN payments.charges c ON c.id = r.charge_id WHERE r.state = 'waiting' \
+  UNION ALL \
   SELECT 'the removal of a deleted account', provider, account, mode FROM payments.customers WHERE state = 'removing' \
   UNION ALL \
   SELECT 'a search for a customer nobody answered about', provider, account, mode FROM payments.savings s \

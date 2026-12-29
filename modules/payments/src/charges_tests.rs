@@ -88,7 +88,13 @@ async fn one_key_makes_one_charge_and_names_everything() {
 
     // The key answers when nothing new could be made any more, and another caller's key is another one.
     w.delete_person().await;
-    assert_eq!(ask().await.unwrap(), ChargeAnswer::Charge(ended));
+    let again = Charge {
+        returned: None,
+        refunds: None,
+        disputes: None,
+        ..ended
+    };
+    assert_eq!(ask().await.unwrap(), ChargeAnswer::Charge(again));
     assert_eq!(w.told("k").await, ["succeeded"]);
     assert_eq!(
         w.charging.charge_by_key("other".into(), "k".into()).await.unwrap(),

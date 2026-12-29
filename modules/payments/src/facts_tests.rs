@@ -237,7 +237,10 @@ async fn a_fact_no_part_of_this_version_keeps_or_can_read_waits() {
     };
     assert_eq!(facts.work_off(10).await.unwrap(), 1);
     let (done, _, why) = w.state().await;
-    assert_eq!((done, why.as_deref()), (false, Some("this version keeps no disputes")));
+    assert_eq!(
+        (done, why.as_deref()),
+        (false, Some("no charge that was paid has its payment"))
+    );
 
     w.run("UPDATE payments.webhook_facts SET next_attempt_at = now(), fact = '{\"payout\": {}}' WHERE provider = $1")
         .await;
@@ -251,12 +254,24 @@ async fn a_fact_no_part_of_this_version_keeps_or_can_read_waits() {
 }
 
 #[tokio::test]
-async fn facts_are_deleted_after_ninety_days_taken_or_not() {
+async fn facts_are_deleted_after_ninety_days_but_no_paid_payment_that_waits() {
     let Some(pool) = test_pool().await else { return };
     let w = world(pool.clone(), Vec::new(), false).await;
-    for id in ["89-done", "89-waits", "91-done", "91-waits"] {
+    for id in [
+        "89-done",
+        "89-waits",
+        "91-done",
+        "91-waits",
+        "91-paid-done",
+        "91-paid-waits",
+    ] {
         w.keep(id).await;
     }
+    w.run(
+        "UPDATE payments.webhook_facts SET fact = '{\"charge\": {\"state\": \"succeeded\"}}' \
+          WHERE provider = $1 AND event_id LIKE '91-paid%'",
+    )
+    .await;
     w.run(
         "UPDATE payments.webhook_facts SET received_at = now() - make_interval(days => left(event_id, 2)::integer), \
                 done_at = CASE WHEN event_id LIKE '%done' THEN now() END WHERE provider = $1",
@@ -269,7 +284,7 @@ async fn facts_are_deleted_after_ninety_days_taken_or_not() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(left, ["89-done", "89-waits"]);
+    assert_eq!(left, ["89-done", "89-waits", "91-paid-waits"]);
 }
 
 /// Facts are read by other versions of the module for 90 days.

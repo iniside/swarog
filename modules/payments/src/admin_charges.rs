@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::*;
 use crate::charges::acts::ByHand;
+use crate::charges::Back;
 use crate::given_up::{self, GivenUp, OpenRemoval};
 
 const PAGE: &str = "payment-charges";
@@ -18,9 +19,10 @@ pub(crate) const REMOVALS: &str = "charges.removals";
 pub(crate) const LOOK_AGAIN: &str = "look-at-charge";
 pub(crate) const CANCEL: &str = "cancel-charge";
 pub(crate) const END: &str = "end-charge";
+pub(crate) const TAKE_WORD: &str = "take-webhook-word";
 pub(crate) const GIVE_UP: &str = "give-up-removal";
 
-const LIST_CAP: i64 = 100;
+pub(super) const LIST_CAP: i64 = 100;
 const MAX_REASON_BYTES: usize = 500;
 
 const CHARGES_NOTE: &str =
@@ -52,7 +54,8 @@ WITH parts AS ( \
     ORDER BY created_at DESC LIMIT $2) \
 ), shown AS (SELECT DISTINCT id FROM parts) \
 SELECT (to_jsonb(c) || jsonb_build_object( \
-         'seen', payments.charge_seen(c), 'told', coalesce(t.told, '[]'), 'settled', payments.nothing_on_its_way(c), \
+         'seen', payments.charge_seen(c), 'told', coalesce(t.told, '[]'), \
+         'back', payments.charge_back(c), 'settled', payments.nothing_on_its_way(c), \
          'made', to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
          'sent', to_char(c.first_sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
          'asked', to_char(c.cancel_asked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
@@ -90,6 +93,10 @@ struct Shown {
     last_error: Option<String>,
     ended_by: Option<String>,
     told: Vec<ToldPayment>,
+    back: Back,
+    /// The provider is set up for another account now, so nothing more is asked about it.
+    #[serde(default)]
+    old_account: bool,
     seen: String,
     settled: bool,
     made: String,
@@ -103,6 +110,10 @@ impl Shown {
         matches!(self.state.as_str(), "waiting" | "needs_customer")
     }
 
+    fn is_paid(&self) -> bool {
+        self.state == "succeeded" || self.late.is_some()
+    }
+
     /// What is known of it, in sentences.
     fn known(&self) -> String {
         let mut known: Vec<String> = Vec::new();
@@ -113,13 +124,16 @@ impl Shown {
             known.push("The bank wants the customer. The module that charges has to cancel it.".into());
         }
         if let Some(late) = &self.late {
-            known.push(format!("Paid on {late}, after it had ended: the money has to go back."));
+            known.push(match self.back.returned < self.amount {
+                true => format!("Paid on {late}, after it had ended: the money has to go back."),
+                false => format!("Paid on {late}, after it had ended, and given back."),
+            });
         }
         for told in &self.told {
             let payment = format!("{} of {}", told.told_ref, money(told.told_amount, &told.told_currency));
             known.push(match (self.is_open(), told.asked_for) {
                 (true, true) => format!(
-                    "A webhook told that it was paid with {payment}: it ends as paid when a lookup is answered, and not by hand."
+                    "A webhook told that it was paid with {payment}: it ends as paid when a lookup is answered, or when you take that word while none is."
                 ),
                 (true, false) => {
                     format!("A webhook told of the payment {payment} under its mark, which is not what was asked for.")
@@ -128,6 +142,14 @@ impl Shown {
                     format!("A webhook told of the payment {payment} beside its end: that money has to go back.")
                 }
             });
+        }
+        known.extend(refunds_page::known(&self.back));
+        if self.old_account && self.is_paid() {
+            known.push(
+                "The provider's account was replaced: it cannot be refunded here, and what becomes of its refunds and \
+                 disputes is not known here any more. Look at the provider."
+                    .into(),
+            );
         }
         if let (true, Some(asked)) = (self.is_open(), &self.asked) {
             known.push(format!(
@@ -153,9 +175,15 @@ impl Shown {
             if self.asked.is_none() {
                 actions.push(CANCEL);
             }
-            if self.attention.is_some() && self.settled && !self.told.iter().any(|t| t.asked_for) {
+            let told_paid = self.told.iter().any(|t| t.asked_for);
+            if told_paid && self.last_error.is_some() {
+                actions.push(TAKE_WORD);
+            }
+            if self.attention.is_some() && self.settled && !told_paid {
                 actions.push(END);
             }
+        } else if self.is_paid() && !self.old_account {
+            actions.push(LOOK_AGAIN);
         }
         actions.into_iter().map(str::to_owned).collect()
     }
@@ -175,7 +203,7 @@ fn attention_text(word: &str) -> String {
     .to_owned()
 }
 
-fn money(amount: i64, currency: &str) -> String {
+pub(super) fn money(amount: i64, currency: &str) -> String {
     format!("{}.{:02} {currency}", amount / 100, amount % 100)
 }
 
@@ -240,11 +268,15 @@ pub(super) fn table(
 }
 
 fn charge_row(charge: Shown) -> TableRow {
+    let went_back = charge.back.returned > 0;
     let tone = match (
         charge.state.as_str(),
-        charge.attention.is_some() || charge.late.is_some() || (!charge.is_open() && !charge.told.is_empty()),
+        charge.attention.is_some()
+            || (charge.late.is_some() && charge.back.returned < charge.amount)
+            || (!charge.is_open() && !charge.told.is_empty()),
     ) {
         (_, true) => Tone::Err,
+        ("succeeded", _) if went_back => Tone::Warn,
         ("succeeded", _) => Tone::Ok,
         ("needs_customer", _) => Tone::Warn,
         _ => Tone::Info,
@@ -325,13 +357,18 @@ pub(super) fn page() -> PageDecl {
                 .to_owned(),
         head_actions: Vec::new(),
         tiles: Vec::new(),
-        layout: Layout::Stack(vec![CHARGES.to_owned(), REMOVALS.to_owned()]),
+        layout: Layout::Stack([CHARGES, refunds_page::REFUNDS, REMOVALS].map(str::to_owned).to_vec()),
         params: Vec::new(),
     }
 }
 
-pub(super) fn contributions() -> [ContributionDecl; 2] {
-    [(CHARGES, 0, "Charges"), (REMOVALS, 1, "Open removals")].map(|(id, order, title)| ContributionDecl {
+pub(super) fn contributions() -> [ContributionDecl; 3] {
+    [
+        (CHARGES, 0, "Charges"),
+        (refunds_page::REFUNDS, 1, "Open refunds"),
+        (REMOVALS, 2, "Open removals"),
+    ]
+    .map(|(id, order, title)| ContributionDecl {
         id: id.to_owned(),
         point: Point::Page(PAGE.to_owned()),
         order,
@@ -344,7 +381,7 @@ pub(super) fn contributions() -> [ContributionDecl; 2] {
     })
 }
 
-pub(super) fn actions() -> [ActionDecl; 4] {
+pub(super) fn actions() -> [ActionDecl; 6] {
     let action = |id: &str, panel: &str, label: &str, icon: &str, order: i32, danger: bool, then: Then| ActionDecl {
         id: id.to_owned(),
         point: ActionPoint::TableRow(panel.to_owned()),
@@ -409,6 +446,35 @@ pub(super) fn actions() -> [ActionDecl; 4] {
             ),
         ),
         action(
+            TAKE_WORD,
+            CHARGES,
+            "Take as paid…",
+            "check",
+            40,
+            true,
+            confirm(
+                "Take this charge as paid?",
+                "A signed webhook told of its payment, and the provider answers no lookup. The provider is asked once more; if \
+                 it still does not answer, the charge ends as paid, on your name, and the module that asked for it is told.",
+                ReasonReq::Required,
+                "Take as paid",
+            ),
+        ),
+        action(
+            refunds_page::END_REFUND,
+            refunds_page::REFUNDS,
+            "End by hand…",
+            "x",
+            10,
+            true,
+            confirm(
+                "End this refund as failed?",
+                refunds_page::END_REFUND_WARNING,
+                ReasonReq::Required,
+                "End as failed",
+            ),
+        ),
+        action(
             GIVE_UP,
             REMOVALS,
             "Give up…",
@@ -420,13 +486,13 @@ pub(super) fn actions() -> [ActionDecl; 4] {
     ]
 }
 
-fn unchanged(message: impl Into<String>) -> InvokeOutcome {
+pub(super) fn unchanged(message: impl Into<String>) -> InvokeOutcome {
     InvokeOutcome::NoOp {
         message: message.into(),
     }
 }
 
-fn reason(req: &InvokeCall) -> Result<&str, Error> {
+pub(super) fn reason(req: &InvokeCall) -> Result<&str, Error> {
     let reason = req.reason.as_deref().unwrap_or("").trim();
     if reason.is_empty() || reason.len() > MAX_REASON_BYTES {
         return Err(Error::invalid(format!(
@@ -441,6 +507,7 @@ impl PaymentsAdmin {
     pub(super) async fn charges_panel(&self, req: &PanelQuery) -> Result<Option<PanelBody>, Error> {
         match req.contribution.as_str() {
             CHARGES => self.charges_table(req).await.map(Some),
+            refunds_page::REFUNDS => self.refunds_table().await.map(Some),
             REMOVALS => self.removals_table().await.map(Some),
             _ => Ok(None),
         }
@@ -455,6 +522,19 @@ impl PaymentsAdmin {
             .await
             .map_err(internal)?;
         let rows: Result<Vec<Shown>, _> = rows.iter().map(|row| serde_json::from_str(row)).collect();
+        let mut rows = rows.map_err(internal)?;
+        for kind in &self.registry.kinds {
+            if !rows.iter().any(|c| c.provider == kind.name()) {
+                continue;
+            }
+            let Some(armed) = self.registry.armed(kind.name()).await? else {
+                continue;
+            };
+            let now = (armed.account.id.as_str(), armed.account.mode.word());
+            for charge in rows.iter_mut().filter(|c| c.provider == kind.name()) {
+                charge.old_account = (charge.account.as_str(), charge.mode.as_str()) != now;
+            }
+        }
         let columns = [
             ("charge", "Charge", CellKind::Mono),
             ("state", "State", CellKind::Badge),
@@ -466,7 +546,7 @@ impl PaymentsAdmin {
             ("made", "Made", CellKind::Time),
             ("sent", "First sent", CellKind::Time),
         ];
-        let rows = rows.map_err(internal)?.into_iter().map(charge_row).collect();
+        let rows = rows.into_iter().map(charge_row).collect();
         let mut body = PanelBody::new(Primitive::DataTable(DataTable {
             search_placeholder: Some("Whole charge id, key, person or payment".to_owned()),
             ..table(&columns, rows, None, Noun::new("charge", "charges"))
@@ -496,12 +576,15 @@ impl PaymentsAdmin {
     /// The actions of this page; `None` for one of another page.
     pub(super) async fn charges_action(&self, req: &InvokeCall) -> Result<Option<InvokeOutcome>, Error> {
         let action = req.action.as_str();
-        if ![LOOK_AGAIN, CANCEL, END, GIVE_UP].contains(&action) {
+        if ![LOOK_AGAIN, CANCEL, END, TAKE_WORD, refunds_page::END_REFUND, GIVE_UP].contains(&action) {
             return Ok(None);
         }
         let item = req.item.as_deref().unwrap_or_default();
         if action == GIVE_UP {
             return self.give_up(item, req).await.map(Some);
+        }
+        if action == refunds_page::END_REFUND {
+            return self.end_refund(item, req).await.map(Some);
         }
         let (id, seen) = item
             .split_once('/')
@@ -518,6 +601,11 @@ impl PaymentsAdmin {
                 Some(_) => done(
                     "The provider is asked to cancel it. Until it confirms, the charge can still be paid".to_owned(),
                 ),
+            },
+            TAKE_WORD => match self.charging.take_word(id, seen, &req.operator, reason(req)?).await? {
+                ByHand::Done => done("The charge ended as paid".to_owned()),
+                ByHand::Changed => changed(),
+                ByHand::NotNow(why) => unchanged(format!("Nothing was done. {why}")),
             },
             _ => match self.charging.end_by_hand(id, seen, &req.operator, reason(req)?).await? {
                 ByHand::Done => done("The charge ended as not made".to_owned()),

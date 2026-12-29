@@ -3,8 +3,8 @@
 //!
 //! **No event carries card data**, the last four digits included: a consumer asks `payments` for them.
 //!
-//! Evolve additively: a new field needs `#[serde(default)]` or must be `Option`. A new [`MethodChange`] or [`ScheduleChange`] is
-//! additive too, as an older consumer reads it as `Other`. Anything else is a new version.
+//! Evolve additively: a new field needs `#[serde(default)]` or must be `Option`. A new [`MethodChange`], [`ScheduleChange`],
+//! [`ReversalKind`] or [`ReversalState`] is additive too, as an older consumer reads it as `Other`. Anything else is a new version.
 
 use std::sync::LazyLock;
 
@@ -79,6 +79,64 @@ pub struct ChargeChanged {
 pub static CHARGE_CHANGED: LazyLock<EventType<ChargeChanged>> =
     LazyLock::new(|| define("payments.charge_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
 
+/// How money of a charge went back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReversalKind {
+    Refund,
+    /// The bank took it back for the person.
+    Dispute,
+    /// A kind this process does not know: ask `paymentsapi::Charges::charge_by_key`.
+    #[serde(other)]
+    Other,
+}
+
+/// What became of a refund (`Made`, `Failed`) or a dispute (`Opened`, `Won`, `Lost`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReversalState {
+    Made,
+    /// It was never made, or it was made and the money came back.
+    Failed,
+    /// The bank has taken the money and decides.
+    Opened,
+    /// The money is back with us.
+    Won,
+    Lost,
+    /// A state this process does not know: ask `paymentsapi::Charges::charge_by_key`.
+    #[serde(other)]
+    Other,
+}
+
+/// A refund or a dispute of a charge changed its state. The states between two looks at the provider are not told, so a dispute can be
+/// told as `Lost` first, and a state can come again: a consumer keys on the event and asks
+/// `paymentsapi::Charges::charge_by_key` for what holds. `caller` and `key` are the words the charge was asked for with: a consumer takes only
+/// those of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChargeReversed {
+    pub charge_id: String,
+    pub caller: String,
+    pub key: String,
+    pub user_id: String,
+    pub kind: ReversalKind,
+    pub state: ReversalState,
+    /// The key the caller asked for the refund with; `None` for a dispute and for a refund made at the provider.
+    #[serde(default)]
+    pub refund_key: Option<String>,
+    /// The provider's reference of the refund or dispute; `None` for a refund that was never made.
+    #[serde(default)]
+    pub reference: Option<String>,
+    pub provider: String,
+    /// Of this refund or dispute, in minor units.
+    pub amount: i64,
+    pub currency: String,
+    /// What is gone of the whole charge now: refunds made and disputes not won.
+    pub returned: i64,
+}
+
+pub static CHARGE_REVERSED: LazyLock<EventType<ChargeReversed>> =
+    LazyLock::new(|| define("payments.charge_reversed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
 /// A date of a schedule has come. One event per `(schedule_id, period)`. `caller` and `reference` are the words the schedule was started
 /// with: a consumer takes only those of its own. Nothing was charged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +205,25 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     let charge = serde_json::to_value(charge).expect("ChargeChanged serializes to json");
     vec![
         ("payments.charge_changed", 1, charge),
+        (
+            "payments.charge_reversed",
+            1,
+            serde_json::to_value(ChargeReversed {
+                charge_id: "charge-1".to_string(),
+                caller: "store".to_string(),
+                key: "order-1".to_string(),
+                user_id: "user-1".to_string(),
+                kind: ReversalKind::Refund,
+                state: ReversalState::Made,
+                refund_key: Some("refund-1".to_string()),
+                reference: Some("re-1".to_string()),
+                provider: "fake".to_string(),
+                amount: 500,
+                currency: "PLN".to_string(),
+                returned: 500,
+            })
+            .expect("ChargeReversed serializes to json"),
+        ),
         (
             "payments.method_changed",
             1,

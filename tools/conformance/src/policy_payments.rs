@@ -18,9 +18,11 @@ const CHARGE_PERSON_RATIONALE: &str = "the person and the method a trusted calle
 
 const CHARGE_CURRENCY_RATIONALE: &str = "a fixed shape, not free text: payments::charges::check admits exactly three ASCII capital letters as a part of the first statement of Charging::charge and answers Invalid for anything else";
 
-const CHARGE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound as a parameter of one lookup of the charge that is read or cancelled, never stored or echoed; a word no charge was made with finds none";
+const CHARGE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound as a parameter of one lookup of the charge that is read, cancelled or refunded, never stored or echoed; a word no charge was made with finds none";
 
 const CHARGE_BASIS: &str = "payments::charges::check caps it as the first statement of Charging::charge, before the database is asked. Its CapCase drives Charges::charge ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
+
+const REFUND_KEY_BASIS: &str = "Charging::refund caps it as its first statement, before the database is asked. Its CapCase drives Charges::refund_charge ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
 const SCHEDULE_BASIS: &str = "payments::schedules::check caps it as the first statement of Schedules::start_schedule, before the database is asked. Its CapCase drives Schedules::start_schedule ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
@@ -85,6 +87,16 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         wire("payments.moveSchedule", "caller", opaque(SCHEDULE_LOOKUP_RATIONALE)),
         wire("payments.moveSchedule", "first_day", opaque(SCHEDULE_DAY_RATIONALE)),
         wire("payments.moveSchedule", "reference", opaque(SCHEDULE_LOOKUP_RATIONALE)),
+        wire("payments.refundCharge", "caller", opaque(CHARGE_LOOKUP_RATIONALE)),
+        wire("payments.refundCharge", "key", opaque(CHARGE_LOOKUP_RATIONALE)),
+        wire(
+            "payments.refundCharge",
+            "refund_key",
+            InputPolicy::Validated {
+                cap: paymentsapi::MAX_REFUND_KEY_BYTES,
+                basis: REFUND_KEY_BASIS,
+            },
+        ),
         external("payments.removeMethod", "method_id", opaque(METHOD_ID_RATIONALE)),
         row(
             "payments.savedMethod",
@@ -231,6 +243,15 @@ pub(crate) fn entry() -> Entry {
                         credential: None,
                         proves: &[("payments.charge", "charge.statement")],
                         probe: Arc::new(payments::conformance::conformance_charge_statement_rejected),
+                    },
+                    CapCase {
+                        name: "payments refund key",
+                        cap: paymentsapi::MAX_REFUND_KEY_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.refundCharge", "refund_key")],
+                        probe: Arc::new(payments::conformance::conformance_refund_key_rejected),
                     },
                     CapCase {
                         name: "payments schedule caller",

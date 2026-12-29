@@ -1,7 +1,9 @@
+use paymentsapi::Charges;
 use testdb::test_pool;
 
 use super::*;
 use crate::border::{ChargeState, HeldCharge};
+use crate::charges::tests::held;
 use crate::charges::tests::support::{world, World};
 use crate::pretended::Card;
 
@@ -157,6 +159,63 @@ async fn a_payment_of_another_amount_is_shown_before_and_after_the_end() {
     assert!(
         all.iter().any(|r| r.item == shown.item),
         "it is on the list without a search"
+    );
+}
+
+/// The word of a webhook is offered while a lookup fails, and what goes back is shown and ended by hand.
+#[tokio::test]
+async fn a_told_payment_is_taken_and_its_refund_ended() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, Card::LostMade).await;
+    let admin = page(&w);
+    let charge = w.charge("k").await;
+    w.run().await;
+    let paid = held(&w, &charge).await;
+    w.provider.away.store(true, std::sync::atomic::Ordering::SeqCst);
+    w.webhook(&paid).await;
+    w.run_again().await;
+    let row = async || rows(&admin, CHARGES, Some(&charge.id)).await.remove(0);
+    let shown = row().await;
+    assert_eq!(shown.actions, [LOOK_AGAIN, CANCEL, TAKE_WORD]);
+    let item = shown.item.unwrap();
+    assert!(invoke(&admin, TAKE_WORD, &item, None).await.is_err());
+    assert!(is_done(
+        &invoke(&admin, TAKE_WORD, &item, Some("closed")).await.unwrap()
+    ));
+
+    let asked = w.charging.refund_charge(w.name.into(), "k".into(), "r".into(), 500);
+    let paymentsapi::RefundAnswer::Refund(refund) = asked.await.unwrap() else {
+        panic!()
+    };
+    sqlx::query("UPDATE payments.refunds SET created_at = '2001-01-01' WHERE id = $1")
+        .bind(&refund.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let shown = row().await;
+    assert_eq!(
+        (shown.cells[1].value.as_str(), &shown.actions[..]),
+        ("succeeded", &[LOOK_AGAIN.to_owned()][..])
+    );
+    assert!(
+        shown.cells[2].value.contains("A refund of 5.00 PLN under r waits."),
+        "{shown:?}"
+    );
+    let open = async || {
+        let open = rows(&admin, refunds_page::REFUNDS, None).await;
+        open.into_iter().find(|r| r.item.as_deref() == Some(&refund.id))
+    };
+    assert_eq!(open().await.expect("it is open").actions, [refunds_page::END_REFUND]);
+    let end = invoke(&admin, refunds_page::END_REFUND, &refund.id, Some("closed"));
+    assert!(is_done(&end.await.unwrap()));
+    assert!(open().await.is_none());
+
+    // Nothing waits any more, so another account can take the place: what is open there is not known from then on.
+    assert_eq!(w.save_key("b", Some(1)).await, Saved::Done);
+    let shown = row().await;
+    assert!(
+        shown.actions.is_empty() && shown.cells[2].value.contains("account was replaced"),
+        "{shown:?}"
     );
 }
 

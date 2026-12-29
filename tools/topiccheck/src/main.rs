@@ -83,6 +83,7 @@ const ALLOW_UNSUBSCRIBED: &[&str] = &[
     // Told to the products that charge saved methods; the subscriptions of the shop are the first of them.
     "payments.method_changed",
     "payments.charge_changed",
+    "payments.charge_reversed",
     "payments.period_due",
     "payments.schedule_changed",
 ];
@@ -234,6 +235,7 @@ fn defined_topics() -> Vec<Contract> {
         of(shippingevents::STATUS_CHANGED.contract()),
         of(paymentsevents::METHOD_CHANGED.contract()),
         of(paymentsevents::CHARGE_CHANGED.contract()),
+        of(paymentsevents::CHARGE_REVERSED.contract()),
         of(paymentsevents::PERIOD_DUE.contract()),
         of(paymentsevents::SCHEDULE_CHANGED.contract()),
         of(opinionsevents::TOTALS_CHANGED.contract()),

@@ -26,6 +26,12 @@ use crate::test_support::{migrated, unique};
 pub(crate) enum Fate {
     RequestLost,
     Refused,
+    /// A refund is refused because an earlier request has made it just now.
+    MadeBefore,
+    /// A dispute is opened just before a refund arrives, so it is refused.
+    Disputed,
+    /// A refund is taken on and not decided.
+    Pending,
     NotSent,
     Stuck,
 }
@@ -34,7 +40,9 @@ impl Fate {
     fn error(self) -> ProviderError {
         match self {
             Fate::RequestLost => ProviderError::Unclear("lost on its way".into()),
-            Fate::Refused => ProviderError::Refused("not like this".into()),
+            Fate::Refused | Fate::MadeBefore | Fate::Disputed | Fate::Pending => {
+                ProviderError::Refused("not like this".into())
+            }
             Fate::NotSent => ProviderError::NotSent("too many at once".into()),
             Fate::Stuck => ProviderError::Stuck("an outage".into()),
         }
@@ -47,11 +55,14 @@ pub(crate) struct Between {
     pub(crate) fates: Mutex<VecDeque<Fate>>,
     pub(crate) cancel_fates: Mutex<VecDeque<Fate>>,
     pub(crate) find_fates: Mutex<VecDeque<Fate>>,
+    pub(crate) refund_fates: Mutex<VecDeque<Fate>>,
+    /// The ids of the refunds that were asked for, once per request.
+    pub(crate) refunds_sent: Mutex<Vec<String>>,
     /// Answers no lookup.
     pub(crate) away: AtomicBool,
     /// Holds the answer to a charge until `answer`, and tells `made` before.
     pub(crate) holds: AtomicBool,
-    /// Holds a lookup in the same way before it is answered.
+    /// Holds a lookup of a charge in the same way before it is answered, or the next one of refunds.
     pub(crate) holds_find: AtomicBool,
     pub(crate) made: Notify,
     pub(crate) answer: Notify,
@@ -99,14 +110,44 @@ impl PaymentProvider for Between {
     async fn saving_state(&self, _: &str) -> Result<SavingState, ProviderError> {
         unreachable!()
     }
-    async fn refund(&self, _: &RefundRequest) -> Result<HeldRefund, ProviderError> {
-        unreachable!()
+    async fn refund(&self, request: &RefundRequest) -> Result<HeldRefund, ProviderError> {
+        self.refunds_sent.lock().unwrap().push(request.refund_id.clone());
+        let fate = self.refund_fates.lock().unwrap().pop_front();
+        if let Some(fate) = fate {
+            match fate {
+                Fate::MadeBefore => drop(self.fake.refund(request).await?),
+                Fate::Disputed => {
+                    self.fake.open_dispute(&request.payment_ref, 100).await;
+                    return self.fake.refund(request).await;
+                }
+                Fate::Pending => {
+                    let made = self.fake.refund(request).await?;
+                    return Ok(self.fake.move_refund(&made.refund_ref, RefundState::Pending).await);
+                }
+                _ => {}
+            }
+            return Err(fate.error());
+        }
+        let answer = self.fake.refund(request).await;
+        if self.holds.load(Ordering::SeqCst) {
+            self.made.notify_one();
+            self.answer.notified().await;
+        }
+        answer
     }
-    async fn refunds_of(&self, _: &str) -> Result<Vec<HeldRefund>, ProviderError> {
-        unreachable!()
+    async fn refunds_of(&self, payment_ref: &str) -> Result<Vec<HeldRefund>, ProviderError> {
+        if self.away.load(Ordering::SeqCst) {
+            return Err(ProviderError::NotSent("away".into()));
+        }
+        let held = self.fake.refunds_of(payment_ref).await;
+        if self.holds_find.swap(false, Ordering::SeqCst) {
+            self.made.notify_one();
+            self.answer.notified().await;
+        }
+        held
     }
-    async fn disputes_of(&self, _: &str) -> Result<Vec<HeldDispute>, ProviderError> {
-        unreachable!()
+    async fn disputes_of(&self, payment_ref: &str) -> Result<Vec<HeldDispute>, ProviderError> {
+        self.fake.disputes_of(payment_ref).await
     }
     async fn remove_method(&self, _: &str) -> Result<(), ProviderError> {
         unreachable!()
@@ -175,6 +216,8 @@ pub(crate) async fn world(pool: &PgPool, card: Card) -> World {
         fates: Mutex::default(),
         cancel_fates: Mutex::default(),
         find_fates: Mutex::default(),
+        refund_fates: Mutex::default(),
+        refunds_sent: Mutex::default(),
         away: AtomicBool::new(false),
         holds: AtomicBool::new(false),
         holds_find: AtomicBool::new(false),

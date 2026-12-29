@@ -71,7 +71,8 @@ fn a_charge_has_no_route_and_can_be_asked_for_again() {
         [
             ("payments.cancelCharge", again),
             ("payments.charge", again),
-            ("payments.chargeByKey", again)
+            ("payments.chargeByKey", again),
+            ("payments.refundCharge", again)
         ]
     );
 }
@@ -85,6 +86,7 @@ fn a_charge_is_read_by_the_words_of_its_states() {
         (ChargeState::NeedsCustomer, None)
     );
     assert_eq!(serde_json::to_string(&read).unwrap(), charge);
+    assert_eq!((read.returned, &read.refunds, &read.disputes), (None, &None, &None));
     let gone = serde_json::to_string(&ChargeAnswer::NoSuchMethod).unwrap();
     assert_eq!(gone, r#""no_such_method""#);
     let asked = serde_json::to_string(&CancelAnswer::Asked(read)).unwrap();
