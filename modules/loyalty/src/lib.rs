@@ -2,11 +2,13 @@
 //! no other module asks it.
 //!
 //! `Points` tells a person how they stand; it reads nothing yet, so the answer is always "switched off". `earning` keeps
-//! the points of paid orders by what `settings` says. `user.deleted` marks the account (`purge`). The tables, and the rules each writer of them keeps, are described in
+//! the points of paid orders by what `settings` says, and `refunds` takes them back with the money. `user.deleted` marks
+//! the account and clears its points (`purge`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
 mod earning;
 mod purge;
+mod refunds;
 mod schema;
 mod settings;
 
@@ -83,6 +85,16 @@ impl Module for LoyaltyModule {
             },
         );
         ctx.bus().on_tx(
+            purge::USER_DELETED_POINTS_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    purge::clear_points(conn, &e.user_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
             earning::ORDER_PAID_SUB,
             &storeevents::ORDER_PAID,
             |mut delivery, e: storeevents::OrderPaid| {
@@ -102,6 +114,26 @@ impl Module for LoyaltyModule {
                 })
             },
         );
+        ctx.bus().on_tx(
+            refunds::ORDER_REFUNDED_SUB,
+            &storeevents::ORDER_REFUNDED,
+            |mut delivery, e: storeevents::OrderRefunded| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    refunds::on_order_refunded(conn, &e).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            refunds::PARTIAL_REFUND_SETTLED_SUB,
+            &storeevents::PARTIAL_REFUND_SETTLED,
+            |mut delivery, e: storeevents::PartialRefundSettled| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    refunds::on_partial_refund_settled(conn, &e).await
+                })
+            },
+        );
         let svc = Arc::new(Service);
         for op in loyaltyapi::points_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
@@ -117,5 +149,7 @@ impl Module for LoyaltyModule {
     }
 }
 
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;

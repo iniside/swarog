@@ -4,7 +4,7 @@ use shippingevents::{Status, StatusChanged};
 use sqlx::PgConnection;
 use storeevents::{Line, OrderPaid};
 
-use crate::settings;
+use crate::{refunds, settings};
 
 pub(crate) const ORDER_PAID_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "loyalty.order-paid.v1",
@@ -18,7 +18,7 @@ pub(crate) const STATUS_CHANGED_SUB: bus::SubscriptionSpec = bus::SubscriptionSp
 
 const CURRENCY: &str = "PLN";
 
-/// Writes the payment into the order's row, which the delivery may have opened. No row comes back when the payment was
+/// Writes the payment into the order's row, which a delivery or a refund may have opened. No row comes back when the payment was
 /// heard before.
 const PAID_SQL: &str = "\
 INSERT INTO loyalty.orders (order_id, user_id, paid_at, goods_amount, points_per_100_zl, closed_at) \
@@ -49,7 +49,7 @@ fn goods_amount(lines: &[Line]) -> Result<i64, bus::Error> {
 }
 
 /// The points for `amount` grosze: its whole zł times the rate, rounded down.
-fn points_for(amount: i64, points_per_100_zl: i64) -> Result<i64, bus::Error> {
+pub(crate) fn points_for(amount: i64, points_per_100_zl: i64) -> Result<i64, bus::Error> {
     let points = i128::from(amount / 100) * i128::from(points_per_100_zl) / 100;
     i64::try_from(points).map_err(bus::Error::transport)
 }
@@ -82,6 +82,9 @@ pub(crate) async fn on_order_paid(conn: &mut PgConnection, e: &OrderPaid) -> Res
         .fetch_optional(&mut *conn)
         .await
         .map_err(bus::Error::transport)?;
+    if deleted {
+        return refunds::forget(conn, &e.order_id).await;
+    }
     let (Some(_), Some((amount, rate))) = (first, earned) else {
         return Ok(());
     };
@@ -96,7 +99,7 @@ pub(crate) async fn on_order_paid(conn: &mut PgConnection, e: &OrderPaid) -> Res
         .execute(&mut *conn)
         .await
         .map_err(bus::Error::transport)?;
-    Ok(())
+    refunds::settle(conn, &e.order_id).await
 }
 
 /// Followed also while points are switched off: the order may be from before.

@@ -21,7 +21,7 @@ loyaltyapi = { workspace = true }
 loyaltyrpc = { workspace = true }
 # The purge tombstone on `user.deleted`.
 accountsevents = { workspace = true }
-# What earns points: a paid order, and the delivery that starts the days they wait.
+# What earns points and takes them back: paid orders and refunds, and the delivery that starts the days they wait.
 storeevents = { workspace = true }
 shippingevents = { workspace = true }
 serde = { workspace = true }

@@ -1,6 +1,6 @@
 //! The real loyalty-svc binary against an empty database of its own, started twice: it migrates, gets ready, answers
-//! over its own edge, as gateway-svc calls it, and takes deletions of accounts, paid orders and deliveries from the log,
-//! those from before its first start too.
+//! over its own edge, as gateway-svc calls it, and takes deletions of accounts, paid orders, deliveries and refunds from
+//! the log, those from before its first start too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -128,7 +128,7 @@ async fn loyalty_svc_boots_alone_and_hears_of_orders_and_deleted_accounts() {
     delete_account(&pool, ANN).await;
     pay_and_deliver(&pool, ORDER).await;
 
-    for gone in [vec![ANN], vec![ANN, BOB]] {
+    for gone in [vec![ANN], vec![ANN, BOB, CAT]] {
         let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
         let mut svc = spawn_svc(&dir, http_port, edge_port, &dsn);
         wait_ready(&mut svc, http_port).await;
@@ -160,6 +160,17 @@ async fn loyalty_svc_boots_alone_and_hears_of_orders_and_deleted_accounts() {
             switch_on(&pool).await;
             pay_and_deliver(&pool, LATER_ORDER).await;
             wait_order(&pool, LATER_ORDER, (Some(199), Some(31)), &svc).await;
+            give_a_part_back(&pool, LATER_ORDER).await;
+            wait_points(&pool, LATER_ORDER, vec![199, -50], &svc).await;
+            let whole = storeevents::OrderRefunded {
+                order_id: LATER_ORDER.into(),
+                reason: storeevents::RefundReason::Refund,
+                lines: Vec::new(),
+            };
+            emit(&pool, &storeevents::ORDER_REFUNDED, &whole).await;
+            wait_points(&pool, LATER_ORDER, vec![199, -50, -149], &svc).await;
+            delete_account(&pool, CAT).await;
+            wait_points(&pool, LATER_ORDER, Vec::new(), &svc).await;
         }
     }
 
@@ -242,6 +253,40 @@ async fn wait_order(pool: &sqlx::PgPool, order: &str, expected: (Option<i64>, Op
             return;
         }
         assert!(Instant::now() < deadline, "not heard; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// 50 zł of the goods.
+async fn give_a_part_back(pool: &sqlx::PgPool, order: &str) {
+    let part = storeevents::PartialRefundSettled {
+        refund_id: "a refund".into(),
+        key: "a key".into(),
+        order_id: order.into(),
+        user_id: CAT.into(),
+        outcome: storeevents::PartialRefundOutcome::Made,
+        currency: "PLN".into(),
+        lines_amount: 5_000,
+        delivery_amount: 0,
+        lines: Vec::new(),
+    };
+    emit(pool, &storeevents::PARTIAL_REFUND_SETTLED, &part).await;
+}
+
+/// Waits until the movements of `order` are `expected`.
+async fn wait_points(pool: &sqlx::PgPool, order: &str, expected: Vec<i64>, svc: &SvcProcess) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    loop {
+        let points: Vec<i64> =
+            sqlx::query_scalar("SELECT points FROM loyalty.movements WHERE order_id = $1 ORDER BY id")
+                .bind(order)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        if points == expected {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{points:?}; log:\n{}", svc.log_text());
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

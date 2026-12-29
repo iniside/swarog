@@ -11,9 +11,10 @@
 //!   `goods_amount` (the lines in grosze, without the delivery) and the rate. An order that is paid and has no rate
 //!   earns nothing. `given_back_at` is for a refund of the whole order or a chargeback. A row with `closed_at` belonged
 //!   to a deleted account, holds nothing of it and is never opened again.
+//!   Closing it also deletes its `partial_refunds`.
 //!   A writer of the movements of an order holds the order's row, and takes the person's lock, if it needs it, before.
 //! - `partial_refunds`: money given back for a part of an order, each with its last outcome, also for an order whose
-//!   payment is not heard of yet.
+//!   payment is not heard of yet. What the movements of an order add up to follows from its row and these (`refunds`).
 //! - `movements`: the ledger. A row is only added, and deleted only with its account. `key` makes a movement happen
 //!   once. `kind` is an open list. `order_id` is set on the points of an order alone, and they wait and become usable
 //!   with it; a movement without one is usable at once. `level_at` is the time at which it counts towards a level, the
@@ -91,6 +92,18 @@ CREATE OR REPLACE FUNCTION loyalty.purge_user(p_user text) RETURNS void
 LANGUAGE sql VOLATILE AS $$
 	SELECT loyalty.lock_user(p_user);
 	INSERT INTO loyalty.purged_users (user_id) VALUES (p_user) ON CONFLICT (user_id) DO NOTHING
+$$;
+
+-- Marks a deleted account and takes its points out. The orders' rows are locked first, so a refund that holds one ends
+-- before its movements are deleted, and one that waits for it finds the row closed.
+CREATE OR REPLACE FUNCTION loyalty.clear_points(p_user text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	SELECT loyalty.purge_user(p_user);
+	SELECT 1 FROM loyalty.orders WHERE user_id = p_user FOR UPDATE;
+	DELETE FROM loyalty.partial_refunds r USING loyalty.orders o WHERE o.order_id = r.order_id AND o.user_id = p_user;
+	DELETE FROM loyalty.movements WHERE user_id = p_user;
+	UPDATE loyalty.orders SET user_id = NULL, goods_amount = NULL, points_per_100_zl = NULL, closed_at = now()
+	 WHERE user_id = p_user
 $$;
 
 -- The first day in UTC on which the points of an order can be used: after the day of the delivery and p_days more
