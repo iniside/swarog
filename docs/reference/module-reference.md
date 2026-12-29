@@ -184,8 +184,8 @@ refund and reads its state through `PartialRefunds` (`api/store/api/src/lib.rs`)
 
 ## Payments
 
-`payments` (`PaymentsModule` `modules/payments/src/lib.rs`) will charge real money for any product; today it keeps
-the secrets of its providers, answers whether one is armed, receives their webhooks, saves cards on the page of the provider, removes them again and has a pretended one. Every provider is reached through `PaymentProvider`
+`payments` (`PaymentsModule` `modules/payments/src/lib.rs`) charges real money for any product: it keeps
+the secrets of its providers, receives their webhooks, saves cards on the page of the provider, removes them again and charges them once per key for another module (`paymentsapi::Charges`). It has only a pretended provider yet. Every provider is reached through `PaymentProvider`
 (`modules/payments/src/border.rs`) and has its place in `modules/payments/src/registry.rs`. See [payments](payments.md).
 
 ## Subscriptions

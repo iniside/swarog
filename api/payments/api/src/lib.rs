@@ -1,10 +1,15 @@
 //! `paymentsapi` — the payments module's pure, transport-free capability contract: whether real money can be
-//! charged here at all, and how a person saves, sees and removes a payment method. The edge glue lives in `paymentsrpc`.
+//! charged here at all, how a person saves, sees and removes a payment method, and how another module charges one
+//! ([`Charges`]). The edge glue lives in `paymentsrpc`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
+
+mod charges;
+
+pub use charges::*;
 
 /// Whether a payment provider is armed: set up with its secrets, so that methods can be saved and charged.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

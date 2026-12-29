@@ -21,8 +21,8 @@ const BATCH: i64 = 20;
 
 /// Claims what is due: a claim counts the try and sets the next one, so nobody else asks meanwhile.
 ///
-/// A customer waits until nothing of it is open at the provider. **Whatever else holds one up, as a charge that has not
-/// ended, is asked for in its part of `waiting`.** A saving that was given up holds nothing up: its page is over, and
+/// A customer waits until nothing of it is open at the provider: a charge without an answer is looked up by its customer.
+/// **Whatever else holds one up is asked for in its part of `waiting`.** A saving that was given up holds nothing up: its page is over, and
 /// the customer takes a card saved on it along.
 const CLAIM_SQL: &str = "\
 WITH waiting AS ( \
@@ -35,6 +35,9 @@ WITH waiting AS ( \
                       WHERE s.user_id = c.user_id AND s.customer_id = c.id AND s.state IN ('starting', 'open')) \
      AND NOT EXISTS (SELECT 1 FROM payments.methods m \
                       WHERE m.user_id = c.user_id AND m.customer_id = c.id AND m.state <> 'removed') \
+     AND NOT EXISTS (SELECT 1 FROM payments.charges h \
+                      WHERE h.user_id = c.user_id AND h.state IN ('waiting', 'needs_customer') \
+                        AND (h.provider, h.account, h.mode) = (c.provider, c.account, c.mode)) \
 ), due AS ( \
   SELECT w.id FROM waiting w LEFT JOIN payments.removal_tries t ON t.id = w.id \
    WHERE w.provider = ANY ($1) AND (t.id IS NULL OR t.next_try_at <= now()) \

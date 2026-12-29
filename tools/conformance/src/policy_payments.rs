@@ -14,6 +14,14 @@ const SAVING_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid ad
 
 const RETURN_URL_BASIS: &str = "payments::savings refuses an address over paymentsapi::MAX_RETURN_URL_BYTES as the first statement of Savings::start, before accounts and the database are asked. The \"payments return url\" CapCase drives Methods::start_saving ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
+const CHARGE_PERSON_RATIONALE: &str = "the person and the method a trusted caller names: payments.make_charge goes on only when a kept method has this id and this owner, so only ids payments already holds are ever stored; anything else answers NoSuchMethod";
+
+const CHARGE_CURRENCY_RATIONALE: &str = "a fixed shape, not free text: payments::charges::check admits exactly three ASCII capital letters as a part of the first statement of Charging::charge and answers Invalid for anything else";
+
+const CHARGE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound as a parameter of one SELECT, never stored or echoed; a word no charge was made with finds none";
+
+const CHARGE_BASIS: &str = "payments::charges::check caps it as the first statement of Charging::charge, before the database is asked. Its CapCase drives Charges::charge ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
+
 const METHOD_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid admits only the 36-byte shape of hex digits and hyphens and the call answers as for a method nobody has for anything else before any statement; a bound lookup parameter that is never stored";
 
 /// The input policy of the payments operations that take text.
@@ -26,13 +34,38 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         };
         (key, policy)
     };
-    let external = |method: &str, field: &str, policy| row(method, field, Exposure::External, policy);
+    let external = |method, field, policy| row(method, field, Exposure::External, policy);
+    let wire = |method, field, policy| row(method, field, Exposure::Wire, policy);
+    let charge = |cap| InputPolicy::Validated {
+        cap,
+        basis: CHARGE_BASIS,
+    };
     let opaque = |rationale| InputPolicy::Opaque { rationale };
     let return_url = InputPolicy::Validated {
         cap: paymentsapi::MAX_RETURN_URL_BYTES,
         basis: RETURN_URL_BASIS,
     };
     vec![
+        wire(
+            "payments.charge",
+            "charge.caller",
+            charge(paymentsapi::MAX_CALLER_BYTES),
+        ),
+        wire("payments.charge", "charge.currency", opaque(CHARGE_CURRENCY_RATIONALE)),
+        wire(
+            "payments.charge",
+            "charge.key",
+            charge(paymentsapi::MAX_CHARGE_KEY_BYTES),
+        ),
+        wire("payments.charge", "charge.method_id", opaque(CHARGE_PERSON_RATIONALE)),
+        wire(
+            "payments.charge",
+            "charge.statement",
+            charge(paymentsapi::MAX_STATEMENT_BYTES),
+        ),
+        wire("payments.charge", "charge.user_id", opaque(CHARGE_PERSON_RATIONALE)),
+        wire("payments.chargeByKey", "caller", opaque(CHARGE_LOOKUP_RATIONALE)),
+        wire("payments.chargeByKey", "key", opaque(CHARGE_LOOKUP_RATIONALE)),
         external("payments.removeMethod", "method_id", opaque(METHOD_ID_RATIONALE)),
         row(
             "payments.savedMethod",
@@ -83,6 +116,33 @@ pub(crate) fn entry() -> Entry {
                         credential: None,
                         proves: &[("payments.startSaving", "return_url")],
                         probe: Arc::new(payments::conformance::conformance_return_url_rejected),
+                    },
+                    CapCase {
+                        name: "payments charge caller",
+                        cap: paymentsapi::MAX_CALLER_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.charge", "charge.caller")],
+                        probe: Arc::new(payments::conformance::conformance_charge_caller_rejected),
+                    },
+                    CapCase {
+                        name: "payments charge key",
+                        cap: paymentsapi::MAX_CHARGE_KEY_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.charge", "charge.key")],
+                        probe: Arc::new(payments::conformance::conformance_charge_key_rejected),
+                    },
+                    CapCase {
+                        name: "payments charge statement",
+                        cap: paymentsapi::MAX_STATEMENT_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.charge", "charge.statement")],
+                        probe: Arc::new(payments::conformance::conformance_charge_statement_rejected),
                     },
                     CapCase {
                         name: "cp.invoke payments input value",

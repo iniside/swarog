@@ -7,9 +7,10 @@ use accountsapi::{Contacts, UserContact};
 use async_trait::async_trait;
 use controlplane::{InvokeCall, Provider};
 use opsapi::{Error, Identity, Status};
-use paymentsapi::Methods;
+use paymentsapi::{Charges, Methods, NewCharge};
 
 use crate::admin::{set_secrets, PaymentsAdmin};
+use crate::charges::Charging;
 use crate::fake::{FAKE, WEBHOOK_SECRET};
 use crate::registry::Registry;
 use crate::savings::Savings;
@@ -67,6 +68,44 @@ pub fn conformance_return_url_rejected(len: usize) -> bool {
     let url = format!("{base}{}", "a".repeat(len.saturating_sub(base.len())));
     let started = rt.block_on(start_saving(Accounts { answers: true }, url));
     matches!(started, Err(e) if e.status == Status::Invalid)
+}
+
+/// Whether a charge is refused as invalid once `change` has put a text of `len` bytes into it.
+fn charge_rejected(len: usize, change: fn(&mut NewCharge, String)) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let mut charge = NewCharge {
+        caller: "store".into(),
+        key: "order".into(),
+        user_id: "00000000-0000-4000-8000-000000000001".into(),
+        method_id: "00000000-0000-4000-8000-000000000002".into(),
+        amount: 1,
+        currency: "PLN".into(),
+        statement: "SHOP".into(),
+    };
+    change(&mut charge, "a".repeat(len));
+    let answer = rt.block_on(async {
+        let charging = Charging::new(dead_registry(), Arc::new(bus::Bus::new()));
+        charging.charge(charge).await
+    });
+    matches!(answer, Err(e) if e.status == Status::Invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_charge_caller_rejected(len: usize) -> bool {
+    charge_rejected(len, |charge, text| charge.caller = text)
+}
+
+#[doc(hidden)]
+pub fn conformance_charge_key_rejected(len: usize) -> bool {
+    charge_rejected(len, |charge, text| charge.key = text)
+}
+
+#[doc(hidden)]
+pub fn conformance_charge_statement_rejected(len: usize) -> bool {
+    charge_rejected(len, |charge, text| charge.statement = text)
 }
 
 /// Starting a saving over an `accounts` that answers Unavailable: an error, never "a guest" or "no verified email".

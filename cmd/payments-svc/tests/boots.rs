@@ -14,7 +14,10 @@ use bus::AnyTx;
 use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
-use paymentsapi::{HeldMethodState, Methods, ProviderStatus, Providers, SavedMethods, SavingState, GUEST_ACCOUNT};
+use paymentsapi::{
+    ChargeAnswer, ChargeState, Charges, HeldMethodState, Methods, NewCharge, ProviderStatus, Providers, SavedMethods,
+    SavingState, GUEST_ACCOUNT,
+};
 
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
@@ -203,7 +206,9 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         assert!(!log.contains(KEY) && !log.contains(SECRET));
         wait_marked(&pool, &[ANN], &svc).await;
         if key.is_some() {
-            a_method_is_saved(caller, &pool, http_port).await;
+            let method = a_method_is_saved(caller.clone(), &pool, http_port).await;
+            a_method_is_charged(&ctx, method.clone(), &pool, &svc).await;
+            a_method_is_removed(caller, method, &pool).await;
             delete_account(&pool, BOB).await;
             wait_marked(&pool, &[ANN, BOB], &svc).await;
             delete_account(&pool, CAT).await;
@@ -289,7 +294,7 @@ async fn enter_a_secret(caller: Arc<dyn Caller>, stored: bool) {
 
 /// From the consent to the saved card, as the shop asks through gateway-svc: accounts is asked over its edge, and the
 /// process that keeps the method tells of it.
-async fn a_method_is_saved(caller: Arc<dyn Caller>, pool: &sqlx::PgPool, http_port: u16) {
+async fn a_method_is_saved(caller: Arc<dyn Caller>, pool: &sqlx::PgPool, http_port: u16) -> String {
     let portal = controlplanerpc::control_plane_rpc::Client::new(caller.clone());
     let manifest = portal.manifests().await.unwrap().remove(0);
     let listed = InvokeCall {
@@ -338,15 +343,87 @@ async fn a_method_is_saved(caller: Arc<dyn Caller>, pool: &sqlx::PgPool, http_po
     .await
     .unwrap();
     assert_eq!(saving.method.unwrap().id, told);
+    told
+}
 
-    // Its owner sees and removes it, another module asks for it, and the job has the provider remove it.
+/// Another module's process charges the method over the edge: the job of this one takes it to its end, tells it, and
+/// the webhook of the payment is known as its own.
+async fn a_method_is_charged(ctx: &Context, method: String, pool: &sqlx::PgPool, svc: &SvcProcess) {
+    let charges = ctx
+        .registry()
+        .try_require::<dyn Charges>(paymentsapi::charges_rpc::REGISTRY_KEY)
+        .expect("remote_factories provides the charges");
+    let charge = |user: &str| {
+        charges.charge(NewCharge {
+            caller: "store".into(),
+            key: "order-1".into(),
+            user_id: user.into(),
+            method_id: method.clone(),
+            amount: 1299,
+            currency: "PLN".into(),
+            statement: "SHOP order 1".into(),
+        })
+    };
+    assert_eq!(charge(BOB).await.unwrap(), ChargeAnswer::NoSuchMethod);
+    assert_eq!(
+        charges.charge_by_key("store".into(), "order-1".into()).await.unwrap(),
+        None
+    );
+    let made = charge(CAT).await.unwrap();
+    assert!(matches!(&made, ChargeAnswer::Charge(c) if c.amount == 1299), "{made:?}");
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    let paid = loop {
+        let read = charges
+            .charge_by_key("store".into(), "order-1".into())
+            .await
+            .unwrap()
+            .unwrap();
+        if read.state != ChargeState::Waiting {
+            break read;
+        }
+        assert!(Instant::now() < deadline, "{read:?}; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(paid.state, ChargeState::Succeeded);
+    assert_eq!(charge(CAT).await.unwrap(), ChargeAnswer::Charge(paid.clone()));
+    let told: String = sqlx::query_scalar(
+        "SELECT payload->>'charge_id' FROM asyncevents.events WHERE topic = 'payments.charge_changed'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(told, paid.id);
+    let kept = "SELECT count(*) FROM payments.webhook_facts WHERE fact #>> '{charge,charge_id}' = $1";
+    while sqlx::query_scalar::<_, i64>(kept)
+        .bind(&paid.id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        == 0
+    {
+        assert!(
+            Instant::now() < deadline,
+            "no webhook was kept; log:\n{}",
+            svc.log_text()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    wait_taken(pool, svc).await;
+}
+
+/// Its owner sees and removes it, another module asks for it, and the job has the provider remove it.
+async fn a_method_is_removed(caller: Arc<dyn Caller>, method: String, pool: &sqlx::PgPool) {
+    let methods = paymentsrpc::methods_rpc::Client::new(caller.clone());
     let mine = methods.my_methods(Identity::user(CAT)).await.unwrap().methods;
-    assert_eq!(mine.iter().map(|m| &m.id).collect::<Vec<_>>(), [&told]);
-    let stranger = methods.remove_method(Identity::user(ANN), told.clone()).await;
+    assert_eq!(mine.iter().map(|m| &m.id).collect::<Vec<_>>(), [&method]);
+    let stranger = methods.remove_method(Identity::user(ANN), method.clone()).await;
     assert_eq!(stranger.unwrap_err().status, Status::NotFound);
-    methods.remove_method(Identity::user(CAT), told.clone()).await.unwrap();
+    methods
+        .remove_method(Identity::user(CAT), method.clone())
+        .await
+        .unwrap();
     let lookup = paymentsrpc::saved_methods_rpc::Client::new(caller);
-    let held = lookup.saved_method(told).await.unwrap().unwrap();
+    let held = lookup.saved_method(method).await.unwrap().unwrap();
     assert_eq!((held.user_id.as_str(), held.state), (CAT, HeldMethodState::Removed));
     wait_for(pool, "SELECT state = 'removed' FROM payments.methods").await;
 }

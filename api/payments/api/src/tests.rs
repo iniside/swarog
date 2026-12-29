@@ -55,3 +55,29 @@ fn a_saving_is_read_with_and_without_its_method() {
     assert_eq!((open.state, open.method.as_ref()), (SavingState::Open, None));
     assert_eq!(serde_json::to_string(&open).unwrap(), r#"{"id":"s","state":"open"}"#);
 }
+
+/// No route leads to a charge, and both calls may be repeated: the key makes the first one safe.
+#[test]
+fn a_charge_has_no_route_and_can_be_asked_for_again() {
+    assert!(charges_rpc::route_bindings().is_empty());
+    let mut modes: Vec<_> = charges_rpc::wire_ops()
+        .iter()
+        .map(|op| (op.method, op.retry_mode))
+        .collect();
+    modes.sort_by_key(|(method, _)| *method);
+    let again = RetryMode::OnceAfterReconnect;
+    assert_eq!(modes, [("payments.charge", again), ("payments.chargeByKey", again)]);
+}
+
+#[test]
+fn a_charge_is_read_by_the_words_of_its_states() {
+    let charge = r#"{"id":"c","state":"needs_customer","method_id":"m","amount":1299,"currency":"PLN","provider":"fake","paid_late":false}"#;
+    let read: Charge = serde_json::from_str(charge).unwrap();
+    assert_eq!(
+        (read.state, read.payment_ref.as_ref()),
+        (ChargeState::NeedsCustomer, None)
+    );
+    assert_eq!(serde_json::to_string(&read).unwrap(), charge);
+    let gone = serde_json::to_string(&ChargeAnswer::NoSuchMethod).unwrap();
+    assert_eq!(gone, r#""no_such_method""#);
+}

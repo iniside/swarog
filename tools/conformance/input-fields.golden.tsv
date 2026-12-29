@@ -382,6 +382,14 @@ party.invite	target_handle	external
 party.kick	user_id	external
 party.promote	user_id	external
 party.setReady	state	external
+payments.charge	charge.caller	wire
+payments.charge	charge.currency	wire
+payments.charge	charge.key	wire
+payments.charge	charge.method_id	wire
+payments.charge	charge.statement	wire
+payments.charge	charge.user_id	wire
+payments.chargeByKey	caller	wire
+payments.chargeByKey	key	wire
 payments.removeMethod	method_id	external
 payments.savedMethod	method_id	wire
 payments.saving	saving_id	external

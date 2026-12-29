@@ -64,6 +64,9 @@ SELECT what FROM ( \
   UNION ALL \
   SELECT 'the removal of a payment method', provider, account, mode FROM payments.methods WHERE state = 'removing' \
   UNION ALL \
+  SELECT 'a charge that has not ended', provider, account, mode FROM payments.charges \
+   WHERE state IN ('waiting', 'needs_customer') \
+  UNION ALL \
   SELECT 'the removal of a deleted account', provider, account, mode FROM payments.customers WHERE state = 'removing' \
 ) AS open (what, provider, account, mode) \
  WHERE provider = $1 AND (account, mode) <> ($2, $3) LIMIT 1";

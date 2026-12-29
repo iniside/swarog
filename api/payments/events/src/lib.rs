@@ -39,19 +39,67 @@ pub struct MethodChanged {
 pub static METHOD_CHANGED: LazyLock<EventType<MethodChanged>> =
     LazyLock::new(|| define("payments.method_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
 
+/// What became of a charge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeChange {
+    Succeeded,
+    /// Declined, and it can no longer be paid.
+    Declined,
+    /// It waits for the person; the only change here that is no end.
+    NeedsCustomer,
+    Cancelled,
+    /// It never came to a payment.
+    NotMade,
+    /// It was paid after it had ended another way. The end holds and the money has to go back.
+    SucceededLate,
+}
+
+/// A charge changed. At most one event per `(charge_id, change)`: a consumer keys on both. `caller` and `key` are the
+/// words the charge was asked for with: a consumer takes only those of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChargeChanged {
+    pub charge_id: String,
+    pub caller: String,
+    pub key: String,
+    pub user_id: String,
+    pub change: ChargeChange,
+    pub provider: String,
+    /// In minor units.
+    pub amount: i64,
+    pub currency: String,
+}
+
+pub static CHARGE_CHANGED: LazyLock<EventType<ChargeChanged>> =
+    LazyLock::new(|| define("payments.charge_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
-    vec![(
-        "payments.method_changed",
-        1,
-        serde_json::to_value(MethodChanged {
-            method_id: "method-1".to_string(),
-            user_id: "user-1".to_string(),
-            change: MethodChange::Saved,
-            provider: "fake".to_string(),
-        })
-        .expect("MethodChanged serializes to json"),
-    )]
+    let charge = ChargeChanged {
+        charge_id: "charge-1".to_string(),
+        caller: "store".to_string(),
+        key: "order-1".to_string(),
+        user_id: "user-1".to_string(),
+        change: ChargeChange::Succeeded,
+        provider: "fake".to_string(),
+        amount: 1299,
+        currency: "PLN".to_string(),
+    };
+    let charge = serde_json::to_value(charge).expect("ChargeChanged serializes to json");
+    vec![
+        ("payments.charge_changed", 1, charge),
+        (
+            "payments.method_changed",
+            1,
+            serde_json::to_value(MethodChanged {
+                method_id: "method-1".to_string(),
+                user_id: "user-1".to_string(),
+                change: MethodChange::Saved,
+                provider: "fake".to_string(),
+            })
+            .expect("MethodChanged serializes to json"),
+        ),
+    ]
 }
 
 #[cfg(test)]

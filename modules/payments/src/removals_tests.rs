@@ -159,3 +159,37 @@ async fn a_removal_under_a_replaced_account_waits_for_its_key_and_stops_no_rotat
     w.remove().await;
     assert_eq!(w.methods().await[0].0, "removed");
 }
+
+/// A charge without an answer is looked up by the customer, so the customer stays until the charge has ended.
+#[tokio::test]
+async fn the_customer_of_a_deleted_account_stays_while_a_charge_is_open() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool).await;
+    let method = w.save().await;
+    let charge: String =
+        sqlx::query_scalar("SELECT payments.make_charge('t', $1, $1, $2, 100, 'PLN', 'SHOP', 1) #>> '{charge,id}'")
+            .bind(&w.user)
+            .bind(&method)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    w.delete_person().await;
+    for _ in 0..2 {
+        w.remove().await;
+    }
+    assert_eq!(w.methods().await[0].0, "removed");
+    assert_eq!(
+        (w.customer().await.as_str(), customer_there(&w).await),
+        ("removing", true)
+    );
+    sqlx::query("SELECT payments.end_charge($1, 'cancelled', NULL, false, NULL)")
+        .bind(&charge)
+        .execute(&pool)
+        .await
+        .unwrap();
+    w.remove().await;
+    assert_eq!(
+        (w.customer().await.as_str(), customer_there(&w).await),
+        ("removed", false)
+    );
+}

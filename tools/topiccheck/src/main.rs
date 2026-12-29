@@ -82,6 +82,7 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 const ALLOW_UNSUBSCRIBED: &[&str] = &[
     // Told to the products that charge saved methods; the subscriptions of the shop are the first of them.
     "payments.method_changed",
+    "payments.charge_changed",
 ];
 
 /// Defined (contract) topics legitimately subscribed same-module on the in-process plane
@@ -230,6 +231,7 @@ fn defined_topics() -> Vec<Contract> {
         of(storeevents::COMPANY_APPROVAL_CHANGED.contract()),
         of(shippingevents::STATUS_CHANGED.contract()),
         of(paymentsevents::METHOD_CHANGED.contract()),
+        of(paymentsevents::CHARGE_CHANGED.contract()),
         of(opinionsevents::TOTALS_CHANGED.contract()),
         of(webhooksevents::SOURCE_DECLARED.contract()),
         of(webhooksevents::DISPATCH_REQUESTED.contract()),

@@ -1,14 +1,14 @@
 # Payments: saved methods and charges without the customer
 
-`payments` (`modules/payments`) is for any product of this backend that charges real money: a product will name itself, a
+`payments` (`modules/payments`) is for any product of this backend that charges real money: a product names itself, a
 key and a method, and `payments` knows no order, product or subscription. The plan is
 [2026-12-29-0110-payments-module-plan.md](../plans/2026-12-29-0110-payments-module-plan.md). The checkout of the shop is not
 here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
 armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
-on the page of the provider, see it and remove it. The only provider this version knows is the pretended one; nothing is
-charged yet.
+on the page of the provider, see it and remove it, and another module charges it without the person. The only provider this
+version knows is the pretended one. A charge can be neither cancelled nor refunded yet.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -20,7 +20,8 @@ charged yet.
 | `DELETE /payments/methods/{id}`, signed in | 204: the method is out of use at once. Again is no error; one of somebody else is a 404 | `payments.removeMethod` |
 | No route, for another module: `paymentsapi::SavedMethods` | the method of an id with owner, provider, `state` (`active`, `expired`, `removed`), brand and last four digits; `None` when there never was one | `payments.savedMethod` |
 
-Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route.
+Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route. Charges have no route:
+see **Charging**.
 
 ## Providers
 
@@ -38,7 +39,7 @@ The store keeps its own providers and secrets, so a Stripe key both use is enter
 **Account and mode.** The provider tells whose key it is, and its account and mode (test or live) are sealed in one value
 with the secrets. Nothing is sent or looked up under another account or mode than it was kept with. A key of another account or
 mode needs all secrets entered again and replaces the old account, so it is refused while something is still open under
-the old one: `OPEN_ELSEWHERE_SQL` in `modules/payments/src/secrets.rs` answers that. Open pages, removals and deleted accounts that still have a customer there count. Secrets of the same account are always taken. Methods saved
+the old one: `OPEN_ELSEWHERE_SQL` in `modules/payments/src/secrets.rs` answers that. Open pages, removals, charges without an end and deleted accounts that still have a customer there count. Secrets of the same account are always taken. Methods saved
 under the old account cannot be used until a key of it is entered again; the page says so before the change.
 
 **Secrets that do not open**, after the key was changed or when this version cannot read them, are all asked for again
@@ -123,10 +124,37 @@ waits until a key of it is entered again; no page shows that yet, only the log.
 
 **A deleted account** (`user.deleted`, in a subscription of its own beside the one of the mark) starts no saving. Its consents
 name nobody any more, its methods have no label and are removed, and a card whose saving completes later is removed too,
-without an event. Its customer at the provider is deleted last, when no saving is `starting` or `open` and every method is
-`removed`; what else has to end first belongs into `CLAIM_SQL` of `removals.rs`. A saving that was given up holds nothing up: the
+without an event. Its customer at the provider is deleted last, when no saving is `starting` or `open`, every method is
+`removed` and every charge has ended; what else has to end first belongs into `CLAIM_SQL` of `removals.rs`. A saving that was given up holds nothing up: the
 customer takes a card saved there along. With the customer go its savings. The email of a start without an answer stays for the
 at most 23 hours it is repeated. If that never gets an answer, a customer without a card can remain at the provider, unknown here.
+
+## Charging
+
+`modules/payments/src/charges.rs`. Another module calls `paymentsapi::Charges`, over the edge in the split; no person has a route
+to it.
+
+| Call | What it answers |
+|---|---|
+| `payments.charge` with `caller`, `key`, `user_id`, `method_id`, `amount` (minor units), `currency`, `statement` (at most 22 characters of ASCII) | `charge`: the charge under the key, made now or before; or `other_contents`, `no_such_method` (also a removed one or another person's), `method_expired`, `account_deleted`, and then nothing is kept. 503 while the provider of the method is not armed |
+| `payments.chargeByKey` with `caller`, `key` | the charge, or none. It never makes one |
+
+- **Once per key.** `(caller, key)` names everything; both calls can be repeated. An error is never an answer.
+- **It does not wait for the provider.** A new charge is `waiting`; the job takes it on at once and the event
+  `payments.charge_changed` tells each end once. Ends: `succeeded`, `declined` with a reason (`no_funds`, `expired`, `refused`),
+  `cancelled`, `not_made`. They never change.
+- **Sending.** The request is written down before it goes out. After an answer that is lost, the payment is looked up by our mark and
+  the customer; only when there is none is the same request sent again, for 23 hours after the first one and never later. A
+  provider's refusal ends the charge as `not_made` only when no earlier request can have worked. A charge nobody could send for
+  three days is `not_made` too.
+- **Declined** is told when the provider has confirmed that the payment is cancelled, as it could be paid until then.
+- **The turn.** One charge per method is on its way at a time; a second one waits.
+- **The operator's.** Such a charge stays `waiting` with a word in `attention`, holds no turn and is looked up every six hours: `needs_customer`,
+  `unanswered` (no answer in 23 hours, or the method was removed meanwhile), `other_payment` (another amount under our mark), `too_long` (undecided for three
+  days). No page shows them yet: `SELECT * FROM payments.charges WHERE attention IS NOT NULL`.
+- **A removed method or a deleted account**: a charge that was never sent ends as `cancelled`; one without an answer is not
+  sent again.
+- **A webhook** has its charge looked up at once. One that tells of a payment after another end waits among the facts.
 
 ## Webhooks
 
@@ -142,8 +170,7 @@ stored now, then the webhook is read; its body is never kept.
 | 413 | The body is too long |
 | 503 | The provider is not armed, or it is not clear whose payment it is: the provider sends it again |
 
-**Whose payment.** A charge held here, by its id in the mark or by the provider's reference, is ours (`HELD_CHARGE_SQL`; no charge is held
-yet). Otherwise the mark decides. A charge brings its own; for a refund or a dispute the provider is asked
+**Whose payment.** A charge held here, by its id in the mark or by the provider's reference, is ours (`HELD_CHARGE_SQL`). Otherwise the mark decides. A charge brings its own; for a refund or a dispute the provider is asked
 about the payment once, for at most 5 s. Without the mark the event is received and not kept. The same with the mark of a charge that is not held here,
 which is also logged: another installation may use the account. No clear answer gives 503. Events about a saving or a
 removed method are always kept.
@@ -151,7 +178,7 @@ removed method are always kept.
 **Facts.** What an event told is kept in `payments.webhook_facts` once per event, with its account and mode, for 90 days
 (`modules/payments/src/facts.rs`). A job gives each fact to `Taking::take_on`, the one place where a part of the module
 takes it; its effect and the end of the fact are committed together. A fact nobody takes is given again after a pause that
-doubles from 1 s to an hour, `waits_for` says why, and after 90 days it is deleted with a line in the log. Savings take theirs; those of a removed method take it out of use; those of charges, refunds and disputes wait. A fact
+doubles from 1 s to an hour, `waits_for` says why, and after 90 days it is deleted with a line in the log. Savings and charges take theirs; those of a removed method take it out of use; those of refunds and disputes wait. A fact
 tells the state at the time of its event; where it disagrees with what is kept, a lookup at the provider decides, made by
 the job of the thing it speaks of.
 
@@ -171,6 +198,6 @@ admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `charges` (`modules/payments/src/charges_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

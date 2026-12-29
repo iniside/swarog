@@ -31,8 +31,7 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 /// so also while the reference is not known yet.
 pub(crate) const HELD_CHARGE_SQL: &str = "\
 SELECT EXISTS ( \
-  SELECT FROM (VALUES (NULL::text, NULL::text, NULL::text, NULL::text, NULL::text)) \
-      AS charges (provider, account, mode, id, payment_ref) \
+  SELECT FROM payments.charges \
    WHERE provider = $1 AND account = $2 AND mode = $3 AND (id = $4 OR payment_ref = $5))";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

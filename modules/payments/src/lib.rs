@@ -3,14 +3,17 @@
 //!
 //! A provider is reached through one border (`border`). `registry` knows the providers of this build and which of
 //! them can be used. A person saves a card on the provider's page (`savings`, asked about by `savings_job`) after agreeing
-//! to a text (`consent`), and removes it again (`methods`, `removals`). The only provider is pretended (`pretended`),
-//! with a page of its own. The secrets of a provider are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
+//! to a text (`consent`), and removes it again (`methods`, `removals`). Another module charges a saved card once per key
+//! (`charges`). The only provider is pretended (`pretended`), with a page of its own. The secrets of a provider are kept
+//! sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. A provider tells what happened by webhooks
 //! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted`
 //! marks the account (`purge`) and has what is kept of it at the providers removed. The tables, and the rules each writer of them keeps, are described in `schema`.
 
 mod admin;
 pub mod border;
+mod charges;
+mod charges_schema;
 #[doc(hidden)]
 pub mod conformance;
 mod consent;
@@ -42,9 +45,10 @@ use accountsapi::Contacts;
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use opsapi::Error;
-use paymentsapi::{Methods, ProviderStatus, Providers, SavedMethods};
+use paymentsapi::{Charges, Methods, ProviderStatus, Providers, SavedMethods};
 use sealing::Kek;
 
+use crate::charges::Charging;
 use crate::facts::{Facts, Taking};
 use crate::fake::Fake;
 use crate::fake_sender::FakeSender;
@@ -74,6 +78,7 @@ impl Providers for Service {
 pub struct PaymentsModule {
     registry: OnceLock<Arc<Registry>>,
     savings: OnceLock<Arc<Savings>>,
+    charging: OnceLock<Arc<Charging>>,
     jobs: Mutex<Vec<Job>>,
     jobs_died: Arc<AtomicBool>,
 }
@@ -95,6 +100,13 @@ impl PaymentsModule {
             registry: self.registry(),
             held_charge: HELD_CHARGE_SQL,
         })
+    }
+
+    fn charging(&self) -> Arc<Charging> {
+        self.charging
+            .get()
+            .expect("payments.register must run before init")
+            .clone()
     }
 
     fn lookup(&self) -> Arc<Lookup> {
@@ -138,6 +150,12 @@ impl Module for PaymentsModule {
             .map_err(|_| anyhow::anyhow!("payments.register ran twice"))?;
         ctx.registry()
             .provide::<dyn Methods>(paymentsapi::methods_rpc::REGISTRY_KEY, savings);
+        let charging = Arc::new(Charging::new(self.registry(), ctx.bus().clone()));
+        self.charging
+            .set(charging.clone())
+            .map_err(|_| anyhow::anyhow!("payments.register ran twice"))?;
+        ctx.registry()
+            .provide::<dyn Charges>(paymentsapi::charges_rpc::REGISTRY_KEY, charging);
         ctx.registry()
             .provide::<dyn SavedMethods>(paymentsapi::saved_methods_rpc::REGISTRY_KEY, self.lookup());
         Ok(())
@@ -177,6 +195,12 @@ impl Module for PaymentsModule {
             edge::EdgeReg::new(move |server| paymentsrpc::methods_rpc::register_server(server, savings)),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::methods_rpc::describe());
+        let charging = self.charging();
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| paymentsrpc::charges_rpc::register_server(server, charging)),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::charges_rpc::describe());
         let lookup = self.lookup();
         ctx.contribute(
             edge::EDGE_SLOT,
@@ -241,12 +265,13 @@ impl Module for PaymentsModule {
             },
             webhooks: self.webhooks(),
         };
-        let savings = self.savings();
+        let (savings, charging) = (self.savings(), self.charging());
         let removals = Removals { registry };
         let died = &self.jobs_died;
         self.jobs.lock().unwrap().extend([
             Job::spawn("webhooks", died.clone(), move |stop| worker::run(facts, sender, stop)),
             Job::spawn("savings", died.clone(), move |stop| savings_job::run(savings, stop)),
+            Job::spawn("charges", died.clone(), move |stop| charges::run(charging, stop)),
             Job::spawn("removals", died.clone(), move |stop| removals::run(removals, stop)),
         ]);
         Ok(())

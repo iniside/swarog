@@ -13,7 +13,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::border::{Mode, ProviderAccount, WebhookEvent, WebhookFact};
 use crate::registry::internal;
-use crate::{methods, savings};
+use crate::{charges, methods, savings};
 
 /// `attempts` counts the claims, so it also tells the holder of the latest one. A fact without `done_at` waits.
 const TABLE_DDL: &str = r#"
@@ -162,7 +162,7 @@ impl TakeFact for Taking {
             WebhookFact::Saving { saving_ref } => {
                 savings::saving_moved(conn, &kept.provider, &kept.account, saving_ref).await
             }
-            WebhookFact::Charge(_) => nothing_keeps("charges"),
+            WebhookFact::Charge(held) => charges::told(conn, &kept.provider, &kept.account, held).await,
             WebhookFact::Refund(_) => nothing_keeps("refunds"),
             WebhookFact::Dispute(_) => nothing_keeps("disputes"),
             WebhookFact::MethodRemoved { method_ref } => {
