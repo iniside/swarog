@@ -16,6 +16,8 @@ class Shop {
   /** What the gift cards answer: the list, null when switched off, a status when away. */
   cards: ReturnType<typeof gift>[] | null | number = [gift('1', 1000)];
   codes: Record<string, ReturnType<typeof gift>> = {};
+  /** The pages of a card's history by their cursor. */
+  history: Record<string, object> = {};
   /** The most the store holds on a card, below what the page counted. */
   holdsAtMost = Infinity;
   /** Answered to the next call with this ending instead of carrying it out; 0 loses the answer. The last does what the store did. */
@@ -63,6 +65,7 @@ class Shop {
     if (url === '/store/delivery-methods') return json([{ key: 'courier', names: { en: 'Courier' }, price: 1500, currency: 'EUR', estimated_days: 2 }]);
     if (url === '/store/payment-providers') return json([{ provider: 'stripe', methods: [{ method: 'card' }, { method: 'blik', currency: 'EUR', min_total: 2000 }] }]);
     if (url === '/giftcards/mine' && method === 'GET') return typeof this.cards === 'number' ? refuse(this.cards) : json({ cards: this.cards });
+    if (url.startsWith('/giftcards/') && url.endsWith('/history')) return json(this.history[body.cursor as string] ?? { items: [], next_cursor: '' });
     if (url === '/giftcards/mine') {
       const card = this.codes[body.code as string];
       if (!card) return refuse(400, 'no_such_code: no card has this code');
@@ -318,21 +321,24 @@ describe("the order's page", () => {
     ['putting it on', 0, /^We do not know whether the card was changed/],
     ['putting it on', 503, /^We got no answer about the card/],
     ['taking it off', 0, /^We do not know whether the card was changed/],
-    ['taking it off', 503, /^We got no answer about the card/],
+    ['taking it off', 409, /^The card was not changed: the payment provider did not say/],
   ] as const)('says so and shows the order as it is when %s answers %s', async (what, status, words) => {
     const puts = what === 'putting it on';
     order('pending', puts ? undefined : on(1000));
     // A lost answer hides a change that was made, the store's own 503 one that is under way.
+    // A take-off the provider gave no answer for leaves the card on.
     const done = () => {
+      if (status === 409) return;
       if (status) shop.order!.card = { card_id: '1', number: 'GC-1', state: puts ? 'adding' : 'removing', left_to_pay: TOTAL };
       else if (puts) shop.hold('1');
       else delete shop.order!.card;
     };
-    shop.refusals = { [puts ? '/gift-card' : '/gift-card/remove']: [status, 'gift_card_no_answer: words', done] };
+    shop.refusals = { [puts ? '/gift-card' : '/gift-card/remove']: [status, status === 409 ? 'session_no_answer: words' : 'gift_card_no_answer: words', done] };
     if (puts) await pick(/GC-1/);
     await press(puts ? 'Use this card' : 'Take the card off');
     expect(await says(words)).toBeTruthy();
-    if (status) await waitFor(() => expect(main().queryByRole('button', { name: 'Pay again' })).toBeNull());
+    if (status === 409) expect(await button('Pay again')).toBeTruthy();
+    else if (status) await waitFor(() => expect(main().queryByRole('button', { name: 'Pay again' })).toBeNull());
     else if (puts) expect(await says('From the card GC-1: €10.00. Left to pay: €15.00.')).toBeTruthy();
     else expect(await main().findByRole('radio', { name: /BLIK/ })).toBeTruthy();
   });
@@ -375,5 +381,94 @@ describe("the order's page", () => {
     order('paid', on(1000), { refunded_in_parts: 1700 });
     expect(await says('Refunded from this order: €17.00')).toBeTruthy();
     expect(main().queryByText(/^To the gift card/)).toBeNull();
+  });
+});
+
+describe("the account's page", () => {
+  const page = () => open('/account/gift-cards');
+  const menu = () => screen.queryByRole('link', { name: 'Gift cards' });
+  const move = (id: string, kind: string, amount: number, order_id?: string) => ({ id, at: '2026-12-20T10:00:00Z', kind, amount, ...(order_id && { order_id }) });
+
+  it('shows the cards with what is left and held, and their history page by page', async () => {
+    shop.cards = [gift('1', 1000, { held: 500 }), gift('2', 0), gift('3', 0, { state: 'closed' })];
+    shop.history = {
+      '': { items: [move('9', 'paid', -500, 'o1'), move('8', 'something_new', 100)], next_cursor: '8' },
+      '8': { items: [move('1', 'loaded', 5000)], next_cursor: '' },
+    };
+    page();
+    expect(await says('€10.00 left, the card was made with €50.00')).toBeTruthy();
+    expect(main().getByText('€5.00 is held for orders that are not paid yet.')).toBeTruthy();
+    expect(main().getByText('Spent')).toBeTruthy();
+    expect(main().getByText('This card is closed for good.')).toBeTruthy();
+    expect(menu()).toBeTruthy();
+    fireEvent.click(main().getAllByRole('button', { name: 'Show history' })[0]!);
+    expect(await says('For an order')).toBeTruthy();
+    expect(main().getByText('Change of the balance')).toBeTruthy();
+    expect(main().getByText('−€5.00')).toBeTruthy();
+    expect(main().getByRole('link', { name: /See the order/ }).getAttribute('href')).toBe('/orders/o1');
+    await press('Show more');
+    expect(await says('The value of the card')).toBeTruthy();
+    expect(shop.made('/giftcards/1/history').map(({ cursor }) => cursor)).toEqual(['', '8']);
+  });
+
+  it('adds a card by a code typed by hand and keeps the code nowhere', async () => {
+    shop.cards = [];
+    shop.codes = { 'GOOD-CODE': gift('3', 700) };
+    const router = open('/account/gift-cards?code=GOOD-CODE');
+    const field = await main().findByLabelText<HTMLInputElement>('Code of a gift card');
+    expect(field.value).toBe('');
+    expect(main().getByText('You have no gift cards yet.')).toBeTruthy();
+    fireEvent.change(field, { target: { value: 'BAD-CODE' } });
+    await press('Add the card');
+    expect(await says('This code opens no card. Check it and type it again.')).toBeTruthy();
+    fireEvent.change(field, { target: { value: 'GOOD-CODE' } });
+    await press('Add the card');
+    expect(await says('The card GC-3 is on your account.')).toBeTruthy();
+    expect(main().getByText('€7.00 left, the card was made with €50.00')).toBeTruthy();
+    expect(field.value).toBe('');
+    expect(shop.made('/giftcards/mine')).toEqual([{ code: 'BAD-CODE' }, { code: 'GOOD-CODE' }]);
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }, router.state.location.state])).not.toContain('CODE');
+    expect(shop.calls.filter(({ route }) => route.includes('-CODE'))).toHaveLength(0);
+  });
+
+  it.each([
+    ['switched off', null, 'Gift cards cannot be used now'],
+    ['away', 503, 'We could not read your gift cards'],
+  ])('has no menu entry and never says there are no cards while they are %s', async (_, answer, words) => {
+    shop.cards = answer;
+    page();
+    expect(await says(words)).toBeTruthy();
+    expect(menu()).toBeNull();
+    expect(main().queryByText('You have no gift cards yet.')).toBeNull();
+    if (answer === null) return;
+    shop.cards = [gift('1', 1000)];
+    await press('Try again');
+    expect(await says('€10.00 left, the card was made with €50.00')).toBeTruthy();
+  });
+
+  it('asks a guest for an account instead of a code', async () => {
+    shop.guest = true;
+    shop.cards = [];
+    page();
+    expect(await says('To add a gift card you need an account.')).toBeTruthy();
+    expect(main().queryByLabelText('Code of a gift card')).toBeNull();
+  });
+
+  it.each([
+    ['what is left and held on open cards', [gift('1', 1000, { held: 500 }), gift('2', 250, { state: 'blocked' }), gift('3', 0, { state: 'closed' })], /^You have €17\.50 on your gift cards\./],
+    ['that they could not be checked', 503, /^We could not check your gift cards\./],
+  ])('warns before the account is deleted: %s', async (_, cards, words) => {
+    shop.cards = cards;
+    open('/account/delete');
+    expect(await says(words)).toBeTruthy();
+  });
+
+  it.each([404, null, []])('adds nothing about gift cards to the deletion when they answer %j', async (cards) => {
+    shop.cards = cards as Shop['cards'];
+    open('/account/delete');
+    await button('Delete my account');
+    await waitFor(() => expect(shop.calls.some(({ route }) => route === 'GET /giftcards/mine')).toBe(true));
+    await act(async () => {});
+    expect(main().queryByText(/gift cards/)).toBeNull();
   });
 });

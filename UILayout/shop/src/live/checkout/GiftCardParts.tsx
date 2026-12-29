@@ -3,10 +3,10 @@ import { useId, useState } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Radio } from '@kovan/ds/components/Choice';
 import { Banner } from '@kovan/ds/components/Feedback';
-import { Input } from '@kovan/ds/components/Field';
 import { useI18n, useText } from '../../i18n/core';
 import { usable } from '../giftCards';
 import type { GiftCard, MyCards } from '../giftCards';
+import { AddCardForm } from '../giftCardForm';
 import type { LiveOrder } from '../orders';
 import { giftCardText } from './giftCardText';
 
@@ -33,9 +33,6 @@ export function GiftCardPicker({ mine: { cards, add }, currency, picked, onPick,
   const t = useText(giftCardText);
   const { moneyIn } = useI18n();
   const name = useId();
-  const [code, setCode] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [told, setTold] = useState<GiftCard | string>();
   if (guest) return <p className="type-small text-muted">{t.needsAccount}</p>;
 
   const why = (card: GiftCard) => {
@@ -44,17 +41,6 @@ export function GiftCardPicker({ mine: { cards, add }, currency, picked, onPick,
     if (card.state === 'unknown') return t.unusable;
     return card.currency === currency ? t.empty : t.otherCurrency;
   };
-  async function send() {
-    if (adding || code.trim() === '') return;
-    setAdding(true);
-    setTold(undefined);
-    const answer = await add(code.trim());
-    setAdding(false);
-    setTold(answer);
-    if (typeof answer === 'string') return;
-    setCode('');
-    if (usable(answer, currency)) onPick(answer.id);
-  }
   return (
     <>
       <p className="type-small text-muted">{t.lead}</p>
@@ -67,22 +53,7 @@ export function GiftCardPicker({ mine: { cards, add }, currency, picked, onPick,
           ))}
         </fieldset>
       )}
-      <form
-        noValidate
-        className="flex items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
-      >
-        <Input className="flex-1" label={t.code} autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={256} value={code} error={typeof told === 'string' ? (t.codeRefused[told] ?? t.codeFailed) : undefined} onChange={(event) => setCode(event.target.value)} />
-        <Button type="submit" variant="secondary" loading={adding} disabled={busy}>
-          {t.add}
-        </Button>
-      </form>
-      <p role="status" className="type-small text-muted">
-        {typeof told === 'object' && t.added(told.number)}
-      </p>
+      <AddCardForm add={add} busy={busy} onAdded={(card) => usable(card, currency) && onPick(card.id)} />
     </>
   );
 }

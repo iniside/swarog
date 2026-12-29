@@ -1,9 +1,14 @@
 /** The gift cards of the customer (`api/giftcards`: `Card`). A card is a means of payment, not a discount. */
 import { useCallback, useState } from 'react';
 import { useAsync } from '../lib/useAsync';
-import { Refused, send } from './account/api';
+import { isAbsent, Refused, send } from './account/api';
 import { amount } from './orders';
-import { refusalWord } from './quote';
+import { fields, refusalWord } from './quote';
+import type { Page } from './useOrderPages';
+
+export const GIFT_CARDS_PAGE = '/account/gift-cards';
+const PAGE_ROWS = 20;
+const KINDS = ['loaded', 'paid', 'released', 'returned', 'correction', 'removed'] as const;
 
 const STATES = ['active', 'blocked', 'closed'] as const;
 
@@ -12,16 +17,20 @@ export interface GiftCard {
   /** What people call it by; it opens nothing. */
   number: string;
   currency: string;
-  /** What is left to pay with now, in minor units. */
+  /** What is left to pay with now, in minor units, without `held`. */
   balance: number;
+  /** The value the card was made with. */
+  value: number;
+  /** What orders that are not paid yet hold. */
+  held: number;
   /** `unknown` is a state this page does not know: it pays for nothing. */
   state: (typeof STATES)[number] | 'unknown';
 }
 
 function toCard(value: unknown): GiftCard {
-  const { id, number, currency, balance, state } = (value ?? {}) as Record<string, unknown>;
-  if (typeof id !== 'string' || typeof number !== 'string' || typeof currency !== 'string' || amount(balance) === undefined) throw new Refused(0);
-  return { id, number, currency, balance: balance as number, state: STATES.find((name) => name === state) ?? 'unknown' };
+  const { id, number, currency, balance, value: made, held, state } = fields(value);
+  if (typeof id !== 'string' || typeof number !== 'string' || typeof currency !== 'string' || [balance, made, held].some((one) => amount(one) === undefined)) throw new Refused(0);
+  return { id, number, currency, balance: balance as number, value: made as number, held: held as number, state: STATES.find((name) => name === state) ?? 'unknown' };
 }
 
 /** Null while gift cards are switched off. */
@@ -37,12 +46,39 @@ export async function addCard(code: string, as: string): Promise<GiftCard> {
   return toCard(((await send('POST', '/giftcards/mine', { code }, as)) as { card?: unknown } | undefined)?.card);
 }
 
+export interface CardMovement {
+  id: string;
+  at: string;
+  /** `other` is a kind this page does not know. */
+  kind: (typeof KINDS)[number] | 'other';
+  /** Below zero when the balance went down. */
+  amount: number;
+  order_id?: string;
+}
+
+function toMovement(value: unknown): CardMovement {
+  const { id, at, kind, amount: change, order_id: order } = fields(value);
+  if (typeof id !== 'string' || id === '' || typeof at !== 'string' || Number.isNaN(Date.parse(at)) || !Number.isSafeInteger(change)) throw new Refused(0);
+  return { id, at, kind: KINDS.find((name) => name === kind) ?? 'other', amount: change as number, ...(typeof order === 'string' && order !== '' && { order_id: order }) };
+}
+
+/** One page of what came to a card and went from it, newest first. */
+export async function readCardHistory(cardId: string, cursor: string, as: string): Promise<Page<CardMovement>> {
+  const { items, next_cursor: next } = fields(await send('POST', `/giftcards/${encodeURIComponent(cardId)}/history`, { cursor, limit: PAGE_ROWS }, as));
+  if (!Array.isArray(items) || typeof next !== 'string') throw new Refused(0);
+  return { orders: items.map(toMovement), next };
+}
+
 /** Whether something of an order in `currency` can be paid with the card. */
 export const usable = (card: GiftCard, currency: string) => card.state === 'active' && card.currency === currency && card.balance > 0;
 
 export interface MyCards {
   /** Null while they are not known or not to be told about: no answer never reads as "no cards". */
   cards: GiftCard[] | null;
+  /** The read is under way, got no answer, or this server or its key does not have the call. None of them: `cards` null is switched off. */
+  loading: boolean;
+  failed: boolean;
+  absent: boolean;
   /** Answers the card, or the store's word for why there is none ('' without one). */
   add: (code: string) => Promise<GiftCard | string>;
   reload: () => void;
@@ -66,5 +102,13 @@ export function useMyCards(userId: string, ask: boolean): MyCards {
   );
   const mine = added.of === userId ? added.cards : [];
   const known = ask && read.status === 'ready' ? read.data : null;
-  return { cards: known && [...mine.filter((card) => !known.some(({ id }) => id === card.id)), ...known], add, reload };
+  const absent = read.status === 'error' && isAbsent(read.error);
+  return {
+    cards: known && [...mine.filter((card) => !known.some(({ id }) => id === card.id)), ...known],
+    loading: read.status === 'loading',
+    failed: read.status === 'error' && !absent,
+    absent,
+    add,
+    reload,
+  };
 }

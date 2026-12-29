@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Button } from '@kovan/ds/components/Button';
 import { Checkbox } from '@kovan/ds/components/Choice';
 import { Banner } from '@kovan/ds/components/Feedback';
-import { useText } from '../../i18n/core';
+import { useI18n, useText } from '../../i18n/core';
+import { useMyCards } from '../giftCards';
 import { beginDelete, deleteAccount } from './me';
 import { pagesText, refusalBody } from './pagesText';
 import { securityText } from './securityText';
+import { useAccount } from './session';
 import type { Deletion } from './session';
 import { useMe } from './useMe';
 
@@ -13,6 +15,14 @@ export function DeletePage() {
   const text = useText(securityText);
   const shared = useText(pagesText);
   const me = useMe();
+  const { moneyIn } = useI18n();
+  const { userId } = useAccount();
+  const { cards, failed: cardsUnread } = useMyCards(userId, true);
+  // What orders not yet paid hold is lost too: it can only come back to a closed card.
+  const onCards = new Map<string, number>();
+  for (const { state, currency, balance, held } of cards ?? []) {
+    if (state !== 'closed' && balance + held > 0) onCards.set(currency, (onCards.get(currency) ?? 0) + balance + held);
+  }
   // The server's ticket stands for the first step; `sure` is the second.
   const [ticket, setTicket] = useState('');
   const [sure, setSure] = useState(false);
@@ -79,6 +89,8 @@ export function DeletePage() {
             <li key={point}>{point}</li>
           ))}
         </ul>
+        {onCards.size > 0 && <p className="font-semibold">{text.giftCardsLost([...onCards].map(([currency, sum]) => moneyIn(sum, currency)).join(', '))}</p>}
+        {cardsUnread && <p>{text.giftCardsUnknown}</p>}
         {me.status === 'ready' && me.data.guest && <p>{text.guestDeletion}</p>}
       </div>
       {ticket ? (

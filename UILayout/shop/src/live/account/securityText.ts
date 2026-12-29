@@ -57,6 +57,9 @@ const en = {
   unknownTitle: 'We do not know whether your account was deleted',
   unknownBody: 'We got no answer and could not check your session. Reload the page in a moment: if signing in no longer works, your account is deleted.',
 
+  giftCardsLost: (amount: string) => `You have ${amount} on your gift cards. Deleting the account closes them, and this money is lost.`,
+  giftCardsUnknown: 'We could not check your gift cards. Money left on them is lost when the account is deleted.',
+
   goodbyeTitle: 'Your account is deleted',
   goodbyeBody: 'Your profile and saved addresses are gone. Thank you for the time you spent with us.',
   unsureTitle: 'You are signed out',
@@ -122,6 +125,9 @@ const pl: typeof en = {
   startFailed: 'Nie udało się rozpocząć usuwania',
   unknownTitle: 'Nie wiemy, czy konto zostało usunięte',
   unknownBody: 'Nie dostaliśmy odpowiedzi i nie udało się sprawdzić sesji. Odśwież stronę za chwilę: jeśli nie da się już zalogować, konto zostało usunięte.',
+
+  giftCardsLost: (amount: string) => `Na twoich kartach podarunkowych jest ${amount}. Usunięcie konta je zamknie i te pieniądze przepadną.`,
+  giftCardsUnknown: 'Nie udało się sprawdzić twoich kart podarunkowych. Pieniądze, które na nich zostały, przepadną wraz z usunięciem konta.',
 
   goodbyeTitle: 'Konto zostało usunięte',
   goodbyeBody: 'Profil i zapisane adresy zostały usunięte. Dziękujemy za wspólny czas.',

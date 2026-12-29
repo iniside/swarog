@@ -167,7 +167,7 @@ store.askCompanyApproval,store.myCompanyApprovals,store.myCompanyApproval,\
 store.reviseCompanyApproval,store.withdrawCompanyApproval,\
 store.companyApprovals,store.waitingCompanyApprovals,store.companyApproval,store.decideCompanyApproval,\
 store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.cancelOrder,\
-store.putCardOnOrder,store.takeCardOffOrder,store.payOrderWithCard,giftcards.myCards,giftcards.addCard,\
+store.putCardOnOrder,store.takeCardOffOrder,store.payOrderWithCard,giftcards.myCards,giftcards.addCard,giftcards.cardHistory,\
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
 accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\
 payments.providerStatus,payments.savingConsent,payments.startSaving,payments.saving,\
