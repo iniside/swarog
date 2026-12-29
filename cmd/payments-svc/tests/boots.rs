@@ -15,8 +15,8 @@ use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
 use paymentsapi::{
-    ChargeAnswer, ChargeState, Charges, HeldMethodState, Methods, NewCharge, ProviderStatus, Providers, SavedMethods,
-    SavingState, GUEST_ACCOUNT,
+    CancelAnswer, ChargeAnswer, ChargeState, Charges, HeldMethodState, Methods, NewCharge, ProviderStatus, Providers,
+    SavedMethods, SavingState, GUEST_ACCOUNT,
 };
 
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
@@ -211,6 +211,7 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
             a_method_is_removed(caller, method, &pool).await;
             delete_account(&pool, BOB).await;
             wait_marked(&pool, &[ANN, BOB], &svc).await;
+            // Her charge waits for her, and her customer goes only when it is cancelled.
             delete_account(&pool, CAT).await;
             wait_for(&pool, "SELECT state = 'removed' FROM payments.customers").await;
         }
@@ -296,10 +297,9 @@ async fn enter_a_secret(caller: Arc<dyn Caller>, stored: bool) {
 /// process that keeps the method tells of it.
 async fn a_method_is_saved(caller: Arc<dyn Caller>, pool: &sqlx::PgPool, http_port: u16) -> String {
     let portal = controlplanerpc::control_plane_rpc::Client::new(caller.clone());
-    let manifest = portal.manifests().await.unwrap().remove(0);
     let listed = InvokeCall {
         module: "payments".into(),
-        action: manifest.actions.last().unwrap().id.clone(),
+        action: "set-return-origins".into(),
         entity: None,
         input: [("origins".to_string(), "https://shop.test".to_string())].into(),
         expected_revision: Some(0),
@@ -347,16 +347,16 @@ async fn a_method_is_saved(caller: Arc<dyn Caller>, pool: &sqlx::PgPool, http_po
 }
 
 /// Another module's process charges the method over the edge: the job of this one takes it to its end, tells it, and
-/// the webhook of the payment is known as its own.
+/// the webhook of the payment is known as its own. A second one needs the person and is left so.
 async fn a_method_is_charged(ctx: &Context, method: String, pool: &sqlx::PgPool, svc: &SvcProcess) {
     let charges = ctx
         .registry()
         .try_require::<dyn Charges>(paymentsapi::charges_rpc::REGISTRY_KEY)
         .expect("remote_factories provides the charges");
-    let charge = |user: &str| {
+    let ask = |user: &str, key: &str| {
         charges.charge(NewCharge {
             caller: "store".into(),
-            key: "order-1".into(),
+            key: key.into(),
             user_id: user.into(),
             method_id: method.clone(),
             amount: 1299,
@@ -364,6 +364,9 @@ async fn a_method_is_charged(ctx: &Context, method: String, pool: &sqlx::PgPool,
             statement: "SHOP order 1".into(),
         })
     };
+    let charge = |user: &str| ask(user, "order-1");
+    let cancel = |key: &str| charges.cancel_charge("store".into(), key.into());
+    assert_eq!(cancel("order-1").await.unwrap(), CancelAnswer::NoSuchCharge);
     assert_eq!(charge(BOB).await.unwrap(), ChargeAnswer::NoSuchMethod);
     assert_eq!(
         charges.charge_by_key("store".into(), "order-1".into()).await.unwrap(),
@@ -386,6 +389,7 @@ async fn a_method_is_charged(ctx: &Context, method: String, pool: &sqlx::PgPool,
     };
     assert_eq!(paid.state, ChargeState::Succeeded);
     assert_eq!(charge(CAT).await.unwrap(), ChargeAnswer::Charge(paid.clone()));
+    assert_eq!(cancel("order-1").await.unwrap(), CancelAnswer::Ended(paid.clone()));
     let told: String = sqlx::query_scalar(
         "SELECT payload->>'charge_id' FROM asyncevents.events WHERE topic = 'payments.charge_changed'",
     )
@@ -408,6 +412,16 @@ async fn a_method_is_charged(ctx: &Context, method: String, pool: &sqlx::PgPool,
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    sqlx::query("UPDATE payments.fake_methods SET card = 'needs_customer'")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(matches!(ask(CAT, "order-2").await.unwrap(), ChargeAnswer::Charge(_)));
+    wait_for(
+        pool,
+        "SELECT state = 'needs_customer' FROM payments.charges WHERE key = 'order-2'",
+    )
+    .await;
     wait_taken(pool, svc).await;
 }
 

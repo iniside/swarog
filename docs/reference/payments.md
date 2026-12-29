@@ -8,7 +8,7 @@ here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
 armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
 on the page of the provider, see it and remove it, and another module charges it without the person. Two providers are
-known, the pretended one and Stripe, which only saves and removes cards yet. A charge can be neither cancelled nor refunded yet.
+known, the pretended one and Stripe, which only saves and removes cards yet. A charge can be cancelled and not refunded yet.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -182,9 +182,14 @@ and then seven times more within about 80 s, and again on a button, a reload or 
 A method the person or the account takes out of use is `removing` until the provider has removed it too, then `removed`; the row
 stays. The job of `modules/payments/src/removals.rs` asks every 5 s for what is due. Only the provider's yes ends a removal,
 also for what is gone there already; after any other answer the same is asked for again, first after a minute, then in
-doubling steps up to 6 hours, without an end. `payments.removal_tries` has the tries and the last error. While
+doubling steps up to 6 hours, without an end. `payments.removal_tries` has the tries and the last error, and **Economy → Charges → Open removals** shows them. While
 one is open, the provider's key cannot be replaced by one of another account. One that starts under an account replaced before
-waits until a key of it is entered again; no page shows that yet, only the log.
+waits until a key of it is entered again.
+
+**Giving up** (`modules/payments/src/given_up.rs`). When the provider can never answer, as its account is closed, an admin gives the removal up there with a reason, also with
+no provider armed. It counts as `removed` everywhere and the provider is not asked any more, so **the card or the customer may remain
+there**. `payments.given_up_removals` keeps the provider's reference, who gave up, when and why. A customer comes after its methods,
+charges and open pages. A start of a saving that never had an answer is listed as a lost customer, by the id of the saving: it may have left one.
 
 **A deleted account** (`user.deleted`, in a subscription of its own beside the one of the mark) starts no saving. Its consents
 name nobody any more, its methods have no label and are removed, and a card whose saving completes later is removed too,
@@ -202,8 +207,9 @@ to it.
 |---|---|
 | `payments.charge` with `caller`, `key`, `user_id`, `method_id`, `amount` (minor units), `currency`, `statement` (at most 22 characters of ASCII) | `charge`: the charge under the key, made now or before; or `other_contents`, `no_such_method` (also a removed one or another person's), `method_expired`, `account_deleted`, and then nothing is kept. 503 while the provider of the method is not armed |
 | `payments.chargeByKey` with `caller`, `key` | the charge, or none. It never makes one |
+| `payments.cancelCharge` with `caller`, `key` | `ended`: it is certain, and the charge's `state` tells how it ended, `succeeded` included; `asked`: the provider has to confirm it, and the charge can still end in any way; or `no_such_charge`. An older process gives a 404, which is no answer |
 
-- **Once per key.** `(caller, key)` names everything; both calls can be repeated. An error is never an answer.
+- **Once per key.** `(caller, key)` names everything; every call can be repeated. An error is never an answer.
 - **It does not wait for the provider.** A new charge is `waiting`; the job takes it on at once and the event
   `payments.charge_changed` tells each end once. Ends: `succeeded`, `declined` with a reason (`no_funds`, `expired`, `refused`),
   `cancelled`, `not_made`. They never change.
@@ -213,12 +219,32 @@ to it.
   three days is `not_made` too.
 - **Declined** is told when the provider has confirmed that the payment is cancelled, as it could be paid until then.
 - **The turn.** One charge per method is on its way at a time; a second one waits.
-- **The operator's.** Such a charge stays `waiting` with a word in `attention`, holds no turn and is looked up every six hours: `needs_customer`,
-  `unanswered` (no answer in 23 hours, or the method was removed meanwhile), `other_payment` (another amount under our mark), `too_long` (undecided for three
-  days). No page shows them yet: `SELECT * FROM payments.charges WHERE attention IS NOT NULL`.
-- **A removed method or a deleted account**: a charge that was never sent ends as `cancelled`; one without an answer is not
-  sent again.
-- **A webhook** has its charge looked up at once. One that tells of a payment after another end waits among the facts.
+- **The customer is needed.** The state is `needs_customer`, told once, and no turn is held. The caller gets no address to send the person to: it
+  cancels the charge, waits until that is certain and lets the person pay in a checkout. If the person goes on at the bank all the same,
+  the charge ends as `succeeded`. The card 0003 of the pretended provider does this.
+- **Cancelling.** What was never sent, or surely made no payment, ends as `cancelled` within the call. For the rest nothing is sent any
+  more and the job asks the provider, again in growing steps until it confirms. When a request had no answer and no payment
+  is found, nothing is certain: it becomes the operator's (`unanswered`).
+- **Late.** A payment that comes after another end leaves the end, sets `paid_late` and `payment_ref`, and is told once as
+  `succeeded_late`: the caller gives the money back. A second payment beside it, or one of another amount, stays on the page of the charges
+  until something can give it back.
+- **The operator's.** Such a charge stays open with a word in `attention`, holds no turn and is looked up every six hours:
+  `unanswered` (no answer in 23 hours, or the method was removed or the charge cancelled meanwhile), `other_payment` (another amount under our mark), `too_long` (open for three
+  days). The log has one warning when the word is set.
+- **A removed method**: a charge that was never sent ends as `cancelled`; one without an answer is not sent again. **A deleted
+  account**: what was never sent and what needs the person is cancelled, the latter at the provider (a subscription of its own); what is
+  on its way ends by the provider's answer.
+- **A webhook** has its charge looked up at once. One that tells of a paid payment is not done before the charge has ended, so it is the trace of the
+  money while no lookup is answered. When it is the payment that was asked for, the charge is looked up by it and **no end but
+  `succeeded` is possible**, whoever asks for one (`payments.told_paid`, under the lock of the charge's row). One that is received after the end is late.
+
+**The page Economy → Charges** (`modules/payments/src/admin_charges.rs`) lists the charges with attention first, then those paid
+late, then the newest, 100 at most, each with what is known. An admin can have one looked up again, cancel it, or end it by hand as
+`not_made` with a reason. Ending is offered when the charge has attention and no request can be on its way: a day after the first one or
+an hour after the cancellation was asked for. The provider is asked once more: a payment it holds for the charge ends it instead, and only after a day it
+may be ended while the provider does not answer. It is refused when a webhook told that the charge was paid. A payment of another amount under its
+mark is shown with the charge, before and after the end. Cancelling and ending do nothing when the charge changed since the page was
+drawn.
 
 ## Webhooks
 
@@ -242,7 +268,7 @@ method or a customer are always kept; the label of a card goes from the fact onc
 **Facts.** What an event told is kept in `payments.webhook_facts` once per event, with its account and mode, for 90 days
 (`modules/payments/src/facts.rs`). A job gives each fact to `Taking::take_on`, the one place where a part of the module
 takes it; its effect and the end of the fact are committed together. A fact nobody takes is given again after a pause that
-doubles from 1 s to an hour, `waits_for` says why, and after 90 days it is deleted with a line in the log. Savings and charges take theirs; those of a removed method take it out of use; those of refunds and disputes wait. A fact
+doubles from 1 s to an hour, also one whose charge is open, `waits_for` says why, and after 90 days it is deleted with a line in the log. Savings and charges take theirs; those of a removed method take it out of use; those of refunds and disputes wait. A fact
 tells the state at the time of its event; where it disagrees with what is kept, a lookup at the provider decides, made by
 the job of the thing it speaks of.
 
@@ -262,6 +288,6 @@ admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `charges` (`modules/payments/src/charges_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

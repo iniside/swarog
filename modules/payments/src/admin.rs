@@ -16,10 +16,14 @@ use sealing::Kek;
 use serde_json::json;
 
 use crate::border::ProviderAccount;
+use crate::charges::Charging;
 use crate::registry::{internal, Kind, NoAccount, Registry};
 use crate::secrets::{load_secrets, save_secrets, Saved, SealedSet, StoredSecrets, Unopened};
 use crate::settings::{load_setting, return_origins, save_setting};
 use crate::SECRETS_KEK_ENV;
+
+#[path = "admin_charges.rs"]
+pub(crate) mod charges_page;
 
 const MODULE: &str = "payments";
 const SECTION: &str = "economy";
@@ -50,6 +54,7 @@ pub(crate) const OTHER_ACCOUNT_NOTE: &str =
 
 pub(crate) struct PaymentsAdmin {
     registry: Arc<Registry>,
+    charging: Arc<Charging>,
 }
 
 pub(crate) fn secrets_panel(provider: &str) -> String {
@@ -132,8 +137,8 @@ fn banner(tone: Tone, text: String) -> Option<Banner> {
 }
 
 impl PaymentsAdmin {
-    pub(crate) fn new(registry: Arc<Registry>) -> PaymentsAdmin {
-        PaymentsAdmin { registry }
+    pub(crate) fn new(registry: Arc<Registry>, charging: Arc<Charging>) -> PaymentsAdmin {
+        PaymentsAdmin { registry, charging }
     }
 
     fn kek(&self) -> Result<&Kek, Error> {
@@ -476,30 +481,40 @@ impl PaymentsAdmin {
         let order = contributions.len() as i32;
         contributions.push(contribution(RETURNS.to_owned(), order, "Return addresses".to_owned()));
         actions.push(action(SET_RETURNS.to_owned(), RETURNS.to_owned()));
+        let layout = Layout::Stack(contributions.iter().map(|c| c.id.clone()).collect());
+        contributions.extend(charges_page::contributions());
+        actions.extend(charges_page::actions());
         Manifest {
             module: MODULE.to_owned(),
             sections: Vec::new(),
-            entries: vec![NavEntry {
-                section: SECTION.to_owned(),
-                id: PAGE.to_owned(),
-                label: TITLE.to_owned(),
-                icon: "coins".to_owned(),
-                order: 50,
-                page: PAGE.to_owned(),
-                counter: None,
-            }],
-            pages: vec![PageDecl {
-                id: PAGE.to_owned(),
-                title: TITLE.to_owned(),
-                subtitle: "Where payment methods are saved and charged without the customer. A module with a checkout \
+            entries: vec![
+                charges_page::entry(),
+                NavEntry {
+                    section: SECTION.to_owned(),
+                    id: PAGE.to_owned(),
+                    label: TITLE.to_owned(),
+                    icon: "coins".to_owned(),
+                    order: 50,
+                    page: PAGE.to_owned(),
+                    counter: None,
+                },
+            ],
+            pages: vec![
+                charges_page::page(),
+                PageDecl {
+                    id: PAGE.to_owned(),
+                    title: TITLE.to_owned(),
+                    subtitle:
+                        "Where payment methods are saved and charged without the customer. A module with a checkout \
                            of its own, as the shop has, keeps its own providers and secrets, so a key both use is \
                            entered in both places."
-                    .to_owned(),
-                head_actions: Vec::new(),
-                tiles: Vec::new(),
-                layout: Layout::Stack(contributions.iter().map(|c| c.id.clone()).collect()),
-                params: Vec::new(),
-            }],
+                            .to_owned(),
+                    head_actions: Vec::new(),
+                    tiles: Vec::new(),
+                    layout,
+                    params: Vec::new(),
+                },
+            ],
             entity_kinds: Vec::new(),
             contributions,
             actions,
@@ -521,6 +536,9 @@ impl Provider for PaymentsAdmin {
         }
         if req.contribution == RETURNS {
             return self.returns_panel().await;
+        }
+        if let Some(body) = self.charges_panel(&req).await? {
+            return Ok(body);
         }
         let kinds = &self.registry.kinds;
         match kinds.iter().find(|k| secrets_panel(k.name()) == req.contribution) {
@@ -548,6 +566,9 @@ impl Provider for PaymentsAdmin {
         }
         if req.action == SET_RETURNS {
             return self.set_returns(&req).await;
+        }
+        if let Some(outcome) = self.charges_action(&req).await? {
+            return Ok(outcome);
         }
         let kinds = &self.registry.kinds;
         match kinds.iter().find(|k| set_secrets(k.name()) == req.action) {

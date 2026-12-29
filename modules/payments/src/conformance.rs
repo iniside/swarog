@@ -123,7 +123,8 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
         .expect("current-thread runtime");
     let admin = {
         let _guard = rt.enter();
-        PaymentsAdmin::new(dead_registry())
+        let charging = Charging::new(dead_registry(), Arc::new(bus::Bus::new()));
+        PaymentsAdmin::new(dead_registry(), Arc::new(charging))
     };
     let call = InvokeCall {
         module: "payments".into(),

@@ -133,6 +133,8 @@ pub(crate) struct KeptFact {
 pub(crate) enum Taken {
     /// It has had its effect or can have none; it is not given again.
     Done,
+    /// What it did stays, and it is given again as after `NotYet`: the thing it speaks of has not come to its end.
+    Until(String),
     /// What it speaks of is not here yet, in words for the operator. It is given again after a growing pause, at most
     /// an hour, until it is 90 days old.
     NotYet(String),
@@ -166,7 +168,7 @@ impl TakeFact for Taking {
             WebhookFact::Saving { saving_ref } => {
                 savings::saving_moved(conn, &kept.provider, &kept.account, saving_ref).await
             }
-            WebhookFact::Charge(held) => charges::told(conn, &kept.provider, &kept.account, held).await,
+            WebhookFact::Charge(held) => charges::told(conn, &self.bus, &kept.provider, &kept.account, held).await,
             WebhookFact::Refund(_) => nothing_keeps("refunds"),
             WebhookFact::Dispute(_) => nothing_keeps("disputes"),
             WebhookFact::MethodRemoved { method_ref } => {
@@ -239,7 +241,7 @@ impl Facts {
                 Err(why) => Err(Error::internal(why)),
             };
             let why = match answer {
-                Ok(Taken::Done) => continue,
+                Ok(Taken::Done | Taken::Until(_)) => continue,
                 Ok(Taken::NotYet(why)) => why,
                 Err(e) => {
                     let (provider, event_id) = (&claimed.provider, &claimed.event_id);
@@ -291,13 +293,18 @@ impl Facts {
     async fn take(&self, claimed: &Claimed, kept: &KeptFact) -> Result<Taken, Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let taken = self.taking.take_on(&mut tx, kept).await?;
-        if taken == Taken::Done {
+        let last = match &taken {
+            Taken::Done => Some(self.fenced(DONE_SQL, claimed)),
+            Taken::Until(why) => Some(
+                self.fenced(WAIT_SQL, claimed)
+                    .bind(pause_secs(claimed.attempts))
+                    .bind(why),
+            ),
+            Taken::NotYet(_) => None,
+        };
+        if let Some(last) = last {
             // Last, for the number of the transaction; without the lease the effect goes back too.
-            let ended = self
-                .fenced(DONE_SQL, claimed)
-                .execute(&mut *tx)
-                .await
-                .map_err(internal)?;
+            let ended = last.execute(&mut *tx).await.map_err(internal)?;
             if ended.rows_affected() == 1 {
                 tx.commit().await.map_err(internal)?;
             }

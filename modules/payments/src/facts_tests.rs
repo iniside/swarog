@@ -124,6 +124,20 @@ impl World {
     }
 }
 
+/// The effect stays, and the fact is given again; without the lease neither.
+#[tokio::test]
+async fn a_fact_that_waits_for_an_end_keeps_its_effect() {
+    let Some(pool) = test_pool().await else { return };
+    for outrun in [false, true] {
+        let w = world(pool.clone(), vec![Ok(Taken::Until("open".into()))], outrun).await;
+        w.keep("e1").await;
+        assert_eq!(w.facts.work_off(10).await.unwrap(), 1);
+        assert_eq!(w.effects().await.len(), usize::from(!outrun));
+        let (done, _, why) = w.state().await;
+        assert_eq!((done, why.as_deref()), (false, (!outrun).then_some("open")));
+    }
+}
+
 const DUE_NOW: &str = "UPDATE payments.webhook_facts SET next_attempt_at = now() WHERE provider = $1";
 
 #[tokio::test]

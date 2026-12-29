@@ -155,7 +155,7 @@ fn no_charges_yet() -> ProviderError {
 
 /// A lookup must not be read as "there is none".
 fn no_lookups_yet() -> ProviderError {
-    ProviderError::NotSent("stripe: this version cannot look payments up yet".to_owned())
+    ProviderError::NotSent("stripe: this version cannot look up or cancel payments yet".to_owned())
 }
 
 /// Whether `url` is a page of Stripe's own a person can be sent to.

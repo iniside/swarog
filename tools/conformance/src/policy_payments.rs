@@ -14,11 +14,11 @@ const SAVING_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid ad
 
 const RETURN_URL_BASIS: &str = "payments::savings refuses an address over paymentsapi::MAX_RETURN_URL_BYTES as the first statement of Savings::start, before accounts and the database are asked. The \"payments return url\" CapCase drives Methods::start_saving ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
-const CHARGE_PERSON_RATIONALE: &str = "the person and the method a trusted caller names: payments.make_charge goes on only when a kept method has this id and this owner, so only ids payments already holds are ever stored; anything else answers NoSuchMethod";
+const CHARGE_PERSON_RATIONALE: &str = "the person and the method a trusted caller names: payments.make_charge_once goes on only when a kept method has this id and this owner, so only ids payments already holds are ever stored; anything else answers NoSuchMethod";
 
 const CHARGE_CURRENCY_RATIONALE: &str = "a fixed shape, not free text: payments::charges::check admits exactly three ASCII capital letters as a part of the first statement of Charging::charge and answers Invalid for anything else";
 
-const CHARGE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound as a parameter of one SELECT, never stored or echoed; a word no charge was made with finds none";
+const CHARGE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound as a parameter of one lookup of the charge that is read or cancelled, never stored or echoed; a word no charge was made with finds none";
 
 const CHARGE_BASIS: &str = "payments::charges::check caps it as the first statement of Charging::charge, before the database is asked. Its CapCase drives Charges::charge ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
@@ -46,6 +46,8 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         basis: RETURN_URL_BASIS,
     };
     vec![
+        wire("payments.cancelCharge", "caller", opaque(CHARGE_LOOKUP_RATIONALE)),
+        wire("payments.cancelCharge", "key", opaque(CHARGE_LOOKUP_RATIONALE)),
         wire(
             "payments.charge",
             "charge.caller",

@@ -20,12 +20,13 @@
 //! - `customers`, `savings`, `methods`, `consents`: saved payment methods, described in `savings_schema`.
 //! - `charges`: what other modules asked to charge, described in `charges_schema`.
 //! - `removal_tries`: how often a provider was asked to remove something, described in `methods_schema`.
+//! - `given_up_removals`: the removals an operator ended without the provider, described in `given_up`.
 //! - `fake_*`: what the pretended provider knows, described in `fake_schema`. Nothing of the module reads them.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
 
-use crate::{charges_schema, facts, fake_schema, methods_schema, savings_schema};
+use crate::{charges_schema, facts, fake_schema, given_up, methods_schema, savings_schema};
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS payments;
@@ -69,5 +70,5 @@ $$;
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     let ddl = facts::with_table(Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL));
     let ddl = methods_schema::with_table(savings_schema::with_tables(ddl));
-    fake_schema::with_tables(charges_schema::with_table(ddl))
+    fake_schema::with_tables(given_up::with_table(charges_schema::with_table(ddl)))
 }

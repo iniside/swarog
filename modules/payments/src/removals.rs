@@ -123,8 +123,8 @@ impl Removals {
                             "payments: the provider refuses to look for a customer that a saving without an answer may have \
                              left there. Give the key the right to search for and delete customers, or find the customer in \
                              the provider's dashboard by the metadata payments_saving, which is the id of the saving, and \
-                             delete it there. Until a search is answered or the saving is 90 days old, the provider's \
-                             account cannot be changed here. This is not logged again"
+                             delete it there. Until a search is answered, the removal is given up on the page \
+                             Charges, or the saving is 90 days old, the provider's account cannot be changed here. This is not logged again"
                         );
                     }
                     (

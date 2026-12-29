@@ -10,6 +10,12 @@ use crate::stripe::{Stripe, API_KEY, WEBHOOK_SECRET};
 
 const A_CHARGE_OF_A: &str = "SELECT 'a charge' WHERE $1 <> '' AND ($2, $3) <> ('a', 'test')";
 
+fn admin(registry: Registry) -> PaymentsAdmin {
+    let registry = Arc::new(registry);
+    let charging = Charging::new(registry.clone(), Arc::new(bus::Bus::new()));
+    PaymentsAdmin::new(registry, Arc::new(charging))
+}
+
 struct Page {
     admin: PaymentsAdmin,
     provider: &'static str,
@@ -19,7 +25,7 @@ impl Page {
     fn new(registry: Registry) -> Page {
         Page {
             provider: registry.kinds[0].name(),
-            admin: PaymentsAdmin::new(Arc::new(registry)),
+            admin: admin(registry),
         }
     }
 

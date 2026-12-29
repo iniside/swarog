@@ -13,6 +13,12 @@ pub(crate) const USER_DELETED_METHODS_SUB: bus::SubscriptionSpec = bus::Subscrip
     start: bus::StartPosition::Genesis,
 };
 
+/// Cancels the charges of the account that were never sent and those that need the person.
+pub(crate) const USER_DELETED_CHARGES_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "payments.user-deleted-charges.v1",
+    start: bus::StartPosition::Genesis,
+};
+
 pub(crate) async fn purge_user(conn: &mut PgConnection, user_id: &str) -> Result<(), bus::Error> {
     sqlx::query("SELECT payments.purge_user($1)")
         .bind(user_id)

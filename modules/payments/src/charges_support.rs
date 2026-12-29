@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use bus::Bus;
 use opsapi::Error;
-use paymentsapi::{Charge, ChargeAnswer, ChargeState as Stands, Charges, NewCharge};
+use paymentsapi::{CancelAnswer, Charge, ChargeAnswer, ChargeState as Stands, Charges, NewCharge};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::Charging;
 use crate::border::*;
+use crate::facts::{self, Facts, Taking};
 use crate::pretended::{Card, Pretended};
 use crate::purge::purge_user;
 use crate::registry::tests::{account, kek, set, KEK_A};
@@ -21,7 +22,7 @@ use crate::secrets::{save_secrets, Saved, SealedSet, OPEN_ELSEWHERE_SQL};
 use crate::test_support::{migrated, unique};
 
 /// What becomes of one request to charge or to cancel, on its way.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Fate {
     RequestLost,
     Refused,
@@ -45,10 +46,13 @@ pub(crate) struct Between {
     pub(crate) sent: Mutex<Vec<ChargeRequest>>,
     pub(crate) fates: Mutex<VecDeque<Fate>>,
     pub(crate) cancel_fates: Mutex<VecDeque<Fate>>,
+    pub(crate) find_fates: Mutex<VecDeque<Fate>>,
     /// Answers no lookup.
     pub(crate) away: AtomicBool,
     /// Holds the answer to a charge until `answer`, and tells `made` before.
     pub(crate) holds: AtomicBool,
+    /// Holds a lookup in the same way before it is answered.
+    pub(crate) holds_find: AtomicBool,
     pub(crate) made: Notify,
     pub(crate) answer: Notify,
 }
@@ -69,8 +73,16 @@ impl PaymentProvider for Between {
         answer
     }
     async fn find_charge(&self, query: &ChargeQuery) -> Result<Option<HeldCharge>, ProviderError> {
+        if self.holds_find.load(Ordering::SeqCst) {
+            self.made.notify_one();
+            self.answer.notified().await;
+        }
         if self.away.load(Ordering::SeqCst) {
             return Err(ProviderError::NotSent("away".into()));
+        }
+        let fate = self.find_fates.lock().unwrap().pop_front();
+        if let Some(fate) = fate {
+            return Err(fate.error());
         }
         self.fake.find_charge(query).await
     }
@@ -162,8 +174,10 @@ pub(crate) async fn world(pool: &PgPool, card: Card) -> World {
         sent: Mutex::default(),
         fates: Mutex::default(),
         cancel_fates: Mutex::default(),
+        find_fates: Mutex::default(),
         away: AtomicBool::new(false),
         holds: AtomicBool::new(false),
+        holds_find: AtomicBool::new(false),
         made: Notify::new(),
         answer: Notify::new(),
     });
@@ -274,7 +288,8 @@ impl World {
     /// provider older too.
     pub(crate) async fn later(&self, hours: i32) {
         let older = "UPDATE payments.charges SET created_at = created_at - make_interval(hours => $2), \
-                            first_sent_at = first_sent_at - make_interval(hours => $2), next_at = now(), \
+                            first_sent_at = first_sent_at - make_interval(hours => $2), \
+                            cancel_asked_at = cancel_asked_at - make_interval(hours => $2), next_at = now(), \
                             leased_until = '-infinity' WHERE user_id = $1";
         let older = sqlx::query(older).bind(&self.user).bind(hours);
         older.execute(&self.pool).await.unwrap();
@@ -299,6 +314,56 @@ impl World {
             .unwrap()
     }
 
+    /// Keeps a webhook of the payment, as it is received.
+    pub(crate) async fn webhook(&self, held: &HeldCharge) {
+        let event = WebhookEvent {
+            event_id: unique(&self.pool).await,
+            fact: WebhookFact::Charge(held.clone()),
+        };
+        let kept = facts::keep(&self.pool, self.name, &account("a", Mode::Test), &event).await;
+        assert!(kept.unwrap());
+    }
+
+    /// Gives every fact that is not done; how many still wait.
+    pub(crate) async fn give_facts(&self) -> i64 {
+        sqlx::query("UPDATE payments.webhook_facts SET next_attempt_at = now() WHERE provider = $1")
+            .bind(self.name)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        let bus = self.charging.bus.clone();
+        let facts = Facts {
+            pool: self.pool.clone(),
+            providers: vec![self.name],
+            taking: Arc::new(Taking { bus }),
+        };
+        facts.work_off(10).await.unwrap();
+        sqlx::query_scalar("SELECT count(*) FROM payments.webhook_facts WHERE provider = $1 AND done_at IS NULL")
+            .bind(self.name)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// Pays the charge at the provider without an answer here.
+    pub(crate) async fn pay_there(&self, charge: &Charge) -> HeldCharge {
+        let (customer_ref, method_ref) =
+            sqlx::query_as("SELECT customer_ref, method_ref FROM payments.charges WHERE id = $1")
+                .bind(&charge.id)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap();
+        let request = ChargeRequest {
+            charge_id: charge.id.clone(),
+            customer_ref,
+            method_ref,
+            amount: charge.amount,
+            currency: charge.currency.clone(),
+            statement: "SHOP 1".into(),
+        };
+        self.provider.fake.charge(&request).await.unwrap()
+    }
+
     /// How often each charge was sent, by the ids of the requests.
     pub(crate) fn sent(&self) -> Vec<String> {
         let sent = self.provider.sent.lock().unwrap();
@@ -312,6 +377,15 @@ impl World {
             .fetch_all(&self.pool)
             .await
             .unwrap()
+    }
+
+    /// Cancels the charge under the key: whether that is certain, and how the charge stands.
+    pub(crate) async fn cancel(&self, key: &str) -> (bool, Stands) {
+        match self.charging.cancel_charge(self.name.into(), key.into()).await.unwrap() {
+            CancelAnswer::Ended(charge) => (true, charge.state),
+            CancelAnswer::Asked(charge) => (false, charge.state),
+            CancelAnswer::NoSuchCharge => panic!("no charge under {key}"),
+        }
     }
 
     /// Takes the first card out of use, as the person does.

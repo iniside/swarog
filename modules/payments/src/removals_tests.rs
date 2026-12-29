@@ -252,13 +252,14 @@ async fn the_customer_of_a_deleted_account_stays_while_a_charge_is_open() {
     let Some(pool) = test_pool().await else { return };
     let w = world(&pool).await;
     let method = w.save().await;
-    let charge: String =
-        sqlx::query_scalar("SELECT payments.make_charge('t', $1, $1, $2, 100, 'PLN', 'SHOP', 1) #>> '{charge,id}'")
-            .bind(&w.user)
-            .bind(&method)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let charge: String = sqlx::query_scalar(
+        "SELECT payments.make_charge_once('t', $1, $1, $2, 100, 'PLN', 'SHOP', 1) #>> '{charge,id}'",
+    )
+    .bind(&w.user)
+    .bind(&method)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     w.delete_person().await;
     for _ in 0..2 {
         w.remove().await;
@@ -268,7 +269,7 @@ async fn the_customer_of_a_deleted_account_stays_while_a_charge_is_open() {
         (w.customer().await.as_str(), customer_there(&w).await),
         ("removing", true)
     );
-    sqlx::query("SELECT payments.end_charge($1, 'cancelled', NULL, false, NULL)")
+    sqlx::query("SELECT payments.end_open_charge($1, 'cancelled', NULL, false, NULL)")
         .bind(&charge)
         .execute(&pool)
         .await

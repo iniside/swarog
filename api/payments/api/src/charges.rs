@@ -43,7 +43,8 @@ pub enum ChargeState {
     Succeeded,
     /// Declined, and the provider confirmed that it can no longer be paid.
     Declined,
-    /// Only the person can go on, with the bank. It is not finished here: cancel it and let the person pay otherwise.
+    /// Only the person can go on, with the bank. There is no page for that here: cancel it and, once that is certain, let
+    /// the person pay in a checkout.
     NeedsCustomer,
     /// Cancelled before it was paid.
     Cancelled,
@@ -97,6 +98,20 @@ pub enum ChargeAnswer {
     AccountDeleted,
 }
 
+/// What `Charges::cancel_charge` did.
+#[must_use]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CancelAnswer {
+    /// It is certain: the charge has ended, by this call or before, and `state` tells how. `Succeeded` is an end too.
+    Ended(Charge),
+    /// The provider was not asked yet or has not confirmed it. The charge can still end in any way, also as
+    /// `Succeeded`; the event `payments.charge_changed` tells it.
+    Asked(Charge),
+    /// The key names no charge, and nothing stops one from being made under it later.
+    NoSuchCharge,
+}
+
 /// Charges of saved methods, for another module. No person has a route to them.
 ///
 /// An error, `NotFound` from a process that does not know the call included, is never an answer: ask again with the
@@ -116,4 +131,9 @@ pub trait Charges: Send + Sync {
     /// The charge under a key; `None` when there is none. It never makes one.
     #[retry_safe]
     async fn charge_by_key(&self, caller: String, key: String) -> Result<Option<Charge>, Error>;
+
+    /// Cancels the charge under a key. It does not wait for the provider; asking again tells how it stands then. Only
+    /// `CancelAnswer::Ended` allows the caller to have the same thing paid another way.
+    #[retry_safe]
+    async fn cancel_charge(&self, caller: String, key: String) -> Result<CancelAnswer, Error>;
 }

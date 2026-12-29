@@ -1,5 +1,5 @@
 #[path = "charges_support.rs"]
-mod support;
+pub(crate) mod support;
 
 use std::sync::atomic::Ordering;
 
@@ -16,16 +16,17 @@ use crate::test_support::someone_waits;
 
 impl World {
     /// What was told of the charge under the key.
-    async fn told(&self, key: &str) -> Vec<String> {
+    pub(crate) async fn told(&self, key: &str) -> Vec<String> {
         let sql = "SELECT payload->>'change' FROM asyncevents.events WHERE topic = 'payments.charge_changed' \
-                      AND payload->>'caller' = $1 AND payload->>'key' = $2";
+                      AND payload->>'caller' = $1 AND payload->>'key' = $2 \
+                     ORDER BY generation, producer_xid, tie_breaker";
         let told = sqlx::query_scalar(sql).bind(self.name).bind(key);
         told.fetch_all(&self.pool).await.unwrap()
     }
 }
 
 /// What becomes of a webhook that tells of the payment.
-async fn take(w: &World, held: HeldCharge) -> Taken {
+pub(crate) async fn take(w: &World, held: HeldCharge) -> Taken {
     let kept = KeptFact {
         provider: w.name.to_owned(),
         account: ProviderAccount {
@@ -42,7 +43,7 @@ async fn take(w: &World, held: HeldCharge) -> Taken {
 }
 
 /// The payment the provider holds with the mark of the charge.
-async fn held(w: &World, charge: &Charge) -> HeldCharge {
+pub(crate) async fn held(w: &World, charge: &Charge) -> HeldCharge {
     let customer_ref = sqlx::query_scalar("SELECT customer_ref FROM payments.charges WHERE id = $1")
         .bind(&charge.id)
         .fetch_one(&w.pool)
@@ -327,6 +328,39 @@ async fn two_workers_send_a_charge_once_and_the_charges_of_a_method_one_after_an
     assert_eq!(w.sent()[1..], [first.id, second.id]);
 }
 
+/// The second of two calls with one key waited for the person, and the method went meanwhile: the key still answers.
+#[tokio::test]
+async fn a_repeat_that_waited_finds_the_charge_and_not_the_removed_method() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, Card::Good).await;
+    let mut first = pool.begin().await.unwrap();
+    let made: String = sqlx::query_scalar(MAKE_SQL)
+        .bind(w.name)
+        .bind("k")
+        .bind(&w.user)
+        .bind(&w.method)
+        .bind(1299_i64)
+        .bind("PLN")
+        .bind("SHOP 1")
+        .bind(1_i64)
+        .fetch_one(&mut *first)
+        .await
+        .unwrap();
+    assert!(matches!(read(&made).unwrap(), Made::Charge(_)));
+    sqlx::query("SELECT payments.take_out($1, $2)")
+        .bind(&w.user)
+        .bind(&w.method)
+        .execute(&mut *first)
+        .await
+        .unwrap();
+    let committing = async {
+        someone_waits(&mut first).await;
+        first.commit().await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(w.ask(w.new_charge("k")), committing);
+    assert!(matches!(answer.unwrap(), ChargeAnswer::Charge(_)));
+}
+
 /// A charge of another method does not wait, and one that waits for the person or the operator holds nobody up.
 #[tokio::test]
 async fn a_second_charge_of_a_method_waits_until_the_first_ends_or_is_handed_over() {
@@ -345,15 +379,40 @@ async fn a_second_charge_of_a_method_waits_until_the_first_ends_or_is_handed_ove
     );
     assert_eq!(w.sent().len(), 3, "the second of the first card is not sent");
     for key in ["other-1", "other-2"] {
-        assert_eq!(w.state(key).await, Stands::Waiting);
-        assert_eq!(w.attention(key).await.as_deref(), Some("needs_customer"));
-        assert_eq!(w.told(key).await, Vec::<String>::new());
+        assert_eq!(
+            (w.state(key).await, w.attention(key).await),
+            (Stands::NeedsCustomer, None)
+        );
+        assert_eq!(w.told(key).await, ["needs_customer"]);
     }
     let payment = held(&w, &first).await;
     w.provider.fake.age_payment(&payment.payment_ref).await;
     w.run_again().await;
     assert_eq!(w.state("1").await, Stands::Succeeded);
     assert!(w.read("2").await.payment_ref.is_some(), "its turn has come");
+    assert_eq!(
+        w.told("other-1").await,
+        ["needs_customer"],
+        "once, however often it is looked up"
+    );
+
+    // The older version left the state and wrote the word into `attention`.
+    let older = "UPDATE payments.charges SET state = 'waiting', attention = 'needs_customer' WHERE caller = $1 AND key = 'other-2'";
+    sqlx::query(older).bind(w.name).execute(&pool).await.unwrap();
+    w.run_again().await;
+    assert_eq!(
+        (w.state("other-2").await, w.attention("other-2").await),
+        (Stands::NeedsCustomer, None)
+    );
+
+    // The customer went on at the bank.
+    let charge = w.read("other-1").await;
+    w.provider
+        .fake
+        .move_payment(&charge.payment_ref.unwrap(), ChargeState::Succeeded)
+        .await;
+    w.run_again().await;
+    assert_eq!(w.told("other-1").await, ["needs_customer", "succeeded"]);
 }
 
 /// It is told as declined only when the payment is cancelled, also when the answer to that is lost or the process ends
@@ -530,7 +589,7 @@ async fn a_webhook_before_the_answer_has_the_charge_looked_up_once_more() {
                 told = held(&w, &charge).await;
             }
             assert_eq!(told.state, ChargeState::Succeeded);
-            assert_eq!(take(&w, told).await, Taken::Done);
+            assert!(matches!(take(&w, told).await, Taken::Until(_)));
             assert!(!w.another().next().await.unwrap(), "nobody else takes it meanwhile");
             w.provider.answer.notify_one();
         };
@@ -542,9 +601,9 @@ async fn a_webhook_before_the_answer_has_the_charge_looked_up_once_more() {
     }
 }
 
-/// Money that came after another end is not swallowed: its webhook waits.
+/// Money that came after another end is told once and the end stays; a second payment beside it waits.
 #[tokio::test]
-async fn a_payment_that_its_end_does_not_cover_is_kept_waiting() {
+async fn a_payment_after_another_end_is_told_once_as_late() {
     let Some(pool) = test_pool().await else { return };
     let w = world(&pool, Card::Declined).await;
     let charge = w.charge("k").await;
@@ -556,8 +615,23 @@ async fn a_payment_that_its_end_does_not_cover_is_kept_waiting() {
         .fake
         .move_payment(&cancelled.payment_ref, ChargeState::Succeeded)
         .await;
-    assert!(matches!(take(&w, paid.clone()).await, Taken::NotYet(_)));
-    assert_eq!(w.state("k").await, Stands::Declined);
+    let other_amount = HeldCharge {
+        amount: 1,
+        ..paid.clone()
+    };
+    assert!(matches!(take(&w, other_amount).await, Taken::NotYet(_)));
+    for _ in 0..2 {
+        assert_eq!(take(&w, paid.clone()).await, Taken::Done);
+    }
+    let read = w.read("k").await;
+    assert_eq!((read.state, read.paid_late), (Stands::Declined, true));
+    assert_eq!(w.told("k").await, ["declined", "succeeded_late"]);
+    let second = HeldCharge {
+        payment_ref: "second".into(),
+        ..paid.clone()
+    };
+    assert!(matches!(take(&w, second).await, Taken::NotYet(_)));
+    assert_eq!(w.read("k").await.payment_ref, read.payment_ref);
     let elsewhere = HeldCharge {
         charge_id: Some("theirs".into()),
         payment_ref: "theirs".into(),
