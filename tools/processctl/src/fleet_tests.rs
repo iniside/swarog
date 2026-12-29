@@ -560,6 +560,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "opinions-svc",
                 "wishes-svc",
                 "companies-svc",
+                "payments-svc",
             ],
         ),
     ];

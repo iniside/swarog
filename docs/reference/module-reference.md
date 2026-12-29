@@ -184,8 +184,9 @@ refund and reads its state through `PartialRefunds` (`api/store/api/src/lib.rs`)
 
 ## Payments
 
-`payments` (`PaymentsModule` `modules/payments/src/lib.rs`) will charge real money for any product; today it only answers whether a provider
-is armed. See [payments](payments.md).
+`payments` (`PaymentsModule` `modules/payments/src/lib.rs`) will charge real money for any product; today it keeps
+the secrets of its providers and answers whether one is armed. Every provider is reached through `PaymentProvider`
+(`modules/payments/src/border.rs`) and has its place in `modules/payments/src/registry.rs`. See [payments](payments.md).
 
 ## Reading order
 

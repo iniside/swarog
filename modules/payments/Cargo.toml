@@ -12,6 +12,8 @@ category = "economy"
 # order, product or subscription. An impl crate — no OTHER module imports it.
 [dependencies]
 lifecycle = { workspace = true }
+# The page of the providers in the admin portal.
+controlplane = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
@@ -25,7 +27,10 @@ sealing = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+# The runtime of the conformance probe.
+tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

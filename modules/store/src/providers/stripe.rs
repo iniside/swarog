@@ -12,6 +12,9 @@ use reqwest::{Certificate, Method, StatusCode, Url};
 use ring::hmac;
 use serde_json::Value;
 use storeevents::RefundReason;
+use stripewire::{
+    encode, error_text, form, id_of, retryable, str_at, surely_refused, verify_signature, SIGNATURE_HEADER,
+};
 
 use crate::method_change::SessionState;
 use crate::orders::VerifiedPayment;
@@ -26,10 +29,6 @@ mod methods;
 
 pub const STRIPE: &str = "stripe";
 
-pub(crate) const SIGNATURE_HEADER: &str = "stripe-signature";
-
-pub(crate) const SIGNATURE_TOLERANCE_SECS: u64 = 300;
-
 const API_BASE: &str = "https://api.stripe.com/";
 
 const CREATE_PATH: &str = "v1/checkout/sessions";
@@ -40,8 +39,6 @@ const ORDER_KEY: &str = "order_id";
 const REFUND_KEY: &str = "refund_id";
 
 const MAX_BODY_BYTES: usize = 8 << 20;
-
-const MAX_ERROR_CHARS: usize = 200;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -68,91 +65,6 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
-        .collect()
-}
-
-fn encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-/// `application/x-www-form-urlencoded` pairs, also used as a query string.
-pub(crate) fn form(pairs: &[(&str, String)]) -> String {
-    pairs
-        .iter()
-        .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
-        .collect::<Vec<_>>()
-        .join("&")
-}
-
-fn retryable(status: StatusCode) -> bool {
-    status.is_server_error()
-        || matches!(
-            status,
-            StatusCode::UNAUTHORIZED
-                | StatusCode::FORBIDDEN
-                | StatusCode::REQUEST_TIMEOUT
-                | StatusCode::CONFLICT
-                | StatusCode::TOO_MANY_REQUESTS
-        )
-}
-
-/// Whether a failed `POST` surely did nothing: Stripe refused it as invalid. An `idempotency_error` tells of an
-/// earlier request with the key, and a lock or a rate limit may pass, so they are not refusals.
-fn surely_refused(status: StatusCode, body: &[u8]) -> bool {
-    if !matches!(
-        status,
-        StatusCode::BAD_REQUEST | StatusCode::PAYMENT_REQUIRED | StatusCode::NOT_FOUND
-    ) {
-        return false;
-    }
-    let Ok(v) = serde_json::from_slice::<Value>(body) else {
-        return false;
-    };
-    let e = &v["error"];
-    str_at(e, "type") == Some("invalid_request_error")
-        && !matches!(
-            str_at(e, "code"),
-            Some("idempotency_key_in_use" | "lock_timeout" | "rate_limit")
-        )
-}
-
-/// The error's type, code and message, cut short.
-fn error_text(body: &[u8]) -> String {
-    let Ok(v) = serde_json::from_slice::<Value>(body) else {
-        return String::new();
-    };
-    let e = &v["error"];
-    let parts: Vec<&str> = ["type", "code", "message"]
-        .iter()
-        .filter_map(|k| e.get(*k).and_then(Value::as_str))
-        .collect();
-    if parts.is_empty() {
-        return String::new();
-    }
-    format!(
-        ": {}",
-        parts.join(" ").chars().take(MAX_ERROR_CHARS).collect::<String>()
-    )
-}
-
-fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str)
-}
-
 fn order_of(v: &Value) -> Option<&str> {
     v.get("metadata")
         .and_then(|m| str_at(m, ORDER_KEY))
@@ -163,10 +75,6 @@ fn refund_id_of(v: &Value) -> Option<&str> {
     v.get("metadata")
         .and_then(|m| str_at(m, REFUND_KEY))
         .filter(|s| !s.is_empty())
-}
-
-fn id_of(v: &Value) -> Option<&str> {
-    v.as_str().or_else(|| str_at(v, "id"))
 }
 
 fn currency(v: &Value) -> Result<String, ProviderError> {
@@ -182,7 +90,7 @@ fn answer(what: &str, status: StatusCode, body: &[u8]) -> Result<Value, Provider
             .map_err(|_| ProviderError::Unavailable(format!("{what}: the answer is not JSON")));
     }
     let text = format!("{what}: HTTP {}{}", status.as_u16(), error_text(body));
-    Err(if retryable(status) {
+    Err(if retryable(status.as_u16()) {
         ProviderError::Unavailable(text)
     } else {
         ProviderError::Rejected(text)
@@ -201,35 +109,6 @@ fn session_made(session: &Value) -> Result<ProviderSession, ProviderError> {
 
 fn malformed(what: &str) -> ProviderError {
     ProviderError::Rejected(format!("stripe: malformed {what}"))
-}
-
-/// Checks `header` (`t=<secs>,v1=<hex>[,v1=...]`) over `<t>.<raw body>` with `key`: one `v1` must
-/// match and `t` must lie within the tolerance of `now`.
-pub(crate) fn verify_signature(key: &hmac::Key, header: &str, raw_body: &[u8], now: u64) -> Result<(), ProviderError> {
-    let bad = || ProviderError::Rejected("bad webhook signature".into());
-    let mut at = None;
-    let mut tags = Vec::new();
-    for part in header.split(',') {
-        match part.trim().split_once('=') {
-            Some(("t", v)) => at = v.parse::<u64>().ok(),
-            Some(("v1", v)) => tags.extend(unhex(v)),
-            _ => {}
-        }
-    }
-    let Some(at) = at else {
-        return Err(bad());
-    };
-    if tags.is_empty() || now.abs_diff(at) > SIGNATURE_TOLERANCE_SECS {
-        return Err(bad());
-    }
-    let mut signed = at.to_string().into_bytes();
-    signed.push(b'.');
-    signed.extend_from_slice(raw_body);
-    if tags.iter().any(|tag| hmac::verify(key, &signed, tag).is_ok()) {
-        Ok(())
-    } else {
-        Err(bad())
-    }
 }
 
 fn session_payment(session: &Value) -> Result<VerifiedPayment, ProviderError> {
@@ -753,7 +632,7 @@ impl PaymentProvider for StripeProvider {
             .map(|(_, v)| v.as_str())
             .ok_or_else(bad)?;
         // The signature is checked over the raw bytes before anything parses the body.
-        verify_signature(&key, header, raw_body, now_secs())?;
+        verify_signature(&key, header, raw_body, now_secs()).map_err(|_| bad())?;
         let event: Value = serde_json::from_slice(raw_body)
             .map_err(|e| ProviderError::Rejected(format!("malformed webhook body: {e}")))?;
         let event_id = str_at(&event, "id")
@@ -829,7 +708,7 @@ impl PaymentProvider for StripeProvider {
             .map_err(unclear)?;
         if !status.is_success() {
             let text = format!("{what}: HTTP {}{}", status.as_u16(), error_text(&body));
-            return Err(if surely_refused(status, &body) {
+            return Err(if surely_refused(status.as_u16(), &body) {
                 PartRefusal::Refused(text)
             } else {
                 PartRefusal::Unclear(text)

@@ -1,0 +1,12 @@
+[package]
+name = "stripewire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The pure parts of talking to Stripe: the webhook signature, the form encoding and the reading of errors. A shared/
+# crate: no workspace crate, no tokio, tonic or sqlx (archcheck rule 24), so a status is a number.
+[dependencies]
+ring = { workspace = true }
+serde_json = { workspace = true }

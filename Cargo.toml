@@ -265,6 +265,8 @@ members = [
     "shared/shop-address",
     # Foreign text and amounts as the shop's mails write them, used by the shipping and wishes modules.
     "shared/mail-text",
+    # What Stripe looks like on the wire (signature, form encoding, errors), used by the store module.
+    "shared/stripe-wire",
     # Path patterns (syntax and matching), used by the tracker CLI and the tracker module.
     "shared/path-patterns",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
@@ -558,6 +560,7 @@ invisiblechars = { path = "shared/invisible-chars" }
 emailaddress = { path = "shared/email-address" }
 shopaddress = { path = "shared/shop-address" }
 mailtext = { path = "shared/mail-text" }
+stripewire = { path = "shared/stripe-wire" }
 pathpatterns = { path = "shared/path-patterns" }
 globset = { version = "0.4.22", default-features = false }
 reviewapi = { path = "api/review/api" }

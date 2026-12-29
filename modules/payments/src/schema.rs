@@ -3,8 +3,10 @@
 //! A restarted older process writes its own version of the functions it knows again, so a new rule goes into a
 //! function with a new name, and a new consequence of a deleted account into a subscription of its own.
 //!
-//! - `secrets`: all secrets of one provider in one sealed value, bound to the provider, so a reader never pairs the
-//!   key of one account with the webhook secret of another. They are sealed under `PAYMENTS_SECRETS_KEK`.
+//! - `secrets`: all secrets of one provider in one sealed value with the account and the mode they are of, bound to
+//!   the provider, so a reader never pairs the key of one account with the webhook secret of another. They are sealed
+//!   under `PAYMENTS_SECRETS_KEK`. A row that waits for a provider is kept with its account and mode, is written under
+//!   the provider's row here `FOR SHARE`, and is asked for in `secrets::OPEN_ELSEWHERE_SQL` before the account changes.
 //! - `settings`: what the operator set, a JSON value per name.
 //!
 //!   Every change of a row of these two adds one to `version` and names who made it (`updated_by`), and a writer names

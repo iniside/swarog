@@ -1,6 +1,6 @@
 //! The real payments-svc binary against an empty database of its own, with and without the key of the provider
-//! secrets: it migrates, gets ready, answers over its own edge, as gateway-svc and another module's process call it,
-//! and takes the deletion of an account from the log, one from before its first start too. A malformed key stops it.
+//! secrets: it migrates, gets ready, answers over its own edge, as gateway-svc, admin-svc and another module's
+//! process call it, and takes the deletion of an account from the log, one from before its first start too. A malformed key stops it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bus::AnyTx;
+use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Status};
 use paymentsapi::{ProviderStatus, Providers};
@@ -15,6 +16,7 @@ use paymentsapi::{ProviderStatus, Providers};
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const SECRET: &str = "signs-the-webhooks";
 const NO_KEY: &str = "PAYMENTS_SECRETS_KEK is not set";
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
 
@@ -146,9 +148,16 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         let status = providers.provider_status().await;
         let status = status.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
         assert_eq!(status, ProviderStatus { armed: false });
+        enter_a_secret(caller, key.is_some()).await;
+        let status = providers.provider_status().await.unwrap();
+        assert_eq!(
+            status,
+            ProviderStatus { armed: false },
+            "the pretended one cannot be used yet"
+        );
         let log = svc.log_text();
         assert_eq!(log.contains(NO_KEY), key.is_none(), "{log}");
-        assert!(!log.contains(KEY));
+        assert!(!log.contains(KEY) && !log.contains(SECRET));
         wait_marked(&pool, &[ANN], &svc).await;
         if key.is_some() {
             delete_account(&pool, BOB).await;
@@ -174,6 +183,45 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
     pool.close().await;
     drop_database(&shared, &database).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The page of the providers as the portal in admin-svc uses it: a secret is stored only when there is a key.
+async fn enter_a_secret(caller: Arc<dyn Caller>, stored: bool) {
+    let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
+    let manifest = portal.manifests().await.expect("the control-plane face").remove(0);
+    let (panel, action) = (&manifest.contributions[1], &manifest.actions[1]);
+    let call = InvokeCall {
+        module: "payments".into(),
+        action: action.id.clone(),
+        entity: None,
+        input: [("webhook_secret".to_string(), SECRET.to_string())].into(),
+        expected_revision: Some(0),
+        reason: None,
+        operator: "ann".into(),
+        item: None,
+        items: Vec::new(),
+        request_id: None,
+    };
+    match portal.invoke(call).await {
+        Ok(outcome) => assert!(stored && matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}"),
+        Err(e) => assert!(!stored && e.status == Status::Unavailable, "{e:?}"),
+    }
+    let query = PanelQuery {
+        module: "payments".into(),
+        contribution: panel.id.clone(),
+        entity: None,
+        search: None,
+        cursor: None,
+        before: None,
+        queue_state: None,
+        range: None,
+        params: Default::default(),
+        refs: Vec::new(),
+    };
+    let body = portal.panel(query).await.expect("the panel over the edge");
+    let warning = body.banner.expect("a pretended provider says so").text;
+    assert!(warning.contains("no money moves"), "{warning}");
+    assert_eq!(body.meta.is_some_and(|m| m.contains("by ann")), stored);
 }
 
 /// Logs the deletion of an account, as accounts does.

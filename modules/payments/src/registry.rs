@@ -1,0 +1,137 @@
+//! Which providers this build knows and which of them can be used now.
+//!
+//! Nothing is cached: every question reads the stored set, so all processes agree and a changed key is used at once.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use opsapi::Error;
+use sealing::Kek;
+use sqlx::PgPool;
+
+use crate::border::{PaymentProvider, ProviderAccount};
+use crate::fake::Fake;
+use crate::secrets::{load_current, load_secrets, SealedSet, StoredSecrets, OPEN_ELSEWHERE_SQL};
+
+/// The setting with the name of the provider new methods are saved at; JSON `null` for none.
+pub(crate) const CURRENT_PROVIDER: &str = "current_provider";
+
+/// One of the secrets a provider needs. All of them are kept or none.
+pub(crate) struct SecretField {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+}
+
+/// Why the account of a key is not known.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoAccount {
+    /// The secret `field` is no good.
+    Refused { field: &'static str, why: String },
+    #[cfg_attr(not(test), expect(dead_code, reason = "the pretended provider has nobody to ask"))]
+    Unavailable(String),
+}
+
+/// A provider this build knows, whether or not it is set up.
+#[async_trait]
+pub(crate) trait Kind: Send + Sync {
+    /// Its name in tables, settings and addresses.
+    fn name(&self) -> &'static str;
+
+    fn label(&self) -> &'static str;
+
+    /// Whether it only pretends: no card is real and no money moves, whatever its mode says.
+    fn pretended(&self) -> bool;
+
+    fn secrets(&self) -> &'static [SecretField];
+
+    /// Whose key this is, by the provider's own answer.
+    async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount>;
+
+    /// The provider speaking for the set's account; `None` when this build cannot use it yet.
+    fn connect(&self, set: &SealedSet) -> Option<Arc<dyn PaymentProvider>>;
+}
+
+/// A provider that can be used, for the one account its secrets are of.
+pub(crate) struct Armed {
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing is saved or charged yet"))]
+    pub account: ProviderAccount,
+    /// The version of the secrets, for the writer of a row [`OPEN_ELSEWHERE_SQL`] counts as open.
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing is saved or charged yet"))]
+    pub version: i64,
+    #[expect(dead_code, reason = "nothing is saved or charged yet")]
+    pub provider: Arc<dyn PaymentProvider>,
+}
+
+pub(crate) struct Registry {
+    pub(crate) pool: PgPool,
+    pub(crate) kek: Option<Kek>,
+    pub(crate) kinds: Vec<Arc<dyn Kind>>,
+    pub(crate) current_setting: String,
+    pub(crate) open_elsewhere: &'static str,
+}
+
+pub(crate) fn internal(e: impl std::fmt::Display) -> Error {
+    tracing::error!(error = %e, "payments: database error");
+    Error::internal("payments: database error")
+}
+
+impl Registry {
+    pub(crate) fn built_in(pool: PgPool, kek: Option<Kek>) -> Registry {
+        Registry {
+            pool,
+            kek,
+            kinds: vec![Arc::new(Fake)],
+            current_setting: CURRENT_PROVIDER.to_owned(),
+            open_elsewhere: OPEN_ELSEWHERE_SQL,
+        }
+    }
+
+    pub(crate) fn kind(&self, name: &str) -> Option<&Arc<dyn Kind>> {
+        self.kinds.iter().find(|k| k.name() == name)
+    }
+
+    /// The provider `kind` with the secrets `stored`; `None` when they do not open, lack one this version needs, or
+    /// this build cannot use the provider.
+    pub(crate) fn arm(kind: &Arc<dyn Kind>, stored: &StoredSecrets) -> Option<Armed> {
+        let set = stored.set.as_ref().ok()?;
+        if !kind.secrets().iter().all(|s| set.secrets.contains_key(s.name)) {
+            return None;
+        }
+        Some(Armed {
+            account: set.account.clone(),
+            version: stored.version,
+            provider: kind.connect(set)?,
+        })
+    }
+
+    /// The provider new methods are saved at; `None` when none is chosen or the chosen one is not armed.
+    pub(crate) async fn current(&self) -> Result<Option<Armed>, Error> {
+        let Some(kek) = &self.kek else { return Ok(None) };
+        let found = load_current(&self.pool, kek, &self.current_setting).await;
+        let Some((name, stored)) = found.map_err(internal)? else {
+            return Ok(None);
+        };
+        Ok(self.kind(&name).and_then(|kind| Registry::arm(kind, &stored)))
+    }
+
+    /// The provider something was kept under, for that account and mode only: under a key of another account or mode
+    /// it would be looked for in the wrong place and not found.
+    #[cfg_attr(not(test), expect(dead_code, reason = "nothing is kept under an account yet"))]
+    pub(crate) async fn of(&self, provider: &str, account: &ProviderAccount) -> Result<Armed, Error> {
+        let not_available = || Error::unavailable(format!("payments: the provider {provider} is not available"));
+        let (Some(kek), Some(kind)) = (&self.kek, self.kind(provider)) else {
+            return Err(not_available());
+        };
+        let stored = load_secrets(&self.pool, kek, provider).await.map_err(internal)?;
+        stored
+            .and_then(|stored| Registry::arm(kind, &stored))
+            .filter(|armed| armed.account == *account)
+            .ok_or_else(not_available)
+    }
+}
+
+#[cfg(test)]
+#[path = "registry_tests.rs"]
+pub(crate) mod tests;

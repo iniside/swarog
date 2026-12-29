@@ -10,7 +10,7 @@ use storeapi::OrderState;
 use storeevents::RefundReason;
 use testdb::test_pool;
 
-use super::{event_fact, form, verify_signature, StripeProvider, SIGNATURE_HEADER, STRIPE};
+use super::{event_fact, form, StripeProvider, SIGNATURE_HEADER, STRIPE};
 use crate::method_change::SessionState;
 use crate::order_tests::{cleanup, fed_product, line, order, user, wired};
 use crate::payments::{
@@ -21,9 +21,6 @@ use crate::tests::{unique, DB_LOCK};
 use crate::{PaidOutcome, VerifiedPayment, WebhookOutcome};
 
 const SECRET: &str = "whsec_test_secret";
-const VECTOR_T: u64 = 1_700_000_000;
-const VECTOR_BODY: &str = r#"{"id":"evt_1","type":"ping"}"#;
-const VECTOR_V1: &str = "74a11abdd08483d064a2a1571e7881b084c522f9f3ccd0b800ec8c74aba47fc2";
 
 fn key(secret: &str) -> hmac::Key {
     hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes())
@@ -43,55 +40,6 @@ pub(super) fn signed(body: &[u8], at: u64) -> Vec<(String, String)> {
         .map(|b| format!("{b:02x}"))
         .collect();
     vec![(SIGNATURE_HEADER.to_owned(), format!("t={at},v1={tag}"))]
-}
-
-fn header() -> String {
-    format!("t={VECTOR_T},v1={VECTOR_V1}")
-}
-
-#[test]
-fn the_recorded_vector_verifies() {
-    assert_eq!(
-        verify_signature(&key(SECRET), &header(), VECTOR_BODY.as_bytes(), VECTOR_T + 10),
-        Ok(())
-    );
-}
-
-#[test]
-fn any_matching_v1_among_several_verifies() {
-    let h = format!("t={VECTOR_T},v1={},v1={VECTOR_V1},v0=00", "ab".repeat(32));
-    assert_eq!(
-        verify_signature(&key(SECRET), &h, VECTOR_BODY.as_bytes(), VECTOR_T),
-        Ok(())
-    );
-}
-
-#[test]
-fn a_wrong_secret_is_refused() {
-    assert!(verify_signature(&key("whsec_other"), &header(), VECTOR_BODY.as_bytes(), VECTOR_T).is_err());
-}
-
-#[test]
-fn a_timestamp_past_the_tolerance_is_refused() {
-    let k = key(SECRET);
-    let body = VECTOR_BODY.as_bytes();
-    assert_eq!(verify_signature(&k, &header(), body, VECTOR_T + 300), Ok(()));
-    assert!(verify_signature(&k, &header(), body, VECTOR_T + 301).is_err());
-    assert!(verify_signature(&k, &header(), body, VECTOR_T - 301).is_err());
-}
-
-#[test]
-fn a_tampered_body_is_refused() {
-    let body = VECTOR_BODY.replace("ping", "pong");
-    assert!(verify_signature(&key(SECRET), &header(), body.as_bytes(), VECTOR_T).is_err());
-}
-
-#[test]
-fn a_header_without_t_or_v1_is_refused() {
-    let k = key(SECRET);
-    let body = VECTOR_BODY.as_bytes();
-    assert!(verify_signature(&k, &format!("v1={VECTOR_V1}"), body, VECTOR_T).is_err());
-    assert!(verify_signature(&k, &format!("t={VECTOR_T}"), body, VECTOR_T).is_err());
 }
 
 fn session(kind: &str, payment_status: &str) -> Value {

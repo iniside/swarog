@@ -1,0 +1,260 @@
+//! The border to a payment provider: what the module asks of one, in words of its own.
+//!
+//! A provider is connected with one sealed set of secrets, so one value speaks for one account in one mode for as
+//! long as it lives. Amounts are in minor units, currencies in upper case. Every call ends within a limit of the
+//! provider's own.
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+/// Whether money moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Test,
+    Live,
+}
+
+impl Mode {
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Test => "test",
+            Mode::Live => "live",
+        }
+    }
+}
+
+/// Whose account at a provider, and in which mode: what is kept under one is unknown to every other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderAccount {
+    /// The provider's own id of the account.
+    pub id: String,
+    pub mode: Mode,
+}
+
+/// Why a call has no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProviderError {
+    /// The provider answered that this request did nothing. It tells nothing of an earlier request under the same
+    /// key: when one had no answer it may have worked, and may be the very reason of this refusal, so only a lookup
+    /// tells.
+    Refused(String),
+    /// This request surely did nothing and can be sent again: it never arrived, or was turned away before it was
+    /// looked at, as with too many at once. Of an earlier request it tells as little as `Refused`.
+    NotSent(String),
+    /// It may or may not have happened: only a lookup tells.
+    Unclear(String),
+}
+
+/// A person who saves a method.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavingRequest {
+    /// Our id of the saving, also the key a repeat is known by.
+    pub saving_id: String,
+    /// The person's customer record at the provider; `None` has one made.
+    pub customer_ref: Option<String>,
+    pub email: String,
+    pub return_url: String,
+    /// The language of the provider's page: `pl` or `en`.
+    pub language: String,
+}
+
+/// The provider's page a person is sent to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavingPage {
+    pub saving_ref: String,
+    pub customer_ref: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SavingState {
+    Open,
+    Saved(SavedMethod),
+    Declined,
+    /// Given up, or its page has expired.
+    Ended,
+}
+
+/// A saved card, never with its number or security code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedMethod {
+    pub method_ref: String,
+    pub customer_ref: String,
+    pub brand: String,
+    pub last_four: String,
+    pub expiry_month: u8,
+    pub expiry_year: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChargeRequest {
+    /// Our id of the charge: the mark the payment carries and the key a repeat is known by.
+    pub charge_id: String,
+    pub customer_ref: String,
+    pub method_ref: String,
+    pub amount: i64,
+    pub currency: String,
+    /// What the person reads on the bank statement.
+    pub statement: String,
+}
+
+/// Which payment is looked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChargeQuery {
+    /// The payment itself, whoever made it.
+    Payment { payment_ref: String },
+    /// The payment of this customer that carries our mark, after a charge without an answer.
+    Mark { charge_id: String, customer_ref: String },
+}
+
+/// A payment as the provider holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldCharge {
+    pub payment_ref: String,
+    /// Our mark; `None` on a payment this module did not make.
+    pub charge_id: Option<String>,
+    pub amount: i64,
+    pub currency: String,
+    pub state: ChargeState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChargeState {
+    /// The provider has not decided yet.
+    Pending,
+    /// Paid. It stays so after a refund or a dispute.
+    Succeeded,
+    /// Declined with a word of ours for the reason. The payment can still be paid until it is cancelled.
+    Declined(DeclineReason),
+    NeedsCustomer,
+    /// Cancelled for good: it can never be paid.
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeclineReason {
+    NoFunds,
+    Expired,
+    /// The bank says no and does not say why, or the reason has no word here.
+    Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefundRequest {
+    /// Our id of the refund: the mark it carries and the key a repeat is known by.
+    pub refund_id: String,
+    pub payment_ref: String,
+    pub amount: i64,
+    pub currency: String,
+}
+
+/// A refund as the provider holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldRefund {
+    pub refund_ref: String,
+    /// Our mark; `None` on a refund made at the provider.
+    pub refund_id: Option<String>,
+    pub payment_ref: String,
+    pub amount: i64,
+    pub currency: String,
+    pub state: RefundState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefundState {
+    /// Accepted; it waits for the provider, the bank or the person.
+    Pending,
+    /// Made. It can still fail later.
+    Made,
+    /// Failed or cancelled: the money is back with us.
+    Failed,
+}
+
+/// A dispute as the provider holds it: the bank has taken the money back. A mere question of the bank, which takes
+/// no money, is none until it becomes one. A payment can have several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldDispute {
+    pub dispute_ref: String,
+    pub payment_ref: String,
+    /// The disputed part, which can differ from what was paid.
+    pub amount: i64,
+    pub currency: String,
+    pub state: DisputeState,
+}
+
+/// No state is the last one: a lost dispute can be appealed or still be won.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisputeState {
+    /// Not decided; the money is taken.
+    Opened,
+    /// The money is back with us.
+    Won,
+    Lost,
+}
+
+/// What a checked webhook tells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebhookEvent {
+    /// The provider's id of the event: the same for every delivery of it.
+    pub event_id: String,
+    pub fact: WebhookFact,
+}
+
+/// A state here is the one at the time of the event, and events come in any order: where two disagree, a lookup
+/// tells which holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebhookFact {
+    /// The saving has moved; `saving_state` tells how it stands, as the event has no data of the card.
+    Saving {
+        saving_ref: String,
+    },
+    Charge(HeldCharge),
+    Refund(HeldRefund),
+    Dispute(HeldDispute),
+    MethodRemoved {
+        method_ref: String,
+    },
+}
+
+#[async_trait]
+pub trait PaymentProvider: Send + Sync {
+    /// Opens the page a person saves a method on. The same saving gets the same page.
+    async fn start_saving(&self, request: &SavingRequest) -> Result<SavingPage, ProviderError>;
+
+    async fn saving_state(&self, saving_ref: &str) -> Result<SavingState, ProviderError>;
+
+    /// Charges a saved method without the person.
+    async fn charge(&self, request: &ChargeRequest) -> Result<HeldCharge, ProviderError>;
+
+    /// `None` only when the provider surely holds no such payment.
+    async fn find_charge(&self, query: &ChargeQuery) -> Result<Option<HeldCharge>, ProviderError>;
+
+    /// Cancels a payment that is not paid and answers how it stands then: `Cancelled` also when it was cancelled
+    /// before, `Succeeded` when it was paid meanwhile. Any other state means it is not cancelled and can still be
+    /// paid.
+    async fn cancel_charge(&self, payment_ref: &str) -> Result<HeldCharge, ProviderError>;
+
+    /// Refunds a paid payment, whole or in part. `Refused` also when less is left to refund or a dispute is open.
+    async fn refund(&self, request: &RefundRequest) -> Result<HeldRefund, ProviderError>;
+
+    /// Every refund of the payment, the ones made elsewhere included.
+    async fn refunds_of(&self, payment_ref: &str) -> Result<Vec<HeldRefund>, ProviderError>;
+
+    /// Every dispute of the payment.
+    async fn disputes_of(&self, payment_ref: &str) -> Result<Vec<HeldDispute>, ProviderError>;
+
+    /// `Ok` also for a method that is gone already.
+    async fn remove_method(&self, method_ref: &str) -> Result<(), ProviderError>;
+
+    /// `Ok` also for a customer that is gone already.
+    async fn remove_customer(&self, customer_ref: &str) -> Result<(), ProviderError>;
+
+    /// Checks the signature over the raw bytes, then reads them without asking the provider. `None` for an event the
+    /// module does not act on, `Refused` for a wrong signature or a body that cannot be read.
+    fn read_webhook(
+        &self,
+        headers: &[(String, String)],
+        raw_body: &[u8],
+    ) -> Result<Option<WebhookEvent>, ProviderError>;
+}

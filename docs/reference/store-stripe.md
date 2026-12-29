@@ -4,7 +4,8 @@
 creates hosted Checkout Sessions, verifies Stripe webhooks, refunds payments and answers
 `status()` from the Stripe API. Every call goes to `https://api.stripe.com` through
 `core/outbound`: the guard validates the host, and the client connects to the
-validated address.
+validated address. The parts that send nothing (the check of a signature, the form encoding, the reading of errors)
+are in `shared/stripe-wire`.
 
 ## Keys
 

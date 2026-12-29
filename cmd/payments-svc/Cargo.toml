@@ -24,6 +24,9 @@ tracing-subscriber = { workspace = true }
 accountsevents = { workspace = true }
 asyncevents = { workspace = true }
 bus = { workspace = true }
+# The page of the providers over the edge, as admin-svc asks for it.
+controlplane = { workspace = true }
+controlplanerpc = { workspace = true }
 opsapi = { workspace = true }
 paymentsapi = { workspace = true }
 paymentsrpc = { workspace = true }

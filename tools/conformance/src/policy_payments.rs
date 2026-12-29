@@ -1,7 +1,9 @@
 //! The payments entry (split from `policy.rs`, which only takes it).
 
+use std::sync::Arc;
+
 use super::na;
-use crate::model::{Convention, Entry, EnvCase, Fixture, Stance};
+use crate::model::{CapCase, Convention, Entry, EnvCase, Fixture, Stance};
 
 pub(crate) fn entry() -> Entry {
     Entry {
@@ -17,11 +19,19 @@ pub(crate) fn entry() -> Entry {
             ),
             (
                 Convention::InputByteCaps,
-                na("the one operation, payments.providerStatus, takes no input"),
+                Stance::Applies(Fixture::InputByteCaps(vec![CapCase {
+                    name: "cp.invoke payments input value",
+                    cap: payments::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
+                    exact: false,
+                    writer: Some("payments"),
+                    credential: None,
+                    proves: &[],
+                    probe: Arc::new(payments::conformance::conformance_cp_invoke_input_rejected),
+                }])),
             ),
             (
                 Convention::InfraOutage503,
-                na("payments asks no other module, and its one operation reads nothing"),
+                na("payments asks no other module, and its one operation reads its own tables"),
             ),
             (Convention::ArgonParity, na("payments performs no password hashing")),
         ],
