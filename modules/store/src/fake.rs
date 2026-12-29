@@ -552,6 +552,7 @@ impl PaymentProvider for FakeProvider {
             event_id: p.event_id,
             fact,
             method_untold: false,
+            of_payments: false,
         }))
     }
 

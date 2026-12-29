@@ -110,6 +110,19 @@ for some payment methods; it is taken too, and the same news twice changes nothi
 A charge or a dispute without `metadata.order_id` is matched to its order by the payment
 intent id, which the paid order holds as its payment ref.
 
+When no order holds the payment, it may be one of the module `payments`, which can use the same Stripe account. Every
+payment of that module carries `metadata[payments_charge]`, and every refund it makes `metadata[payments_refund]` (the
+names are in `shared/stripe-wire`); neither carries `order_id` or `refund_id`. A payment with `payments_charge` and no
+`order_id` is answered as received and nothing is kept:
+
+- `charge.refunded` brings the mark itself: Stripe copies the metadata of a PaymentIntent to its Charge once, when the
+  charge is made ([documentation](https://docs.stripe.com/metadata), read 2026-12-29);
+- the documentation promises no copy to a dispute, so for a dispute, and for a charge without the mark, the store reads
+  the PaymentIntent once, for at most 5 s.
+
+Without the mark, or without a clear answer, the webhook answers 503 and Stripe sends the event again. A payment an order
+holds is always the store's.
+
 ### Local development with `stripe listen`
 
 A local store is not reachable from Stripe. Forward the test-mode events with the Stripe

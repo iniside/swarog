@@ -13,7 +13,8 @@ use ring::hmac;
 use serde_json::Value;
 use storeevents::RefundReason;
 use stripewire::{
-    encode, error_text, form, id_of, retryable, str_at, surely_refused, verify_signature, SIGNATURE_HEADER,
+    encode, error_text, form, id_of, metadata_at, retryable, str_at, surely_refused, verify_signature, CHARGE_MARK,
+    SIGNATURE_HEADER,
 };
 
 use crate::method_change::SessionState;
@@ -42,6 +43,9 @@ const MAX_BODY_BYTES: usize = 8 << 20;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// For a question asked while Stripe waits for the answer to its webhook.
+const WEBHOOK_ASK_TIMEOUT: Duration = Duration::from_secs(5);
+
 const PAGE_LIMIT: usize = 100;
 
 const MAX_PAGES: usize = 10;
@@ -66,15 +70,22 @@ fn now_secs() -> u64 {
 }
 
 fn order_of(v: &Value) -> Option<&str> {
-    v.get("metadata")
-        .and_then(|m| str_at(m, ORDER_KEY))
-        .filter(|s| !s.is_empty())
+    metadata_at(v, ORDER_KEY)
 }
 
 fn refund_id_of(v: &Value) -> Option<&str> {
-    v.get("metadata")
-        .and_then(|m| str_at(m, REFUND_KEY))
-        .filter(|s| !s.is_empty())
+    metadata_at(v, REFUND_KEY)
+}
+
+/// Whether the payment, or its charge, is one of the module `payments`. One that names an order is the store's.
+fn is_of_payments(v: &Value) -> bool {
+    metadata_at(v, CHARGE_MARK).is_some() && order_of(v).is_none()
+}
+
+/// Whether the event itself says that its payment is one of the module `payments`. Stripe copies the metadata of a
+/// payment to its charge, and promises no copy to a dispute.
+fn event_of_payments(event: &Value) -> bool {
+    str_at(event, "type") == Some("charge.refunded") && is_of_payments(&event["data"]["object"])
 }
 
 fn currency(v: &Value) -> Result<String, ProviderError> {
@@ -450,6 +461,16 @@ impl StripeProvider {
         )))
     }
 
+    /// The PaymentIntent itself; an answer about another one is an error.
+    async fn payment_intent(&self, payment_ref: &str, params: &[(&str, String)]) -> Result<Value, ProviderError> {
+        let path = format!("v1/payment_intents/{}", encode(payment_ref));
+        let intent = self.call(Method::GET, &path, params, None).await?;
+        if str_at(&intent, "id") != Some(payment_ref) {
+            return Err(malformed("payment intent: another id"));
+        }
+        Ok(intent)
+    }
+
     /// Every refund of the payment as Stripe lists it, whoever made it; an error unless the list is surely whole.
     async fn refunds_of(&self, payment_ref: &str) -> Result<Vec<Value>, ProviderError> {
         let mut found: Vec<Value> = Vec::new();
@@ -475,11 +496,7 @@ impl StripeProvider {
             match page.get("has_more").and_then(Value::as_bool) {
                 Some(false) if found.is_empty() => {
                     // An empty list says nothing when the key is of an account without this payment.
-                    let path = format!("v1/payment_intents/{}", encode(payment_ref));
-                    let intent = self.call(Method::GET, &path, &[], None).await?;
-                    if str_at(&intent, "id") != Some(payment_ref) {
-                        return Err(malformed("payment intent: another id"));
-                    }
+                    self.payment_intent(payment_ref, &[]).await?;
                     return Ok(found);
                 }
                 Some(false) => return Ok(found),
@@ -558,6 +575,12 @@ impl PaymentProvider for StripeProvider {
 
     async fn method_used(&self, payment_ref: &str) -> Option<PayMethod> {
         self.method_of_payment(payment_ref).await
+    }
+
+    async fn is_of_payments(&self, payment_ref: &str) -> Result<bool, ProviderError> {
+        let asked = tokio::time::timeout(WEBHOOK_ASK_TIMEOUT, self.payment_intent(payment_ref, &[])).await;
+        let intent = asked.map_err(|_| ProviderError::Unavailable("stripe: no answer in time".into()))??;
+        Ok(is_of_payments(&intent))
     }
 
     async fn create_checkout(
@@ -642,6 +665,7 @@ impl PaymentProvider for StripeProvider {
         Ok(event_fact(&event)?.map(|fact| VerifiedEvent {
             event_id,
             method_untold: for_method && matches!(fact, ProviderFact::Paid(_)),
+            of_payments: event_of_payments(&event),
             fact,
         }))
     }
@@ -810,6 +834,10 @@ mod methods_tests;
 #[cfg(test)]
 #[path = "stripe_refund_tests.rs"]
 mod refund_tests;
+
+#[cfg(test)]
+#[path = "stripe_foreign_tests.rs"]
+mod foreign_tests;
 
 #[cfg(test)]
 #[path = "stripe_returned_tests.rs"]

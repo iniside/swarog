@@ -11,7 +11,7 @@ use opsapi::{Error, Status};
 
 use crate::fake::{FakeAction, FakeProvider, HostedPage};
 use crate::partial_refund_worker::{lock_order_on, record_standing_on};
-use crate::payments::{provider_error, ProviderFact, SignedWebhook, WebhookSink};
+use crate::payments::{provider_error, PaymentProvider, ProviderFact, SignedWebhook, WebhookSink};
 use crate::service::{internal, Service};
 
 pub(crate) const WEBHOOK_ROUTE: &str = "/store/webhooks/{provider}";
@@ -39,6 +39,14 @@ pub enum WebhookOutcome {
     Ignored,
 }
 
+/// Asks the provider whose payment it is; without an answer it is not taken for one of the module `payments`.
+async fn is_of_payments(provider: &dyn PaymentProvider, payment_ref: &str) -> bool {
+    provider.is_of_payments(payment_ref).await.unwrap_or_else(|e| {
+        tracing::warn!(payment_ref, error = %e, "store: whose payment was reversed stays unknown");
+        false
+    })
+}
+
 impl Service {
     /// Verifies one provider webhook, then records it in the inbox and applies its fact in one
     /// transaction. A refused signature is `Status::Invalid` and leaves no inbox row.
@@ -62,9 +70,12 @@ impl Service {
                     .fetch_optional(&self.pool)
                     .await
                     .map_err(internal)?;
-                // No payment the store holds yet: the paid event may still be on its way, so the
-                // provider is asked to redeliver rather than told the reversal was taken.
                 let Some(order_id) = found else {
+                    if event.of_payments || is_of_payments(verifier.as_ref(), &r.payment_ref).await {
+                        return Ok(WebhookOutcome::Ignored);
+                    }
+                    // The paid event may still be on its way, so the provider is asked to redeliver rather than
+                    // told the reversal was taken.
                     return Err(Error::unavailable(format!(
                         "{provider}: no order holds payment {:?} yet",
                         r.payment_ref

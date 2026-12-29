@@ -1,7 +1,10 @@
 use ring::hmac;
 use serde_json::json;
 
-use super::{error_text, form, retryable, surely_refused, verify_signature, MAX_ERROR_CHARS};
+use super::{
+    error_text, form, metadata_at, retryable, surely_refused, verify_signature, CHARGE_MARK, MAX_ERROR_CHARS,
+    REFUND_MARK,
+};
 
 const SECRET: &str = "whsec_test_secret";
 const VECTOR_T: u64 = 1_700_000_000;
@@ -90,4 +93,19 @@ fn an_error_is_told_as_a_sure_refusal_or_one_that_may_pass() {
     );
     assert_eq!(text.chars().count(), 2 + MAX_ERROR_CHARS);
     assert_eq!(error_text(b"<html>"), "");
+}
+
+#[test]
+fn a_mark_is_read_from_the_objects_own_metadata() {
+    let payment = json!({"id": "pi_1", "metadata": {"payments_charge": "c1", "payments_refund": ""}});
+    assert_eq!(metadata_at(&payment, CHARGE_MARK), Some("c1"));
+    assert_eq!(metadata_at(&payment, REFUND_MARK), None, "an empty mark is none");
+    for unmarked in [
+        json!({"payments_charge": "c1"}),
+        json!({"metadata": null}),
+        json!({"metadata": {"payments_charge": 1}}),
+        json!({"payment_intent": payment}),
+    ] {
+        assert_eq!(metadata_at(&unmarked, CHARGE_MARK), None, "{unmarked}");
+    }
 }

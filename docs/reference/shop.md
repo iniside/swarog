@@ -1193,7 +1193,8 @@ All store processes are upgraded before anything can ask for a partial refund: a
 A reversal can arrive before its paid event. If the provider's event names the order, the store keeps it in
 `store.early_reversals` and applies it right after the paid transition (`modules/store/src/refunds.rs:471-487`,
 `modules/store/src/orders.rs:428-449`). If it names only the payment and no order holds that payment yet, the webhook
-answers an unavailable error so the provider redelivers (`modules/store/src/webhooks.rs:57-72`).
+answers an unavailable error so the provider redelivers (`ingest_webhook` in `modules/store/src/webhooks.rs`), unless the
+payment is one of the module `payments` ([store-stripe.md](store-stripe.md#webhooks)).
 
 ### Media files
 

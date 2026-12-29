@@ -1,11 +1,9 @@
 //! A Checkout Session for one payment method, and the method a payment was really made with.
 
-use std::time::Duration;
-
 use reqwest::{Method as Verb, StatusCode};
 use serde_json::Value;
 
-use super::{answer, encode, error_text, malformed, session_made, str_at, StripeProvider, CREATE_PATH};
+use super::{answer, error_text, metadata_at, session_made, str_at, StripeProvider, CREATE_PATH, WEBHOOK_ASK_TIMEOUT};
 use crate::payment_methods::Method;
 use crate::payments::{CheckoutOrder, PaymentProvider, ProviderError, ProviderSession};
 
@@ -16,15 +14,9 @@ const ALLOWED: &str = "allowed_payment_method_types";
 
 const METHOD_KEY: &str = "method";
 
-/// Stripe waits for the webhook's answer meanwhile.
-const METHOD_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// Whether the session or payment was opened for one method.
 pub(super) fn is_for_method(object: &Value) -> bool {
-    object
-        .get("metadata")
-        .and_then(|m| str_at(m, METHOD_KEY))
-        .is_some_and(|m| !m.is_empty())
+    metadata_at(object, METHOD_KEY).is_some()
 }
 
 /// How the intent's expanded latest charge was paid. A card saved in Link, Apple Pay or Google Pay is a `card` with
@@ -116,17 +108,13 @@ impl StripeProvider {
     }
 
     async fn read_method(&self, payment_ref: &str) -> Result<Option<Method>, ProviderError> {
-        let path = format!("v1/payment_intents/{}", encode(payment_ref));
         let expand = [("expand[]", "latest_charge".to_owned())];
-        let intent = self.call(Verb::GET, &path, &expand, None).await?;
-        if str_at(&intent, "id") != Some(payment_ref) {
-            return Err(malformed("payment intent: another id"));
-        }
+        let intent = self.payment_intent(payment_ref, &expand).await?;
         Ok(charged_method(&intent))
     }
 
     pub(super) async fn method_of_payment(&self, payment_ref: &str) -> Option<Method> {
-        let read = tokio::time::timeout(METHOD_TIMEOUT, self.read_method(payment_ref)).await;
+        let read = tokio::time::timeout(WEBHOOK_ASK_TIMEOUT, self.read_method(payment_ref)).await;
         match read.unwrap_or_else(|_| Err(ProviderError::Unavailable("stripe: no answer in time".into()))) {
             Ok(method) => method,
             Err(e) => {

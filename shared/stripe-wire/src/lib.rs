@@ -7,6 +7,13 @@ use serde_json::Value;
 /// The header a webhook is signed in, in lower case.
 pub const SIGNATURE_HEADER: &str = "stripe-signature";
 
+/// The metadata key every payment of the module `payments` carries, with that module's id of the charge. By it
+/// `store`, which may share the Stripe account, knows a payment that is not its own.
+pub const CHARGE_MARK: &str = "payments_charge";
+
+/// The metadata key every refund made by the module `payments` carries, with that module's id of the refund.
+pub const REFUND_MARK: &str = "payments_refund";
+
 const SIGNATURE_TOLERANCE_SECS: u64 = 300;
 
 const MAX_ERROR_CHARS: usize = 200;
@@ -115,6 +122,14 @@ pub fn error_text(body: &[u8]) -> String {
 
 pub fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
+}
+
+/// What the object's own metadata holds under `key`; `None` also for an empty value.
+pub fn metadata_at<'a>(object: &'a Value, key: &str) -> Option<&'a str> {
+    object
+        .get("metadata")
+        .and_then(|m| str_at(m, key))
+        .filter(|s| !s.is_empty())
 }
 
 /// The id of a reference, which Stripe sends as the id alone or as the whole object.

@@ -69,6 +69,8 @@ pub struct VerifiedEvent {
     pub fact: ProviderFact,
     /// A payment for a session opened for one method, when the event does not say how it was made: `method_used` does.
     pub method_untold: bool,
+    /// The event itself says that its payment is one of the module `payments` and names no order.
+    pub of_payments: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +178,12 @@ pub trait PaymentProvider: Send + Sync {
     /// How the payment was really made; `None` when the provider does not tell or gives no answer.
     async fn method_used(&self, _payment_ref: &str) -> Option<Method> {
         None
+    }
+
+    /// Whether the payment carries the mark of the module `payments` and names no order, so it is surely not the
+    /// store's. Any doubt is an error.
+    async fn is_of_payments(&self, _payment_ref: &str) -> Result<bool, ProviderError> {
+        Ok(false)
     }
 
     async fn create_checkout(
