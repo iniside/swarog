@@ -26,6 +26,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+accountsapi = { workspace = true }
 accountsevents = { workspace = true }
 async-trait = { workspace = true }
 asyncevents = { workspace = true }
@@ -35,6 +36,10 @@ controlplane = { workspace = true }
 controlplanerpc = { workspace = true }
 opsapi = { workspace = true }
 paymentsapi = { workspace = true }
+paymentsevents = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+shippingapi = { workspace = true }
 storeapi = { workspace = true }
 subscriptionsapi = { workspace = true }
 subscriptionsrpc = { workspace = true }

@@ -25,7 +25,9 @@ subscriptionsrpc = { workspace = true }
 storeapi = { workspace = true }
 # Whether a payment provider is armed (`Providers`), the person's saved method and the schedule of the periods.
 paymentsapi = { workspace = true }
-# The person's address book (`Delivery`).
+# The clock of the periods (`payments.period_due`).
+paymentsevents = { workspace = true }
+# The person's address book (`Delivery`) and the address of an order (`Shipments`).
 shippingapi = { workspace = true }
 # Whether a person is a guest and has a verified email (`Contacts`).
 accountsapi = { workspace = true }

@@ -14,7 +14,7 @@
 //! - `next_delivery` is the day of the first delivery without a period here. The schedule runs some days ahead of it.
 //! - `skip_period` is the number of a period the person does not want, before it is opened (`keeping_schema`).
 //! - `obstacle` says since `obstacle_since` why nothing can be delivered, as a card that is gone.
-//! - `skipped` counts the periods without a delivery, `skipped_in_row` those since the last one.
+//! - `skipped` counts the periods without a delivery; `skipped_in_row` those since the last one that the shop could not deliver.
 //!
 //! `periods` has one row per subscription and number, and one open (`closed_at` is NULL) at a time:
 //! - `day` is the day of its delivery, of the time zone `zone`. `state` is `open` and then how it closed, with `state_reason`.

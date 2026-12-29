@@ -7,14 +7,22 @@
 //!   `next_delivery` is at most the days of the notice ahead opens its next number, and any other strike opens nothing and
 //!   sets `schedule_ask_at`. The numbers are counted here, one more than the last row of `periods`; those of
 //!   the schedule can be ahead of them.
-//! - Whoever opens a period writes the `next_delivery` after it (`day_after`) and sets `schedule_ask_at`, since the clock
+//! - Whoever opens a period writes the `next_delivery` after it (`day_following`) and sets `schedule_ask_at`, since the clock
 //!   counts from its own days.
+//! - Whoever sets `schedule_ask_at` raises `version`: a telling in flight clears the request otherwise.
 //! - `wished_days` keeps the day of the month the person moved a delivery to. Without a row it is that of the first period.
-//!   So a day that was cut to the end of a month does not stay cut.
+//!   So a day that was cut to the end of a month does not stay cut. A delivery put off by at most the days of the notice, as
+//!   after a pause, still counts as the one of its wished day (`day_following`).
 //! - A period that is not closed is `open` or `skipped` until something of it is on its way: whoever opens its order gives it
 //!   another word before that, under the person's lock. As long as it has one of the two, the person changes it here.
 //! - A `skipped` one is closed on its day. A `skip_period` that is opened becomes one.
 //! - `charge_from` is NULL while the person was not told the period as it is; it is not charged then.
+//!   A total and a `charge_from` are written only while the contents they were asked and told for still hold.
+//! - After a try that brought nothing the period is `open` again, so that the person can change it, the card first of all. Before
+//!   the next one the state is read under the lock: of one that is paused or ended the period is closed.
+//! - `told_total` is the total of the contents that were told: after a change it is not shown until the next telling.
+//! - To take a card again that the bank renewed is no change here, though the schedule may have lost it: whoever hears of the
+//!   renewal sets `schedule_ask_at`.
 //! - A pause and an end close the period that waits and give its day back to `next_delivery`, unless it was to be skipped.
 //!
 //! `schedule_ask_at` of a subscription that is not `starting` belongs to `take_tellings`.
@@ -34,6 +42,15 @@ CREATE OR REPLACE FUNCTION subscriptions.day_after(p_day date, p_months bigint, 
 LANGUAGE sql IMMUTABLE AS $$
 	SELECT least(m + p_wished - 1, (m + interval '1 month')::date - 1)
 	  FROM (SELECT (date_trunc('month', p_day::timestamp) + make_interval(months => p_months::integer))::date AS m) month
+$$;
+
+-- The day of the delivery after the one of p_day, counted from the wished day p_day stands for: itself, or one it was put off
+-- from by at most p_days_ahead days.
+CREATE OR REPLACE FUNCTION subscriptions.day_following(p_day date, p_months bigint, p_wished integer, p_days_ahead integer)
+RETURNS date LANGUAGE sql IMMUTABLE AS $$
+	SELECT subscriptions.day_after(
+		CASE WHEN subscriptions.day_after(p_day - p_days_ahead, 0, p_wished) BETWEEN p_day - p_days_ahead AND p_day
+		     THEN p_day - p_days_ahead ELSE p_day END, p_months, p_wished)
 $$;
 
 CREATE OR REPLACE FUNCTION subscriptions.wished_day(p_id text) RETURNS integer LANGUAGE sql STABLE AS $$
@@ -57,7 +74,7 @@ DECLARE
 	v_wished integer := subscriptions.wished_day(s.id);
 BEGIN
 	WHILE v_day < p_today LOOP
-		v_day := subscriptions.day_after(v_day, s.rhythm_months, v_wished);
+		v_day := subscriptions.day_following(v_day, s.rhythm_months, v_wished, p_days_ahead);
 	END LOOP;
 	RETURN greatest(v_day, p_today + p_days_ahead);
 END
@@ -81,7 +98,7 @@ BEGIN
 		                    ELSE s.next_delivery END;
 	END IF;
 	LOOP
-		v_day := subscriptions.day_after(v_day, p_months, v_wished);
+		v_day := subscriptions.day_following(v_day, p_months, v_wished, p_days_ahead);
 		EXIT WHEN v_day >= p_today + p_days_ahead;
 	END LOOP;
 	RETURN v_day;
@@ -118,7 +135,7 @@ CREATE OR REPLACE FUNCTION subscriptions.kept_subscription(
 			FROM subscriptions.periods p WHERE p.subscription_id = s.id AND p.closed_at IS NULL),
 		'next_number', n.number, 'next_skipped', s.skip_period IS NOT DISTINCT FROM n.number,
 		'obstacle', coalesce(s.obstacle, (SELECT p.obstacle FROM subscriptions.periods p
-			WHERE p.subscription_id = s.id AND p.closed_at IS NULL)),
+			WHERE p.subscription_id = s.id AND p.closed_at IS NULL AND (p.state = 'open' OR p.obstacle = 'customer_needed'))),
 		'skipped', s.skipped,
 		'rhythm_days', (SELECT coalesce(jsonb_agg(jsonb_build_object('rhythm_months', m,
 				'next_delivery', subscriptions.rhythm_day(s, m, t.today, p_days_ahead)) ORDER BY m), '[]')

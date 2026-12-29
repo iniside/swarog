@@ -4,6 +4,7 @@
 //! subscription with one schedule. Its first period is written with it, and nothing of it is delivered while it is
 //! `starting`.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -454,8 +455,11 @@ impl Service {
     }
 }
 
-/// The job of the starts and of the changes `payments` is told of, until it is told to stop. A pass that fails or panics is logged and the next one runs.
-pub(crate) async fn run(svc: Arc<Service>, mut stop: watch::Receiver<bool>) {
+/// Runs `pass` again and again until it is told to stop. One that fails or panics is logged and the next one runs.
+async fn every_tick<P>(what: &'static str, mut stop: watch::Receiver<bool>, pass: impl Fn() -> P)
+where
+    P: Future<Output = Result<(), Error>>,
+{
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -464,13 +468,29 @@ pub(crate) async fn run(svc: Arc<Service>, mut stop: watch::Receiver<bool>) {
             _ = stop.changed() => return,
             _ = tick.tick() => {}
         }
-        let pass = async { svc.start_due_schedules().await.and(svc.tell_due_schedules().await) };
-        match std::panic::AssertUnwindSafe(pass).catch_unwind().await {
+        match std::panic::AssertUnwindSafe(pass()).catch_unwind().await {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => tracing::warn!(error = %e.msg, "subscriptions: a pass over the schedules failed"),
-            Err(_) => tracing::error!("subscriptions: a pass over the schedules panicked"),
+            Ok(Err(e)) => tracing::warn!(error = %e.msg, what, "subscriptions: a pass failed"),
+            Err(_) => tracing::error!(what, "subscriptions: a pass panicked"),
         }
     }
+}
+
+/// The jobs: one of the starts and of the changes `payments` is told of, one of the periods, which wait longer for answers.
+pub(crate) async fn run(svc: Arc<Service>, stop: watch::Receiver<bool>) {
+    let (starts, periods) = (svc.clone(), svc);
+    let starts = move || {
+        let svc = starts.clone();
+        async move { svc.start_due_schedules().await.and(svc.tell_due_schedules().await) }
+    };
+    let periods = move || {
+        let svc = periods.clone();
+        async move { svc.work_due_periods().await }
+    };
+    tokio::join!(
+        every_tick("schedules", stop.clone(), starts),
+        every_tick("periods", stop, periods)
+    );
 }
 
 #[async_trait]

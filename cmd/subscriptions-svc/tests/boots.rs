@@ -1,6 +1,6 @@
 //! The real subscriptions-svc binary against an empty database of its own, started twice: it migrates, gets ready once it
 //! reaches the edges of its `store`, `payments`, `shipping` and `accounts`, answers over its own edge, as gateway-svc and
-//! admin-svc call it, brings a start that was taken and a later change to its schedule in `payments`, and takes the
+//! admin-svc call it, brings a start that was taken and a later change to its schedule in `payments` and two periods to their paid orders, and takes the
 //! deletion of an account from the log, one from before its first start too.
 
 use std::net::SocketAddr;
@@ -23,6 +23,14 @@ use fake_shop::FakeShop;
 #[path = "../../../modules/subscriptions/src/fake_payments.rs"]
 mod fake_payments;
 use fake_payments::FakePayments;
+#[allow(dead_code)]
+#[path = "../../../modules/subscriptions/src/fake_person.rs"]
+mod fake_person;
+use fake_person::FakePerson;
+#[allow(dead_code)]
+#[path = "../../../modules/subscriptions/src/fake_orders.rs"]
+mod fake_orders;
+use fake_orders::FakeOrders;
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
@@ -146,7 +154,9 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
     for (gone, answers) in [(vec![ANN], false), (vec![ANN, BOB], true)] {
         let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
         let payments = Arc::new(FakePayments::new(CAT, "card"));
-        let peers = listen_as_peers(&ca, answers.then(|| payments.clone()));
+        let person = Arc::new(FakePerson::new("home"));
+        let orders = Arc::new(FakeOrders::new(person.clone()));
+        let peers = listen_as_peers(&ca, answers.then(|| (payments.clone(), person, orders.clone())));
         let mut svc = spawn_svc(&dir, http_port, edge_port, peers.local_addr(), &dsn);
         wait_ready(&mut svc, http_port).await;
         let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
@@ -179,6 +189,19 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
             let kept = payments.kept.lock().unwrap().clone();
             assert_eq!(kept.len(), 1, "{kept:?}");
             assert_eq!((kept[0].user_id.as_str(), kept[0].first_period), (CAT, 2));
+            wait_paid(&pool, 1, &svc).await;
+            // The clock of `payments` strikes; once the period's mail is handed over and its day is there it is charged too.
+            sqlx::query(
+                "UPDATE subscriptions.subscriptions SET next_delivery = (now() AT TIME ZONE 'Europe/Warsaw')::date + 3",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            strike(&pool, &kept[0].reference).await;
+            wait_paid(&pool, 2, &svc).await;
+            let made = orders.made.lock().unwrap().clone();
+            let paid = |o: &fake_orders::MadeOrder| o.state == "paid" && o.address.is_some();
+            assert!(made.len() == 2 && made.iter().all(paid), "{made:?}");
             let keeping = ctx
                 .registry()
                 .try_require::<dyn Keeping>(subscriptionsapi::keeping_rpc::REGISTRY_KEY)
@@ -263,16 +286,23 @@ async fn wait_start(pool: &sqlx::PgPool, expected: &str, svc: &SvcProcess) {
     }
 }
 
-/// All peers behind one edge; without `payments` they know none of the calls.
-fn listen_as_peers(ca: &edge::DevCA, payments: Option<Arc<FakePayments>>) -> edge::RunningServer {
+/// All peers behind one edge; without `peers` they know none of the calls.
+fn listen_as_peers(
+    ca: &edge::DevCA,
+    peers: Option<(Arc<FakePayments>, Arc<FakePerson>, Arc<FakeOrders>)>,
+) -> edge::RunningServer {
     let mut server = edge::Server::new();
-    if let Some(payments) = payments {
+    if let Some((payments, person, orders)) = peers {
         let shop = Arc::new(FakeShop::new());
         let product = (PRODUCT.to_owned(), "Oil".to_owned(), true);
         shop.products.lock().unwrap().push(product);
         storerpc::storefront_rpc::register_server(&mut server, shop.clone());
         paymentsrpc::providers_rpc::register_server(&mut server, shop);
-        paymentsrpc::schedules_rpc::register_server(&mut server, payments);
+        paymentsrpc::schedules_rpc::register_server(&mut server, payments.clone());
+        paymentsrpc::saved_methods_rpc::register_server(&mut server, payments);
+        accountsrpc::contacts_rpc::register_server(&mut server, person);
+        storerpc::recurring_orders_rpc::register_server(&mut server, orders.clone());
+        shippingrpc::shipments_rpc::register_server(&mut server, orders);
     }
     server
         .listen("127.0.0.1:0".parse().unwrap(), ca)
@@ -320,19 +350,65 @@ async fn offer_the_product(caller: Arc<dyn Caller>, answers: bool) {
     assert_eq!(format!("{body:?}").contains("Oil"), answers, "{body:?}");
 }
 
-/// Logs the deletion of an account, as accounts does.
-async fn delete_account(pool: &sqlx::PgPool, user: &str) {
+/// Logs an event, as its owner does.
+async fn emit<T: serde::Serialize + Send + Sync + 'static>(pool: &sqlx::PgPool, event: &bus::EventType<T>, told: &T) {
     let transport = asyncevents::testing::transport(pool.clone());
     let bus = bus::Bus::with_transport(transport.handle());
+    let mut tx = pool.begin().await.unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), event, told).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn delete_account(pool: &sqlx::PgPool, user: &str) {
     let deleted = accountsevents::UserDeleted {
         user_id: user.into(),
         handle: "Gone#0000".into(),
     };
-    let mut tx = pool.begin().await.unwrap();
-    bus.emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_DELETED, &deleted)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    emit(pool, &accountsevents::USER_DELETED, &deleted).await;
+}
+
+/// `payments` tells a period of the schedule.
+async fn strike(pool: &sqlx::PgPool, reference: &str) {
+    let due = paymentsevents::PeriodDue {
+        schedule_id: "schedule".into(),
+        caller: "subscriptions".into(),
+        reference: reference.into(),
+        user_id: CAT.into(),
+        method_id: "card".into(),
+        period: 2,
+        day: "2027-01-31".into(),
+        skipped: 0,
+        next_day: "2027-02-28".into(),
+        zone: "Europe/Warsaw".into(),
+    };
+    emit(pool, &paymentsevents::PERIOD_DUE, &due).await;
+}
+
+/// Waits until the period is paid, with its mail handed over and its day come at once.
+async fn wait_paid(pool: &sqlx::PgPool, number: i64, svc: &SvcProcess) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    loop {
+        let state: Option<String> = sqlx::query_scalar("SELECT state FROM subscriptions.periods WHERE number = $1")
+            .bind(number)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+        if state.as_deref() == Some("paid") {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "period {number} is {state:?}; log:\n{}",
+            svc.log_text()
+        );
+        for sql in [
+            "SELECT subscriptions.mail_handed_over(id, 0) FROM subscriptions.mails WHERE sent_at IS NULL",
+            "UPDATE subscriptions.periods SET charge_from = now(), next_at = now() WHERE closed_at IS NULL AND charge_from > now()",
+        ] {
+            sqlx::query(sql).execute(pool).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 async fn wait_marked(pool: &sqlx::PgPool, users: &[&str], svc: &SvcProcess) {

@@ -9,13 +9,14 @@ use shippingapi::{
     Address, AddressEntry, Delivery, Locker, OrderReturn, OrderReturns, OrderShipment, ProblemChoice, ReturnRequest,
     SavedAddress, Shipment, ShipmentPage,
 };
-use storeapi::{
-    RecurringCart, RecurringCharge, RecurringGiveUp, RecurringOrderAnswer, RecurringOrders, RecurringPrice,
-    RecurringPriceAnswer,
-};
+use storeapi::{RecurringCart, RecurringPrice, RecurringPriceAnswer};
+use tokio::sync::Semaphore;
 
 pub(crate) struct FakePerson {
     pub(crate) contact: Mutex<Result<UserContact, Status>>,
+    /// The next question for the contact is answered only once `release` lets it. It is off again as soon as one waits.
+    pub(crate) hold_contact: Mutex<bool>,
+    pub(crate) release: Semaphore,
     /// The ids of the address book.
     pub(crate) book: Mutex<Result<Vec<String>, Status>>,
     pub(crate) price: Mutex<Result<RecurringPriceAnswer, Status>>,
@@ -53,6 +54,8 @@ impl FakePerson {
     pub(crate) fn new(address: &str) -> FakePerson {
         FakePerson {
             contact: Mutex::new(Ok(contact(true, Some(false)))),
+            hold_contact: Mutex::new(false),
+            release: Semaphore::new(0),
             book: Mutex::new(Ok(vec![address.into()])),
             price: Mutex::new(Ok(price(3_300))),
             carts: Mutex::new(Vec::new()),
@@ -63,33 +66,18 @@ impl FakePerson {
 #[async_trait]
 impl Contacts for FakePerson {
     async fn contact_of(&self, _user_id: String) -> Result<UserContact, Error> {
+        let held = std::mem::take(&mut *self.hold_contact.lock().unwrap());
+        if held {
+            self.release.acquire().await.unwrap().forget();
+        }
         scripted(&self.contact)
     }
 }
 
-#[async_trait]
-impl RecurringOrders for FakePerson {
-    async fn recurring_price(&self, cart: RecurringCart) -> Result<RecurringPriceAnswer, Error> {
+impl FakePerson {
+    pub(crate) fn price_of(&self, cart: RecurringCart) -> Result<RecurringPriceAnswer, Error> {
         self.carts.lock().unwrap().push(cart);
         scripted(&self.price)
-    }
-
-    async fn open_recurring_order(
-        &self,
-        _user_id: String,
-        _key: String,
-        _cart: RecurringCart,
-        _most_total: i64,
-    ) -> Result<RecurringOrderAnswer, Error> {
-        unreachable!("no start asks this")
-    }
-
-    async fn charge_recurring_order(&self, _order_id: String, _method_id: String) -> Result<RecurringCharge, Error> {
-        unreachable!("no start asks this")
-    }
-
-    async fn give_up_recurring_order(&self, _order_id: String) -> Result<RecurringGiveUp, Error> {
-        unreachable!("no start asks this")
     }
 }
 

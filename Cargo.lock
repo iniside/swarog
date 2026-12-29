@@ -7454,6 +7454,7 @@ dependencies = [
  "lifecycle",
  "opsapi",
  "paymentsapi",
+ "paymentsevents",
  "serde",
  "serde_json",
  "shippingapi",
@@ -7470,6 +7471,7 @@ dependencies = [
 name = "subscriptions-svc"
 version = "0.1.0"
 dependencies = [
+ "accountsapi",
  "accountsevents",
  "accountsrpc",
  "anyhow",
@@ -7484,9 +7486,13 @@ dependencies = [
  "metrics",
  "opsapi",
  "paymentsapi",
+ "paymentsevents",
  "paymentsrpc",
  "remote",
  "reqwest",
+ "serde",
+ "serde_json",
+ "shippingapi",
  "shippingrpc",
  "sqlx",
  "storeapi",

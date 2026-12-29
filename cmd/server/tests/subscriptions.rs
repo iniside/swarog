@@ -1,6 +1,6 @@
 //! The real monolith against an empty database of its own: it gets ready with the subscriptions module in it, answers
 //! through its front door that nothing can be subscribed to, and its job asks the real `payments` about a start and tells it
-//! what a person changes later.
+//! what a person changes later, and a period `payments` tells is opened.
 #![cfg(feature = "subscriptions")]
 
 mod support;
@@ -73,7 +73,8 @@ async fn the_monolith_starts_nothing_from_outside_and_brings_changes_to_the_real
     .execute(&monolith.pool)
     .await
     .unwrap();
-    sqlx::query("UPDATE subscriptions.subscriptions SET state_reason = 'customer'")
+    // Its next delivery is far away, so that no period comes due meanwhile.
+    sqlx::query("UPDATE subscriptions.subscriptions SET state_reason = 'customer', next_delivery = current_date + 40")
         .execute(&monolith.pool)
         .await
         .unwrap();
@@ -110,6 +111,37 @@ async fn the_monolith_starts_nothing_from_outside_and_brings_changes_to_the_real
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+
+    // Its delivery comes near: the real clock strikes and the period is opened, with the clock set to the one after it. The
+    // store does not sell the product, so it waits and nothing is ordered.
+    sqlx::query(
+        "UPDATE subscriptions.subscriptions SET next_delivery = (now() AT TIME ZONE 'Europe/Warsaw')::date + 3, \
+         version = version + 1, schedule_ask_at = now()",
+    )
+    .execute(&monolith.pool)
+    .await
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let stand: String = sqlx::query_scalar(
+            "SELECT concat_ws(' ', (SELECT string_agg(concat_ws(' ', number, state, obstacle), ', ' ORDER BY number) \
+             FROM subscriptions.periods), (SELECT s.next_delivery - p.next_day FROM payments.schedules p \
+             JOIN subscriptions.subscriptions s ON s.schedule_ref = p.reference \
+             WHERE s.next_delivery > (now() AT TIME ZONE 'Europe/Warsaw')::date + 3))",
+        )
+        .fetch_one(&monolith.pool)
+        .await
+        .unwrap();
+        if stand == "1 ended, 2 open not_offered 3" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{stand}; log:\n{}",
+            monolith.server.log_text()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
     monolith.down().await;
 }

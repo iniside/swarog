@@ -3,11 +3,12 @@ use std::sync::Arc;
 use accountsapi::{Contacts, UserContact};
 use opsapi::{Error, Identity, Status};
 use paymentsapi::{HeldMethodState, IntervalUnit, SavedMethods, ScheduleAnswer, Schedules};
-use shippingapi::Delivery;
+use shippingapi::{Delivery, Shipments};
 use sqlx::PgPool;
 use storeapi::{RecurringOrders, RecurringPriceAnswer, RecurringRefusal};
 use subscriptionsapi::*;
 
+use crate::fake_orders::FakeOrders;
 use crate::fake_payments::{FakePayments, Script};
 use crate::fake_person::{contact, price, FakePerson};
 use crate::fake_shop::FakeShop;
@@ -26,6 +27,7 @@ pub(crate) struct Shop {
     store: Arc<FakeShop>,
     pub(crate) payments: Arc<FakePayments>,
     pub(crate) person: Arc<FakePerson>,
+    pub(crate) orders: Arc<FakeOrders>,
     pub(crate) product: String,
 }
 
@@ -34,7 +36,9 @@ impl Shop {
         let (svc, store) = service(&pool, open).await;
         let payments = Arc::new(FakePayments::new(ANN, CARD));
         let person = Arc::new(FakePerson::new(HOME));
-        let _ = svc.recurring.set(person.clone() as Arc<dyn RecurringOrders>);
+        let orders = Arc::new(FakeOrders::new(person.clone()));
+        let _ = svc.recurring.set(orders.clone() as Arc<dyn RecurringOrders>);
+        let _ = svc.shipments.set(orders.clone() as Arc<dyn Shipments>);
         let _ = svc.contacts.set(person.clone() as Arc<dyn Contacts>);
         let _ = svc.delivery.set(person.clone() as Arc<dyn Delivery>);
         let _ = svc.saved_methods.set(payments.clone() as Arc<dyn SavedMethods>);
@@ -52,6 +56,7 @@ impl Shop {
             store,
             payments,
             person,
+            orders,
             product,
         }
     }

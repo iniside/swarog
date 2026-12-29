@@ -4,10 +4,11 @@
 //! The operator prepares the offers (`offers`) on a page of the admin (`admin`). `Offers` tells a visitor what can be
 //! subscribed to (`service`): `store` says what is on sale and `payments` whether anything can be charged. `Subscribing`
 //! starts a subscription (`starting`) after a text (`consent`), with a schedule in `payments`, and `Keeping` lists and changes
-//! those of a person (`keeping`), of which `payments` is told afterwards (`telling`). As long as nobody can do that
+//! those of a person (`keeping`), of which `payments` is told afterwards (`telling`). `payments` tells when a period is due, and a worker
+//! takes it to its paid order (`periods`). As long as nobody can do that
 //! (`service::START_OPEN`) the first answers with nothing and the second refuses. `user.deleted` marks the account and
-//! ends its subscriptions (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`, `subscriptions_schema` and
-//! `keeping_schema`.
+//! ends its subscriptions (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`, `subscriptions_schema`,
+//! `keeping_schema` and `periods_schema`.
 
 mod admin;
 #[doc(hidden)]
@@ -16,6 +17,8 @@ mod consent;
 mod keeping;
 mod keeping_schema;
 mod offers;
+mod periods;
+mod periods_schema;
 mod purge;
 mod schema;
 mod service;
@@ -30,7 +33,7 @@ use accountsapi::Contacts;
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use paymentsapi::{Providers, SavedMethods, Schedules};
-use shippingapi::Delivery;
+use shippingapi::{Delivery, Shipments};
 use storeapi::{RecurringOrders, Storefront};
 use subscriptionsapi::{Keeping, Offers, Subscribing};
 use tokio::sync::watch;
@@ -124,6 +127,20 @@ impl Module for SubscriptionsModule {
             ctx.registry()
                 .require::<dyn Delivery>(shippingapi::delivery_rpc::REGISTRY_KEY),
         );
+        let _ = svc.shipments.set(
+            ctx.registry()
+                .require::<dyn Shipments>(shippingapi::shipments_rpc::REGISTRY_KEY),
+        );
+        ctx.bus().on_tx(
+            periods::PERIOD_DUE_SUB,
+            &paymentsevents::PERIOD_DUE,
+            |mut delivery, e: paymentsevents::PeriodDue| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    periods::on_period_due(conn, &e).await
+                })
+            },
+        );
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
@@ -196,6 +213,8 @@ impl Module for SubscriptionsModule {
     }
 }
 
+#[cfg(test)]
+mod fake_orders;
 #[cfg(test)]
 mod fake_payments;
 #[cfg(test)]

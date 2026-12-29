@@ -82,7 +82,6 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 const ALLOW_UNSUBSCRIBED: &[&str] = &[
     // Told to the products that charge saved methods; the subscriptions of the shop are the first of them.
     "payments.method_changed",
-    "payments.period_due",
     "payments.schedule_changed",
     // The store copies the lines of a payout when it hears of it (payouts step 3).
     "payments.payout_changed",

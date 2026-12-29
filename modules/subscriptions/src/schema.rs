@@ -11,12 +11,13 @@
 //!   A writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
 //!
-//! The subscriptions and their periods are in `subscriptions_schema`, what changes them later in `keeping_schema`.
+//! The subscriptions and their periods are in `subscriptions_schema`, what changes them later in `keeping_schema`, how
+//! a period comes to its paid order in `periods_schema`.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
 
-use crate::{keeping_schema, subscriptions_schema};
+use crate::{keeping_schema, periods_schema, subscriptions_schema};
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS subscriptions;
@@ -52,5 +53,5 @@ $$;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     let ddl = Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL);
-    keeping_schema::with_keeping(subscriptions_schema::with_tables(ddl))
+    periods_schema::with_periods(keeping_schema::with_keeping(subscriptions_schema::with_tables(ddl)))
 }

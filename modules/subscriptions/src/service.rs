@@ -12,7 +12,7 @@ use accountsapi::Contacts;
 use async_trait::async_trait;
 use opsapi::Error;
 use paymentsapi::{Providers, SavedMethods, Schedules};
-use shippingapi::Delivery;
+use shippingapi::{Delivery, Shipments};
 use sqlx::PgPool;
 use storeapi::{ProductCheck, ProductKind, RecurringOrders, Storefront, MAX_CART_LINES};
 use subscriptionsapi::{Offer, Offers, MAX_ASKED_PRODUCTS};
@@ -36,6 +36,7 @@ pub(crate) struct Service {
     pub(crate) schedules: OnceLock<Arc<dyn Schedules>>,
     pub(crate) contacts: OnceLock<Arc<dyn Contacts>>,
     pub(crate) delivery: OnceLock<Arc<dyn Delivery>>,
+    pub(crate) shipments: OnceLock<Arc<dyn Shipments>>,
 }
 
 /// What another module serves, once `init` has wired it.
@@ -56,6 +57,7 @@ impl Service {
             schedules: OnceLock::new(),
             contacts: OnceLock::new(),
             delivery: OnceLock::new(),
+            shipments: OnceLock::new(),
         }
     }
 
