@@ -301,6 +301,7 @@ async fn standalone_unset_env_is_todays_defaults() {
             ("/store/pay".to_string(), String::new()),
             ("/store/media".to_string(), String::new()),
             ("/payments/pretended".to_string(), String::new()),
+            ("/payments/webhooks".to_string(), String::new()),
         ],
         "an unset origin stays BLANK — the proxy table drops the route and it 404s",
     );
@@ -460,6 +461,7 @@ async fn the_accounts_origin_serves_every_browser_prefix() {
         ("/store/pay".to_string(), "127.0.0.1:8105".to_string()),
         ("/store/media".to_string(), "127.0.0.1:8105".to_string()),
         ("/payments/pretended".to_string(), "127.0.0.1:8112".to_string()),
+        ("/payments/webhooks".to_string(), "127.0.0.1:8112".to_string()),
     ];
     let agent = FakeAgent::healthy();
     let from_agent = resolve_managed(&agent).await.unwrap();
@@ -552,6 +554,7 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
             ("/store/pay".to_string(), "127.0.0.1:8105".to_string()),
             ("/store/media".to_string(), "127.0.0.1:8105".to_string()),
             ("/payments/pretended".to_string(), "127.0.0.1:8112".to_string()),
+            ("/payments/webhooks".to_string(), "127.0.0.1:8112".to_string()),
         ],
     );
 }

@@ -152,6 +152,16 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         let status = providers.provider_status().await.unwrap();
         assert_eq!(status, ProviderStatus { armed: key.is_some() });
         a_card_is_saved_on_the_page(&pool, http_port).await;
+        // The route is there for a real provider; the pretended one is read at the same place.
+        let route = format!("http://127.0.0.1:{http_port}/payments/webhooks/fake");
+        let unsigned = reqwest::Client::new().post(route).body("{}").send().await.unwrap();
+        assert_eq!(unsigned.status().as_u16(), if key.is_some() { 400 } else { 503 });
+        if key.is_some() {
+            // The first card was saved while no provider was armed, so its webhook waited.
+            wait_told(&pool, 2, &svc).await;
+        } else {
+            assert_eq!(savings_told(&pool).await, (1, Vec::new()));
+        }
         let log = svc.log_text();
         assert_eq!(log.contains(NO_KEY), key.is_none(), "{log}");
         assert!(!log.contains(KEY) && !log.contains(SECRET));
@@ -252,6 +262,26 @@ async fn a_card_is_saved_on_the_page(pool: &sqlx::PgPool, http_port: u16) {
         .body("choice=good");
     let answer = press.send().await.unwrap();
     assert_eq!(answer.headers()["location"], "https://shop.test/back");
+}
+
+/// How many webhooks of the pretended provider were not taken, and the kept facts that a saving has moved.
+async fn savings_told(pool: &sqlx::PgPool) -> (i64, Vec<String>) {
+    let unsent = "SELECT count(*) FROM payments.fake_events WHERE sent_at IS NULL";
+    let kept = "SELECT concat_ws(' ', provider, account, mode, s.state) FROM payments.webhook_facts f \
+                  JOIN payments.fake_savings s ON s.ref = f.fact #>> '{saving,saving_ref}'";
+    (
+        sqlx::query_scalar(unsent).fetch_one(pool).await.unwrap(),
+        sqlx::query_scalar(kept).fetch_all(pool).await.unwrap(),
+    )
+}
+
+async fn wait_told(pool: &sqlx::PgPool, savings: usize, svc: &SvcProcess) {
+    let expected = (0, vec!["fake pretended test saved".to_owned(); savings]);
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    while savings_told(pool).await != expected {
+        assert!(Instant::now() < deadline, "not told; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// Logs the deletion of an account, as accounts does.

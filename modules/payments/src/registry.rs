@@ -55,12 +55,10 @@ pub(crate) trait Kind: Send + Sync {
 
 /// A provider that can be used, for the one account its secrets are of.
 pub(crate) struct Armed {
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing is saved or charged yet"))]
     pub account: ProviderAccount,
     /// The version of the secrets, for the writer of a row [`OPEN_ELSEWHERE_SQL`] counts as open.
     #[cfg_attr(not(test), expect(dead_code, reason = "nothing is saved or charged yet"))]
     pub version: i64,
-    #[expect(dead_code, reason = "nothing is saved or charged yet")]
     pub provider: Arc<dyn PaymentProvider>,
 }
 
@@ -116,19 +114,23 @@ impl Registry {
         Ok(self.kind(&name).and_then(|kind| Registry::arm(kind, &stored)))
     }
 
+    /// The provider `provider` as it is set up now, whether or not it is the current one; `None` when it is not armed.
+    pub(crate) async fn armed(&self, provider: &str) -> Result<Option<Armed>, Error> {
+        let (Some(kek), Some(kind)) = (&self.kek, self.kind(provider)) else {
+            return Ok(None);
+        };
+        let stored = load_secrets(&self.pool, kek, provider).await.map_err(internal)?;
+        Ok(stored.and_then(|stored| Registry::arm(kind, &stored)))
+    }
+
     /// The provider something was kept under, for that account and mode only: under a key of another account or mode
     /// it would be looked for in the wrong place and not found.
     #[cfg_attr(not(test), expect(dead_code, reason = "nothing is kept under an account yet"))]
     pub(crate) async fn of(&self, provider: &str, account: &ProviderAccount) -> Result<Armed, Error> {
-        let not_available = || Error::unavailable(format!("payments: the provider {provider} is not available"));
-        let (Some(kek), Some(kind)) = (&self.kek, self.kind(provider)) else {
-            return Err(not_available());
-        };
-        let stored = load_secrets(&self.pool, kek, provider).await.map_err(internal)?;
-        stored
-            .and_then(|stored| Registry::arm(kind, &stored))
+        let armed = self.armed(provider).await?;
+        armed
             .filter(|armed| armed.account == *account)
-            .ok_or_else(not_available)
+            .ok_or_else(|| Error::unavailable(format!("payments: the provider {provider} is not available")))
     }
 }
 

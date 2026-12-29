@@ -341,12 +341,12 @@ const ADDR_SPECS: &[AddrSpec] = &[
         },
         env_default: "",
     },
-    // The page of the pretended provider of payments.
+    // The page of the pretended provider of payments, and the webhooks of every provider.
     AddrSpec {
         env_key: "PAYMENTS_HTTP_ADDR",
         provider: "payments",
         class: AddrClass::Passthrough {
-            prefixes: &["/payments/pretended"],
+            prefixes: &["/payments/pretended", "/payments/webhooks"],
         },
         env_default: "",
     },

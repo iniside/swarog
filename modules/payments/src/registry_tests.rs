@@ -68,16 +68,29 @@ impl Kind for Acquirer {
         Ok(ProviderAccount { id, mode })
     }
 
-    fn connect(&self, _set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
-        Some(Arc::new(Unasked))
+    fn connect(&self, set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
+        Some(Arc::new(Teller {
+            hook: set.secrets["hook"].clone(),
+        }))
     }
 }
 
-/// Nothing is sent to it in these tests.
-struct Unasked;
+/// The header [`Teller`] looks for its secret in.
+pub(crate) const HOOK_HEADER: &str = "x-hook";
+
+/// A webhook of [`Teller`]: the event as it will be read.
+pub(crate) fn told(event_id: &str, fact: &WebhookFact) -> Vec<u8> {
+    serde_json::to_vec(&json!({"event_id": event_id, "fact": fact})).unwrap()
+}
+
+/// Answers for a payment by its reference: `marked/<charge>` carries our mark, `plain/…` none, `missing/…` is not
+/// held, `refused/…`, `away/…` and `silent/…` give no answer. Anything else asked is a failure of the test.
+struct Teller {
+    hook: String,
+}
 
 #[async_trait]
-impl PaymentProvider for Unasked {
+impl PaymentProvider for Teller {
     async fn start_saving(&self, _: &SavingRequest) -> Result<SavingPage, ProviderError> {
         unreachable!()
     }
@@ -87,8 +100,26 @@ impl PaymentProvider for Unasked {
     async fn charge(&self, _: &ChargeRequest) -> Result<HeldCharge, ProviderError> {
         unreachable!()
     }
-    async fn find_charge(&self, _: &ChargeQuery) -> Result<Option<HeldCharge>, ProviderError> {
-        unreachable!()
+    async fn find_charge(&self, query: &ChargeQuery) -> Result<Option<HeldCharge>, ProviderError> {
+        let ChargeQuery::Payment { payment_ref } = query else {
+            unreachable!()
+        };
+        let charge_id = match payment_ref.split_once('/').unwrap() {
+            ("marked", charge_id) => Some(charge_id.to_owned()),
+            ("plain", _) => None,
+            ("missing", _) => return Ok(None),
+            ("refused", _) => return Err(ProviderError::Refused("no".into())),
+            ("away", _) => return Err(ProviderError::NotSent("away".into())),
+            ("silent", _) => std::future::pending().await,
+            _ => panic!("nobody asks about {payment_ref}"),
+        };
+        Ok(Some(HeldCharge {
+            payment_ref: payment_ref.clone(),
+            charge_id,
+            amount: 1,
+            currency: "PLN".into(),
+            state: ChargeState::Succeeded,
+        }))
     }
     async fn cancel_charge(&self, _: &str) -> Result<HeldCharge, ProviderError> {
         unreachable!()
@@ -108,8 +139,16 @@ impl PaymentProvider for Unasked {
     async fn remove_customer(&self, _: &str) -> Result<(), ProviderError> {
         unreachable!()
     }
-    fn read_webhook(&self, _: &[(String, String)], _: &[u8]) -> Result<Option<WebhookEvent>, ProviderError> {
-        unreachable!()
+    fn read_webhook(&self, headers: &[(String, String)], body: &[u8]) -> Result<Option<WebhookEvent>, ProviderError> {
+        if !headers.contains(&(HOOK_HEADER.to_owned(), self.hook.clone())) {
+            return Err(ProviderError::Refused("bad signature".into()));
+        }
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let fact = serde_json::from_value(body["fact"].clone()).ok();
+        Ok(fact.map(|fact| WebhookEvent {
+            event_id: body["event_id"].as_str().unwrap().to_owned(),
+            fact,
+        }))
     }
 }
 

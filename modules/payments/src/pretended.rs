@@ -241,7 +241,6 @@ impl From<Dispute> for HeldDispute {
 }
 
 /// A webhook as it goes out.
-#[cfg_attr(not(test), expect(dead_code, reason = "no webhook is received yet"))]
 pub(crate) struct SignedWebhook {
     pub event_id: String,
     pub headers: Vec<(String, String)>,
@@ -301,7 +300,6 @@ impl Pretended {
         read(&self.ask(question).await?.unwrap_or_default())
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "no webhook is received yet"))]
     pub(crate) fn sign(&self, event_id: String, body: Vec<u8>, at_secs: u64) -> SignedWebhook {
         let signature = stripewire::signature(&self.key, &body, at_secs);
         SignedWebhook {
@@ -313,7 +311,6 @@ impl Pretended {
 
     /// The oldest webhooks that were not taken yet, signed now with the secret of today. Each comes again until
     /// [`Pretended::taken`] names it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no webhook is received yet"))]
     pub(crate) async fn unsent(&self, limit: i64) -> Result<Vec<SignedWebhook>, sqlx::Error> {
         let rows: Vec<(String, String)> = sqlx::query_as("SELECT event_id, body FROM payments.fake_unsent($1)")
             .bind(limit)
@@ -326,7 +323,6 @@ impl Pretended {
             .collect())
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "no webhook is received yet"))]
     pub(crate) async fn taken(&self, event_ids: &[String]) -> Result<(), sqlx::Error> {
         sqlx::query("UPDATE payments.fake_events SET sent_at = now() WHERE id = ANY($1) AND sent_at IS NULL")
             .bind(event_ids)

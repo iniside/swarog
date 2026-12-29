@@ -14,12 +14,15 @@
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`payments.lock_user`). A
 //!   writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
+//! - `webhook_facts` (in `facts`): what a checked webhook told, once per event and never its body, for 90 days, with
+//!   the account and the mode it is true for. It waits for a part of the module and not for the provider, so it does not
+//!   keep the account from being changed.
 //! - `fake_*`: what the pretended provider knows, described in `fake_schema`. Nothing of the module reads them.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
 
-use crate::fake_schema;
+use crate::{facts, fake_schema};
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS payments;
@@ -61,5 +64,6 @@ $$;
 "#;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
-    fake_schema::with_tables(Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL))
+    let ddl = Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL);
+    fake_schema::with_tables(facts::with_table(ddl))
 }

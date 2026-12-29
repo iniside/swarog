@@ -2551,6 +2551,7 @@ dependencies = [
  "metrics",
  "opsapi",
  "opscatalog",
+ "payments",
  "rcgen 0.13.2",
  "registry",
  "remote",

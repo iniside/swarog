@@ -31,6 +31,10 @@ async fn the_monolith_boots_with_and_without_the_key_and_says_that_no_provider_i
         assert_eq!(status, 200, "log:\n{log}");
         assert_eq!(resp.json::<Value>().await.unwrap(), json!({"armed": false}));
         assert_eq!(log.contains(NO_KEY), !with_key, "log:\n{log}");
+        let webhook = format!("{}/payments/webhooks/nobody", monolith.origin);
+        let answer = monolith.http.post(webhook).body("{}").send().await.unwrap();
+        assert_eq!(answer.status().as_u16(), 404);
+        assert_eq!(answer.text().await.unwrap(), "no payment provider \"nobody\"");
         monolith.down().await;
     }
 }

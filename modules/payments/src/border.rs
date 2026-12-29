@@ -109,7 +109,7 @@ pub enum ChargeQuery {
 }
 
 /// A payment as the provider holds it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldCharge {
     pub payment_ref: String,
     /// Our mark; `None` on a payment this module did not make.
@@ -119,7 +119,8 @@ pub struct HeldCharge {
     pub state: ChargeState,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ChargeState {
     /// The provider has not decided yet.
     Pending,
@@ -132,7 +133,8 @@ pub enum ChargeState {
     Cancelled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DeclineReason {
     NoFunds,
     Expired,
@@ -150,7 +152,7 @@ pub struct RefundRequest {
 }
 
 /// A refund as the provider holds it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldRefund {
     pub refund_ref: String,
     /// Our mark; `None` on a refund made at the provider.
@@ -161,7 +163,8 @@ pub struct HeldRefund {
     pub state: RefundState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RefundState {
     /// Accepted; it waits for the provider, the bank or the person.
     Pending,
@@ -173,7 +176,7 @@ pub enum RefundState {
 
 /// A dispute as the provider holds it: the bank has taken the money back. A mere question of the bank, which takes
 /// no money, is none until it becomes one. A payment can have several.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldDispute {
     pub dispute_ref: String,
     pub payment_ref: String,
@@ -184,7 +187,8 @@ pub struct HeldDispute {
 }
 
 /// No state is the last one: a lost dispute can be appealed or still be won.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DisputeState {
     /// Not decided; the money is taken.
     Opened,
@@ -203,7 +207,11 @@ pub struct WebhookEvent {
 
 /// A state here is the one at the time of the event, and events come in any order: where two disagree, a lookup
 /// tells which holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// It is stored as JSON for 90 days and read by other versions of the module: fields and kinds are only added, a new
+/// field with a default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WebhookFact {
     /// The saving has moved; `saving_state` tells how it stands, as the event has no data of the card.
     Saving {

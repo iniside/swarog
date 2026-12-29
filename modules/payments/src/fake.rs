@@ -21,6 +21,13 @@ pub(crate) struct Fake {
     pub(crate) pool: PgPool,
 }
 
+impl Fake {
+    pub(crate) fn speaking(&self, set: &SealedSet) -> Option<Pretended> {
+        let secret = set.secrets.get(WEBHOOK_SECRET)?;
+        Some(Pretended::new(self.pool.clone(), secret))
+    }
+}
+
 #[async_trait]
 impl Kind for Fake {
     fn name(&self) -> &'static str {
@@ -57,7 +64,6 @@ impl Kind for Fake {
     }
 
     fn connect(&self, set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
-        let secret = set.secrets.get(WEBHOOK_SECRET)?;
-        Some(Arc::new(Pretended::new(self.pool.clone(), secret)))
+        Some(Arc::new(self.speaking(set)?))
     }
 }

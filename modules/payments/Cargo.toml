@@ -27,14 +27,14 @@ sealing = { workspace = true }
 # The webhooks of the pretended provider are signed the way Stripe signs its own.
 ring = { workspace = true }
 stripewire = { workspace = true }
-# The page of the pretended provider.
+# The route of the webhooks and the page of the pretended provider.
 axum = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# The time limit of a call to a provider, and the runtime of the conformance probe.
+# The time limit of a call to a provider, the job of the webhooks and the runtime of the conformance probe.
 tokio = { workspace = true }
 tracing = { workspace = true }
 
