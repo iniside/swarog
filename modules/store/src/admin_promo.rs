@@ -411,7 +411,7 @@ fn entered_of(input: &BTreeMap<String, String>, errors: &mut BTreeMap<String, St
 }
 
 /// The one thing each word means, or what is wrong with the first word that does not name exactly one.
-fn each_names_one(typed: &[String], found: &[(String, String)], what: &str) -> Result<(), String> {
+pub(super) fn each_names_one(typed: &[String], found: &[(String, String)], what: &str) -> Result<(), String> {
     for word in typed {
         let ids: BTreeSet<&str> = found
             .iter()

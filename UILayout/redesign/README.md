@@ -34,6 +34,7 @@ Topbar controls (mockup only):
 | Item catalog (Economy) | `items.html` |
 | Shop admin: orders (attention queue, the customer's choice on an order short of stock and its filter, refund by payment ref; `?stage=after` = after the verified refund of the mismatch payment), products and offers with the families' shop texts, payment providers (write-only secret; `?secret=unset`) | `store-orders.html`, `store-products.html`, `store-providers.html` |
 | Payouts to the bank account (list, one payout with the order behind each line, paid orders in no payout, the pretended payout) | `store-payouts.html`, `store-payouts.html?p=ppo-31` |
+| Extras a customer adds to a product: an engraving, a gift wrap (list with the closed switch and why, the form; `?extras=none` = before the first one) | `store-extras.html`, `store-extras.html?extras=none` |
 | Subscriptions (list with what needs attention, one subscription with its deliveries, orders, mails, schedule and the operators' changes; paused by an operator; a deleted account) | `shop-subscriptions.html`, `shop-subscriptions.html?s=sub-41`, `?s=sub-38`, `?s=sub-22` |
 | Shipping (mark shipped with tracking, mark delivered) | `shipping.html` |
 | ERP (connection, write-only API key `?key=unset`, sync, attention, skipped products, the fake provider is the default and shows the fake ERP controls; `?provider=odoo` shows the Odoo connection and hides them) | `erp.html`, `erp.html?provider=odoo` |

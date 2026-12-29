@@ -40,6 +40,7 @@ mod company_prices;
 mod company_quote;
 pub mod conformance;
 mod delivery;
+mod extra_offers;
 mod facets;
 mod fake;
 mod fake_parts;
@@ -499,6 +500,7 @@ impl Module for StoreModule {
             .sql(delivery::DELIVERY_FUNCTIONS_DDL)
             .sql(delivery::DELIVERY_KIND_TABLES_DDL)
             .sql(delivery::DELIVERY_KIND_FUNCTIONS_DDL)
+            .sql(extra_offers::EXTRA_OFFERS_DDL)
             .sql(order_delivery::ORDER_DELIVERY_TABLES_DDL)
             .sql(order_delivery::ORDER_DELIVERY_KIND_TABLES_DDL)
             .sql(order_delivery::ORDER_DELIVERY_DAYS_TABLES_DDL)
@@ -958,8 +960,6 @@ mod checkout_code_tests;
 mod checkout_sets_tests;
 #[cfg(test)]
 mod delivery_goods_tests;
-#[cfg(test)]
-mod delivery_kind_tests;
 #[cfg(test)]
 mod families_tests;
 #[cfg(test)]

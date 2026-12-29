@@ -43,13 +43,14 @@ CREATE TABLE IF NOT EXISTS store.delivery_method_kinds (
 );
 "#;
 
-/// Whether `store.products p` is goods: not the ERP product that a delivery method, on or off, is sold
+/// Whether `store.products p` is goods: not the ERP product that a delivery method or an extra, on or off, is sold
 /// as. Only the ERP feed's products can be: the same reference in another source is another product.
-/// `NOT IN` over a plain subquery reads the methods once per statement, not once per product.
+/// `NOT IN` over a plain subquery reads the methods and extras once per statement, not once per product.
 macro_rules! is_goods {
     () => {
         "(p.source <> 'erp' OR p.external_ref NOT IN \
-           (SELECT dm.erp_ref FROM store.delivery_methods dm WHERE dm.erp_ref IS NOT NULL))"
+           (SELECT dm.erp_ref FROM store.delivery_methods dm WHERE dm.erp_ref IS NOT NULL \
+            UNION ALL SELECT eo.erp_ref FROM store.extra_offers eo WHERE eo.erp_ref IS NOT NULL))"
     };
 }
 
@@ -350,6 +351,10 @@ impl Service {
         Ok(rows.into_iter().filter_map(method_of).collect())
     }
 }
+
+#[cfg(test)]
+#[path = "delivery_kind_tests.rs"]
+mod kind_tests;
 
 #[cfg(test)]
 #[path = "delivery_tests.rs"]

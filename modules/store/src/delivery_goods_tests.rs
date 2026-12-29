@@ -1,14 +1,16 @@
-//! The ERP product a delivery method is sold as is no goods, in every read a customer has and in the
-//! checkout, for as long as a method names it.
+//! The ERP product a delivery method or an extra is sold as is no goods, in every read a customer has and in the
+//! checkout, for as long as one names it.
 
 use std::collections::BTreeSet;
 
 use opsapi::Status;
+use sqlx::PgPool;
 use storeapi::*;
 use testdb::test_pool;
 
 use crate::delivery::tests::{forget, settings, CURRENCY};
 use crate::delivery::{MethodSaved, MethodSettings};
+use crate::extra_offers::{tests as extras, ExtraSettings};
 use crate::families_tests::{family_id, in_group};
 use crate::family_reads_tests::{retire_everything, walk};
 use crate::listing_tests::{axis, by_axes, in_category};
@@ -143,6 +145,8 @@ async fn goods_in(svc: &Service, id: &str, category: &str, payer: &str) -> BTree
         .unwrap();
     let by_code = svc.products_by_code(vec![code]).await.unwrap().remove(0);
     note("products_by_code", by_code.products.iter().any(|p| p.product_id == id));
+    let quote = svc.quote_cart(vec![line(id, 1)], None, None).await;
+    note("quote", quote.is_ok_and(|q| q.total == 700));
     match svc.checkout(user(), cart(id, payer)).await {
         Ok(_) => note("checkout", true),
         Err(e) => {
@@ -153,43 +157,103 @@ async fn goods_in(svc: &Service, id: &str, category: &str, payer: &str) -> BTree
     found
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_product_is_no_goods_while_a_method_names_it_and_again_after() {
-    let Some(pool) = test_pool().await else { return };
-    let _serial = DB_LOCK.lock().await;
-    let svc = service(&pool).await;
-    retire_everything(&pool).await;
-    forget(&pool).await;
+/// All that [`goods_in`] can find.
+const EVERYWHERE: [&str; 16] = [
+    "list_products",
+    "list_families",
+    "price order",
+    "category facet",
+    "price facet",
+    "category filter",
+    "query",
+    "suggestion",
+    "get_product",
+    "reduction",
+    "get_family",
+    "check_products",
+    "family_cards",
+    "products_by_code",
+    "quote",
+    "checkout",
+];
+
+/// The only goods of the shop: one product in a category of its own and a knife, and a delivery that is free.
+struct TwoProducts {
+    sku: String,
+    id: String,
+    category: String,
+    knife: String,
+    payer: String,
+}
+
+async fn two_products(svc: &Service, pool: &PgPool) -> TwoProducts {
+    retire_everything(pool).await;
+    forget(pool).await;
     let (sku, knife, category) = (unique("sku-"), unique("sku-"), unique("c-"));
     let mut post = in_category(priced_in_test_currency(decl(&sku, 0), 900), &category);
     post.title = format!("{WORD} przesyłka");
     let mut goods = priced_in_test_currency(decl(&knife, 0), 5_000);
     goods.title = "Santoku".into();
-    feed(&svc, vec![post.clone(), goods]).await;
+    feed(svc, vec![post.clone(), goods]).await;
     post.offer.price = 700;
     svc.upsert_products(ERP.into(), vec![post]).await.unwrap();
-    let id = id_of(&pool, ERP, &sku).await;
-    let knife = id_of(&pool, ERP, &knife).await;
-    let (payer, method) = (unique("t-"), unique("t-"));
-    save(&svc, &payer, None, None, true).await;
+    let payer = unique("t-");
+    save(svc, &payer, None, None, true).await;
+    TwoProducts {
+        id: id_of(pool, ERP, &sku).await,
+        knife: id_of(pool, ERP, &knife).await,
+        sku,
+        category,
+        payer,
+    }
+}
 
-    let all = BTreeSet::from([
-        "list_products",
-        "list_families",
-        "price order",
-        "category facet",
-        "price facet",
-        "category filter",
-        "query",
-        "suggestion",
-        "get_product",
-        "reduction",
-        "get_family",
-        "check_products",
-        "family_cards",
-        "products_by_code",
-        "checkout",
-    ]);
+#[tokio::test(flavor = "multi_thread")]
+async fn a_product_is_no_goods_while_an_extra_names_it_on_or_off() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
+    let svc = service(&pool).await;
+    let shop = two_products(&svc, &pool).await;
+    let found = || goods_in(&svc, &shop.id, &shop.category, &shop.payer);
+    let key = unique("t-");
+    let named = |reference: &str, active| ExtraSettings {
+        erp_ref: Some(reference.into()),
+        active,
+        ..extras::settings(1_900)
+    };
+
+    assert_eq!(found().await, BTreeSet::from(EVERYWHERE), "before");
+    extras::put(&svc, &key, None, &named(&shop.sku, false)).await;
+    assert_eq!(found().await, BTreeSet::new(), "off");
+    extras::put(&svc, &key, Some(1), &named(&shop.sku, true)).await;
+    assert_eq!(found().await, BTreeSet::new(), "on");
+    svc.checkout(user(), cart(&shop.knife, &shop.payer)).await.unwrap();
+    extras::put(&svc, &key, Some(2), &named(&unique("other-"), true)).await;
+    assert_eq!(found().await, BTreeSet::from(EVERYWHERE), "renamed");
+
+    sqlx::query("DELETE FROM store.extra_offers WHERE key = $1")
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    forget(&pool).await;
+    retire_everything(&pool).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_product_is_no_goods_while_a_method_names_it_and_again_after() {
+    let Some(pool) = test_pool().await else { return };
+    let _serial = DB_LOCK.lock().await;
+    let svc = service(&pool).await;
+    let TwoProducts {
+        sku,
+        id,
+        category,
+        knife,
+        payer,
+    } = two_products(&svc, &pool).await;
+    let method = unique("t-");
+    let all = BTreeSet::from(EVERYWHERE);
     assert_eq!(goods_in(&svc, &id, &category, &payer).await, all, "before");
     save(&svc, &method, None, Some(&sku), true).await;
     assert_eq!(goods_in(&svc, &id, &category, &payer).await, BTreeSet::new(), "named");

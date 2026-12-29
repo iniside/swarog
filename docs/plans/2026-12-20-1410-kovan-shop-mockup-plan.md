@@ -120,7 +120,7 @@ ones it relies on.
 - **D9 Where the Brief exceeds the contract**, each marked `proposed`: (1) a variant is its own product id with its own
   offer and stock, and the `catalog` namespace groups variant products into a family with option axes, so `CartLine`
   stays `{product_id, quantity}`; (2) engraving and gift wrap are service products added as lines, with the engraving
-  text in a proposed `CartLine.custom`; (3) `pricing.quote` turns lines, promo code, gift cards, delivery and gift
+  text in a proposed `CartLine.custom` (replaced by D1 of `2026-12-29-1640-line-extras-gifts-plan.md`: an extra belongs to a line and is no product); (3) `pricing.quote` turns lines, promo code, gift cards, delivery and gift
   options into `Quote {lines_total, adjustments[], amount_due}`; `Order.total` stays the sum of lines and a proposed
   `Order.amount_due` is what the provider must charge and what `payment_mismatch` compares; (4) a proposed
   `Order.expires_at` feeds the countdown, set by the mock from its own TTL constant, never by the client; the UI treats

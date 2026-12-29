@@ -50,6 +50,11 @@ DATA.shop = (() => {
   secretNote: "Stripe test-mode keys, stored sealed and never shown back. The provider is registered once both are set; leave a field empty to keep its stored value",
   fields: ["Secret key (sk_test_…)", "Webhook signing secret (whsec_…)"] },
   ];
+  // store.extra_offers: what a customer adds to a piece of a product, at a price per piece. No switch can be on yet.
+  const extras = [
+{ key: "gift-wrap", name: ["Pakowanie na prezent", "Gift wrap"], text: ["Papier i wstążka, bez cen w paczce", "Paper and a ribbon, no prices in the parcel"], price: 1900, currency: CUR, vat: 2300, erp: "KVN-SRV-WRAP", textMax: 0, noReturn: false, applies: "every product", names: "", by: "mira", at: "2026-12-29 10:12" },
+{ key: "engraving", name: ["Grawer", "Engraving"], text: ["Twój tekst na ostrzu", "Your text on the blade"], price: 4900, currency: CUR, vat: 2300, erp: "KVN-SRV-ENGRAVE", textMax: 40, noReturn: true, applies: "named categories", names: "knives\naxes", by: "mira", at: "2026-12-29 10:20" },
+  ];
   // store.payouts with store.payout_lines: what a provider paid out, and the order behind each line. Fees are what the provider kept.
   const payouts = [
 { id: "ppo-31", provider: "fake", ref: "po_fk_0031", arrives: "2026-12-21", currency: CUR, state: "complete", lines: [
@@ -121,5 +126,5 @@ fakeOrders: [
 ],
   };
   const money = (n, c) => (n / 100).toFixed(2) + " " + c;
-  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, payouts, missingPayouts, subscriptions, shipments, fulfilJobs, erp, money };
+  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, missingPayouts, subscriptions, shipments, fulfilJobs, erp, money };
 })();

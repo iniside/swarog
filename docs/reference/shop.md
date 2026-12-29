@@ -696,14 +696,37 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   line's rate is the product's `vat_rate_bp`, a method's is in `store.delivery_method_vat_rates`. An order keeps its rates in
   `store.order_line_vat_rates` and `store.order_delivery_vat_rates`, so a later change of a rate changes no order; one made before
   these tables has no `vat`. No public read answers the rate of a method.
-- A product of the source `erp` that a method names, on or off, is not goods: no catalogue read or product check knows it and a checkout
-  refuses it as off sale, until no method names it (`is_goods!` in `modules/store/src/delivery.rs`).
+- A product of the source `erp` that a method or an extra (**Extras**) names, on or off, is not goods: no catalogue read or product check knows
+  it and a checkout refuses it as off sale, until none names it (`is_goods!` in `modules/store/src/delivery.rs`).
 - `DeliveryMethod::price_for` in `storeapi` is the one rule of free delivery: a sum of the lines equal to the amount or above it
   makes the price 0. The amount is in the method's currency.
 - The save names the revision its form was opened at, so the second of two operators is refused. The row keeps who saved it last and
   when; the audit log records each action and its operator, not the values.
 - `GET /store/delivery-methods` (`store.listDeliveryMethods`) answers the methods that are on, by currency, price and key: key,
   `names` in both languages, `price`, `currency`, `free_from` when there is one, `estimated_days`, and `kind` unless it is a courier.
+
+### Extras
+
+An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. It belongs to a line of the cart and is no
+product. An operator keeps the extras on Shop → Extras (role operator or admin; `modules/store/src/admin_extras.rs`), in the table
+`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): quotes, orders, refunds, mails, the
+ERP order and the shop page do not count extras. The page says so.
+
+| Setting | Rule |
+|---|---|
+| Key | as a delivery method's; it never changes |
+| Name, description, each Polish and English | required, 80 and 300 bytes |
+| Price, currency | for one piece, minor units, tax included, 0 to 1,000,000,000; the extra is for products in this currency |
+| VAT rate | required, basis points, 0 to 10000 |
+| ERP product | 128 bytes: the reference of the ERP product the extra is sold as. Required, for a free extra too, while the shop has a product of the source `erp` that is not retired |
+| Longest text | optional, 1 to 100: how many characters the customer can write; empty is an extra without a text |
+| Takes away the right to return | the piece then comes back only when it is damaged, wrong or not as described |
+| Applies to | every product, 1 to 50 categories (`store.extra_offer_categories`; a product that joins one later is covered) or 1 to 500 products (`store.extra_offer_products`) |
+
+- `Service::extras_for` (`modules/store/src/extras_for.rs`) answers the extras that are on for given products. The rule of what an extra applies
+  to is `extra_applies!` there. An extra saved without an ERP product is not for a product of the source `erp`.
+- The save names the revision its form was opened at, so the second of two operators is refused. An extra is switched off, never deleted, and
+  the store holds at most 50.
 
 ### Before and after the order: product check, payment providers, cancel
 

@@ -1,4 +1,4 @@
-//! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods,
+//! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods, Extras,
 //! Payouts, Promo codes, Product sets, Price lists and Payment providers pages, with refunds by order or payment ref the card or BLIK switch and the fake provider's sealed secret.
 
 use std::collections::BTreeMap;
@@ -28,6 +28,8 @@ use crate::{arm_fake, arm_stripe, SECRETS_KEK_ENV};
 
 #[path = "admin_delivery.rs"]
 mod delivery;
+#[path = "admin_extras.rs"]
+mod extras;
 #[path = "admin_families.rs"]
 mod families;
 #[path = "admin_methods.rs"]
@@ -47,6 +49,7 @@ mod refunds;
 #[path = "admin_sets.rs"]
 mod sets;
 use delivery::{delivery_actions, DELIVERY, DELIVERY_PAGE, EDIT_DELIVERY, NEW_DELIVERY};
+use extras::{extra_actions, extras_contribution, extras_nav, extras_page, EDIT_EXTRA, EXTRAS, NEW_EXTRA};
 use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
 use methods::{method_actions, method_label, CHANGE_METHOD_CHOICE, METHOD_CHOICES};
@@ -343,6 +346,7 @@ pub(crate) fn manifest() -> Manifest {
             entry(ORDERS_PAGE, "Orders", "coins", 20),
             payouts_nav(),
             entry(DELIVERY_PAGE, "Delivery methods", "box", 25),
+            extras_nav(),
             entry(PROMO_PAGE, "Promo codes", "coins", 27),
             entry(SETS_PAGE, "Product sets", "box", 28),
             entry(PRICE_LISTS_PAGE, "Price lists", "coins", 29),
@@ -374,6 +378,7 @@ pub(crate) fn manifest() -> Manifest {
                 &[DELIVERY],
                 &[],
             ),
+            extras_page(),
             page(
                 PROMO_PAGE,
                 "Promo codes",
@@ -504,6 +509,7 @@ pub(crate) fn manifest() -> Manifest {
         ]
         .into_iter()
         .chain(payout_contributions())
+        .chain([extras_contribution()])
         .collect(),
         actions: vec![
             ActionDecl {
@@ -586,6 +592,7 @@ pub(crate) fn manifest() -> Manifest {
         ]
         .into_iter()
         .chain(delivery_actions())
+        .chain(extra_actions())
         .chain(promo_actions())
         .chain(set_actions())
         .chain(method_actions())
@@ -814,6 +821,7 @@ impl Provider for StoreAdmin {
             MISMATCHES => self.mismatches().await,
             REFUNDS => self.refunds().await,
             DELIVERY => self.delivery_methods().await,
+            EXTRAS => self.extras().await,
             PROMO => self.promo_codes(&req).await,
             SETS => self.product_sets(&req).await,
             SET_SETTING => self.set_setting().await,
@@ -862,6 +870,8 @@ impl Provider for StoreAdmin {
             SETTLE_PROBLEMS => self.settle_problems(&req).await,
             NEW_DELIVERY => self.new_delivery(&req).await,
             EDIT_DELIVERY => self.edit_delivery(&req).await,
+            NEW_EXTRA => self.new_extra(&req).await,
+            EDIT_EXTRA => self.edit_extra(&req).await,
             NEW_PROMO => self.new_promo(&req).await,
             EDIT_PROMO => self.edit_promo(&req).await,
             NEW_SET => self.new_set(&req).await,
@@ -885,6 +895,7 @@ impl Provider for StoreAdmin {
             CHANGE_LIST => self.change_list_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_TEXTS => self.texts_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_DELIVERY => self.delivery_form(req.item.as_deref()).await.map(Then::Form),
+            EDIT_EXTRA => self.edit_extra_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_PROMO => self.promo_form(req.item.as_deref()).await.map(Then::Form),
             EDIT_SET => self.set_edit_form(req.item.as_deref()).await.map(Then::Form),
             CHANGE_SETTING => self.setting_change_form(req.item.as_deref()).await.map(Then::Form),

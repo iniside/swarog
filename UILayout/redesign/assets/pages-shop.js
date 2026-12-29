@@ -161,6 +161,46 @@ render: () => {
 },
   };
 
+  // ---------- store: extras ----------
+  const extrasClosed = "no extra can be switched on yet, because orders, refunds, mails, the ERP order and the shop page do not count extras in this release";
+  const extrasNote = `An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. A customer adds it to the product in the cart. You can set extras up now, but ${extrasClosed}.`;
+  P.extraForm = key => {
+const e = S.extras.find(x => x.key === key);
+const v = (value, empty = "") => e ? String(value(e) || empty) : empty;
+const bytes = most => `At most ${most} bytes; a Polish letter such as ż takes two.`;
+UI.modal(`${frag({ module: "store", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon(e ? "edit" : "plus")}</div><div><h2>${e ? "Extra: " + esc(e.key) : "New extra"}</h2></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
+  ...(e ? [] : [{ label: "Key", required: true, mono: true, value: "", placeholder: "engraving", help: "Orders keep it, so it never changes: at most 32 lowercase letters, digits and hyphens." }]),
+  { label: "Name (Polish)", required: true, value: v(x => x.name[0]), help: bytes(80) }, { label: "Name (English)", required: true, value: v(x => x.name[1]), help: bytes(80) },
+  { label: "Description (Polish)", required: true, value: v(x => x.text[0]), help: "One short line for the customer. " + bytes(300) }, { label: "Description (English)", required: true, value: v(x => x.text[1]), help: "One short line for the customer. " + bytes(300) },
+  { label: "Price", required: true, typeName: "int", value: v(x => x.price), help: "For one piece, in minor units, tax included: 1900 is 19.00. Two wrapped knives are two wraps." },
+  { label: "VAT rate", required: true, typeName: "int", value: v(x => x.vat), help: "Of the price, in hundredths of a percent, 0 to 10000: 2300 is 23 %." },
+  { label: "Currency", required: true, mono: true, value: v(x => x.currency, S.currency), help: "The extra is offered with products in this currency." },
+  { label: "ERP product", mono: true, value: v(x => x.erp), help: "Reference of the ERP product the extra is sold as. Every extra needs one while the shop sells products of an ERP, a free one too. While an extra names a product, on or off, the shop does not show or sell it as goods." },
+  { label: "Longest text", typeName: "int", value: v(x => x.textMax), help: "How many characters the customer can write, such as the words to engrave: 1 to 100. Empty is an extra without a text." },
+  { label: "Takes away the right to return", type: "bool", value: !!e && e.noReturn, help: "A customer can then send the piece back only when it is damaged, wrong or not as described." },
+  { label: "Applies to", type: "select", typeName: "enum", value: v(x => x.applies, "every product"), options: ["every product", "named categories", "named products"], help: "Fill in only the lists of what you choose here." },
+  { label: "Categories", type: "textarea", typeName: "text", value: v(x => x.names), help: "All of them, one per line: a category's reference, id or name, at most 50. A product that joins a category later is covered." },
+  { label: "Add products", type: "textarea", typeName: "text", value: "", help: "One per line, a product's reference or id. An extra names at most 500." },
+  { label: "Add all variants of families", type: "textarea", typeName: "text", value: "", help: "One per line, a family's reference or id. Adds the variants it has now; one that joins later is not covered." },
+  { label: "On", type: "bool", value: false, disabled: true, help: `Closed: ${extrasClosed}.` },
+] })}${e ? `<div class="muted" style="font-size:12px;margin-top:10px">An edit changes no order already made. An extra is never deleted: switch it off.</div>` : ""}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('Extra saved')">${e ? "Save extra" : "Add extra"}</button></div>`);
+  };
+  P.storeExtras = {
+meta: { nav: "store.extras", crumbs: [shop, ["Extras"]] },
+render: () => {
+  const list = qs().get("extras") === "none" ? [] : S.extras;
+  const applies = e => e.names ? `${e.names.split("\n").length} categories` : e.applies;
+  const t = panel({ c: pg("store", "DataTable"), flush: true, title: "Extras", tools: `<button class="btn sm primary" onclick="PAGES.extraForm('')">${icon("plus")} New extra…</button>`,
+    body: list.length ? `<div class="banner warn">${icon("alert")} ${extrasNote}</div>` + table({
+      cols: [{ label: "Extra" }, { label: "State" }, { label: "Price of a piece", num: true }, { label: "Customer's text" }, { label: "Applies to" }, { label: "Return" }, { label: "ERP product" }, { label: "Edited (UTC)" }, { label: "" }],
+      rows: list.map(e => ["PL " + esc(e.name[0]) + sub("EN " + esc(e.name[1])) + sub(mono(e.key)), badge("off", ""), `<span class="mono">${m(e.price, e.currency)}</span>` + sub(`VAT ${(e.vat / 100).toFixed(2)} %`),
+        e.textMax ? `up to ${e.textMax} characters` : dash, applies(e), e.noReturn ? badge("only when faulty", "warn") : badge("as usual", ""), mono(e.erp), dim(e.at) + sub(esc(e.by)),
+        `<span class="row" style="justify-content:flex-end"><button class="btn sm" onclick="PAGES.extraForm('${e.key}')">${icon("edit")} Edit extra…</button></span>`]),
+      total: `${list.length} extras`, page: "1 / 1" }) : UI.stateBlock("empty", { title: "No extras yet", detail: extrasNote, actions: "" }) });
+  return P.head("Extras", "What a customer can add to a product for a price: an engraving, a gift wrap.", "") + `<div class="stack">${t}</div>`;
+},
+  };
+
   // ---------- store: payouts ----------
   const payoutSum = (p, of) => p.lines.reduce((n, l) => n + of(l), 0);
   const payoutFees = p => payoutSum(p, l => l.what === "Provider's fee" ? l.amount : l.fee);
