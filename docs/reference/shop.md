@@ -1202,7 +1202,8 @@ or raises an attention row when the picking is already done. A refund that fails
   late finds its order. A line without a difference is not touched.
 - **Paid, but in no payout.** Orders paid longer ago than 14 days are walked once and those whose payment no payout carries go into
   `store.payout_missing`. A later line takes the row away. A failed payout carries nothing: its orders are put there when it fails, or by the walk when that has not
-  come to them yet. The orders of a provider count from the day (UTC) its first payout known here arrived, so a provider without payouts has none
+  come to them yet. At Stripe they stay there, as a later payout is understood to bring their money in one sum without the payments
+  ([payments.md](payments.md), **Stripe**). The orders of a provider count from the day (UTC) its first payout known here arrived, so a provider without payouts has none
   missing; an order paid before that day is shown only when the payout with it fails. For an order paid by a charge `payments` is asked for the
   provider of the charge, and until it answers the row has no `provider` and is no finding yet.
 - **The page Payouts** (section Shop, `modules/store/src/admin_payouts.rs`; a viewer reads, an operator presses) lists the payouts with net, fees,

@@ -1,6 +1,6 @@
 //! Stripe behind the border: a card is saved on a Checkout page in `setup` mode for a customer made for the person and
 //! charged later without the person (`charges`), a person pays once on a Checkout page in `payment` mode (`pages`), the money
-//! can go back (`returns`), and cards and customers are removed again. What its documentation says of each call, and what only a real key can show, is in `docs/reference/payments.md`.
+//! can go back (`returns`), what was paid out is read (`payouts`), and cards and customers are removed again. What its documentation says of each call, and what only a real key can show, is in `docs/reference/payments.md`.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -24,6 +24,8 @@ use crate::stripe_client::{Client, Endpoint, Failed, MAX_PAGES};
 mod charges;
 #[path = "stripe_pages.rs"]
 mod pages;
+#[path = "stripe_payouts.rs"]
+mod payouts;
 #[path = "stripe_returns.rs"]
 mod returns;
 
@@ -73,7 +75,8 @@ impl Kind for Stripe {
                 name: API_KEY,
                 label: "Secret key",
                 help: "sk_test_… or sk_live_…, or a restricted key (rk_…) that may write customers, payment methods, setup \
-                       intents, payment intents, refunds and Checkout sessions and read disputes and its account.",
+                       intents, payment intents, refunds and Checkout sessions and read charges, disputes, payouts, the \
+                       balance and its account.",
             },
             SecretField {
                 name: WEBHOOK_SECRET,
@@ -84,7 +87,8 @@ impl Kind for Stripe {
                        customer.deleted, payment_intent.succeeded, payment_intent.payment_failed, \
                        payment_intent.requires_action, payment_intent.canceled, refund.created, refund.updated, \
                        refund.failed, charge.refund.updated, charge.dispute.created, charge.dispute.updated, \
-                       charge.dispute.closed, charge.dispute.funds_withdrawn and charge.dispute.funds_reinstated.",
+                       charge.dispute.closed, charge.dispute.funds_withdrawn, charge.dispute.funds_reinstated, \
+                       payout.reconciliation_completed, payout.failed and payout.canceled.",
             },
         ]
     }
@@ -271,6 +275,10 @@ fn fact_of(event: &Value) -> Result<Option<WebhookFact>, ProviderError> {
         {
             returns::held_dispute(object)?.map(WebhookFact::Dispute)
         }
+        // Every payout is of the whole account, so it is ours whoever took the payments in it.
+        "payout.reconciliation_completed" | "payout.failed" | "payout.canceled" => {
+            Some(WebhookFact::Payout(payouts::held_payout(object)?))
+        }
         _ => None,
     })
 }
@@ -455,6 +463,14 @@ impl PaymentProvider for StripeProvider {
             removed = true;
         }
         Ok(removed)
+    }
+
+    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
+        self.payouts_listed(since, after).await
+    }
+
+    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, ProviderError> {
+        self.payout_lines(payout_ref, after).await
     }
 
     fn offers_pages(&self) -> bool {

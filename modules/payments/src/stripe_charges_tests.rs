@@ -13,10 +13,11 @@ use super::super::tests::*;
 use super::*;
 use crate::charges::Charging;
 use crate::facts::{Facts, Taking};
+use crate::payouts::Payouts;
 use crate::registry::tests::{account, kek, KEK_A};
 use crate::registry::Registry;
 use crate::secrets::{save_secrets, Saved, OPEN_ELSEWHERE_SQL};
-use crate::test_support::{migrated, unique};
+use crate::test_support::{bus, migrated, unique};
 use crate::webhooks::{Received, Webhooks, HELD_CHARGE_SQL};
 
 const PAYMENTS: &str = "/v1/payment_intents";
@@ -518,6 +519,13 @@ impl World {
         let received = received.map_err(|e| e.status);
         self.facts.work_off(10).await.unwrap();
         received
+    }
+
+    pub(in crate::stripe) async fn payouts(&self) -> Payouts {
+        Payouts {
+            registry: self.webhooks.registry.clone(),
+            bus: bus(&self.pool).await,
+        }
     }
 
     /// The keys of the requests that would make a payment, or a refund.

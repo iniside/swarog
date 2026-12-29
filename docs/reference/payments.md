@@ -91,22 +91,26 @@ Disputes, refunds made at the provider and payments paid later are moves of the 
 ## Stripe
 
 `modules/payments/src/stripe.rs` over `stripe_client.rs`, with what is shared with `store` in `shared/stripe-wire`. It saves and
-removes cards, charges them (`stripe_charges.rs`), has a person pay on a page (`stripe_pages.rs`), gives money back and tells of refunds and disputes (`stripe_returns.rs`).
+removes cards, charges them (`stripe_charges.rs`), has a person pay on a page (`stripe_pages.rs`), gives money back and tells of refunds and disputes (`stripe_returns.rs`), and reads what was paid out (`stripe_payouts.rs`).
 
 **Setting it up.** The panel **Stripe** takes a secret key of one account (`sk_test_`, `sk_live_`, or `rk_` with the rights to
-write customers, payment methods, setup intents, payment intents, refunds and Checkout sessions and to read disputes and its account; keys of an
+write customers, payment methods, setup intents, payment intents, refunds and Checkout sessions and to read charges, disputes, payouts, the balance and its account; keys of an
 organization are refused) and the signing secret (`whsec_`) of a webhook endpoint of its own at `https://<host>/payments/webhooks/stripe`, beside
 the one of the shop. The endpoint sends `checkout.session.completed`, `checkout.session.expired`, `payment_method.detached`,
 `payment_method.updated`, `payment_method.automatically_updated`, `customer.deleted`, `payment_intent.succeeded`,
 `payment_intent.payment_failed`, `payment_intent.requires_action`, `payment_intent.canceled`, `refund.created`, `refund.updated`, `refund.failed`,
-`charge.refund.updated` and `charge.dispute.` with `created`, `updated`, `closed`, `funds_withdrawn` and `funds_reinstated`. **Without the rights
+`charge.refund.updated`, `charge.dispute.` with `created`, `updated`, `closed`, `funds_withdrawn` and `funds_reinstated`, and
+`payout.reconciliation_completed`, `payout.failed` and `payout.canceled`. **Without the rights
 or the events for refunds and disputes** at Stripe, refunds wait with a 403 as their last error, or what happens there is seen only with "Look up at
-the provider". The account comes from `GET /v1/account`, the
-mode from the beginning of the key.
+the provider". For payouts the key reads payouts, the balance, charges (refunds are part of that right) and disputes: `payout_read`, `balance_read`, `charge_read` and
+`dispute_read` in `keys/permissions-reference`. Without the first no payout is found by the sweep and only the log says so; without the others one stays in `reading` with
+`no_answer` and the 403. Without the events a payout, and its failure, is seen within a day by the sweep. An endpoint and a key that are there already need these added by hand.
+The account comes from `GET /v1/account`, the mode from the beginning of the key.
 Every request names the version `2024-10-28.acacia`, but the one that opens a payment page `2024-11-20.acacia`, the first with `adaptive_pricing`; between
-the two Stripe only added things. The newest version no longer takes `payment_method_types` for a page. Of a webhook
-only ids, the mark, the label of a card and the state, amount and currency of a payment, refund or dispute, with the last error of the one and the movements of
-money of the other, are read. The endpoint has an API version of its own.
+the two Stripe only added things. The list of what is in a payout names `2026-01-28.clover`, the first in which `balance_type` tells the balance of a reserve; no breaking change of the
+changelog up to it is of what is read there. The newest version no longer takes `payment_method_types` for a page. Of a webhook
+only ids, the mark, the label of a card and the state, amount and currency of a payment, refund, dispute or payout, with the last error of the first, the movements of
+money of a dispute and the day of a payout, are read. The endpoint has an API version of its own.
 
 | Call | Requests | Documentation at docs.stripe.com |
 |---|---|---|
@@ -124,6 +128,8 @@ money of the other, are read. The endpoint has an API version of its own.
 | `refund` | `POST /v1/refunds` with `payment_intent` and `amount` | `api/refunds/create`, `refunds`, `error-codes` |
 | `refunds_of` | `GET /v1/refunds` of the payment, all pages | `api/refunds/list`, `api/refunds/object` |
 | `disputes_of` | `GET /v1/disputes` of the payment, all pages | `api/disputes/list`, `api/disputes/object`, `disputes/how-disputes-work` |
+| `list_payouts` | `GET /v1/payouts` with `created[gte]`, 100 a page | `api/payouts/list`, `api/payouts/object`, `payouts` |
+| `payout_page` | `GET /v1/balance_transactions` with `payout` and `expand[]=data.source`, 50 a page | `payouts/reconciliation`, `api/balance_transactions/list`, `reports/reporting-categories`, `reports/balance-transaction-types` |
 | `read_webhook` | none | `webhooks`, `api/events/types`, `payments/cards/overview` |
 | the account of a key | `GET /v1/account` | `api/accounts/retrieve`, `keys` |
 
@@ -179,6 +185,20 @@ money of the other, are read. The endpoint has an API version of its own.
   - **Webhooks.** None beyond those listed above: `payment_intent.succeeded` has the page asked about at once. The two `checkout.session` events of such a page
     tell nothing here, and one that ran out is found by the job within an hour.
   - **The email** is given to Stripe for its page and stays there with the payment, also after the account here is deleted.
+- **Payouts** (see **Payouts**). They are of the whole account, so one also has the payments of the shop's checkout, or of somebody else who uses it.
+  - **Which.** Only those made by the schedule (`automatic`): Stripe tells of no other what is in it, so with a manual schedule, or for an instant payout, there are none here. One can be
+    read when its `reconciliation_status` is `completed`, which the event tells. `failed` and `canceled` count whatever that says. A negative one takes money from the bank account.
+  - **Lines** are its balance transactions of the `payments` balance. The transaction of the payout itself is none, nor is the other side of a reserve, which is of the balance
+    `risk_reserved`; the side that takes the money from what is paid out is an `other`. So are a minimum balance that is held back and another payout, as one by hand.
+  - **The kind** comes from `reporting_category`: `charge`, `refund`, `refund_failure`, `dispute`, `dispute_reversal`, and `fee` with `tax`, the tax on fees. For a word unknown here the
+    `type` tells, with the object it is of and the direction. BLIK has the types `payment` and `payment_refund` and the same categories. The part of a payment that was not captured and a debit that failed later are
+    `other` with their payment.
+  - **Amounts.** `amount`, `fee` and `net` are in the currency of the payout, after an exchange. The amount and currency of the payment, refund or dispute itself come from that object and are never negative. The
+    fee of a dispute is the `fee` of its line.
+  - **Size.** A line comes with its whole payment, so a page has 50 and a payout at most 50 000 lines. A longer one is not cut: it stays in `reading` with `no_end`. A page over 1 MiB, or one with a
+    payment left out for a missing right, is `no_answer`. A `description` can name a person and is never kept.
+  - **After a failed payout** its money goes back to the balance. As we understand the documentation, a later payout carries it as one sum (`payout_failure` or `payout_cancel`), an `other` without a
+    payment, and does not list the payments again. So the orders of the failed payout stay among those in no payout ([shop.md](shop.md)), although their money came with the later one.
 - **A page that is refused** after its customer was made is told as refused only when that customer is deleted again.
 - **The page** is taken only at `https://checkout.stripe.com`. An account with a Checkout domain of its own cannot save cards here.
 - **How it stands.** A declined card leaves the page open for another one, so a saving is `declined` only when its page expired after a
@@ -218,6 +238,15 @@ money of the other, are read. The endpoint has an API version of its own.
 22. What closing answers while the person is at the bank (3-D Secure, Przelewy24), and whether that payment can still succeed. If it does, the webhook makes it a charge.
 23. That a repeat under the same key less than half an hour before the end is given the first page, and what a first request then is refused with.
 24. What an amount under the smallest one is refused with (`amount_too_small` is expected).
+25. That the four rights above are enough for the payouts, that a missing one is a 403 and not a line with only the id of its payment, and which more a payout with a top-up, a transfer or an application
+    fee needs.
+26. That `payout.reconciliation_completed` comes for every payout of the schedule, a negative one included, and what `reconciliation_status` says of one that failed.
+27. Whether the list of a payout has the payout itself, and with `source` as its object. A sum that does not add up would show it.
+28. Whether the other side of a reserve (`reserve_hold`, `reserve_release`) is in the list, and that its `balance_type` is `risk_reserved`.
+29. What a later payout lists after a failed one: one sum, as is assumed, or the payments again. Then their orders are not missing any more.
+30. In which payout the release of a minimum balance is listed. In the one with its hold the sum would not add up.
+31. The categories and `source` of a BLIK payment, its refund, a refund that failed, a dispute lost and won, and in which line the fee for answering a dispute is.
+32. How big and how slow a page of 50 lines is.
 
 ## Saving a payment method
 
@@ -453,8 +482,8 @@ the job of the thing it speaks of.
 ## Payouts
 
 What a provider paid out to the bank account, read line by line (`modules/payments/src/payouts.rs`) so that another module can find
-the payments behind a transfer. Only the pretended provider has payouts so far, made on request (see **Providers** above); Stripe lists none
-yet. `paymentsapi::Payouts` gives them out, and the page Payouts of `store` shows them ([shop.md](shop.md)).
+the payments behind a transfer. Those of the pretended provider are made on request (see **Providers** above); what is special at Stripe is under **Stripe**. The checkout of the shop and the charges of this
+module are assumed to be on one account of the provider: only payouts of the account whose key is entered here are seen, so with a key of another account in `store` those of the checkout are not. `paymentsapi::Payouts` gives them out, and the page Payouts of `store` shows them ([shop.md](shop.md)).
 
 - **A payout** gets its row from a webhook that says its contents are final, or from a sweep of the last 30 days, which also finds one that failed. The
   sweep runs at the start of the process, once a day, and within a minute after a key of another account is entered; a long list goes on where it was. One made by hand is left out, as the provider never tells what is in it.

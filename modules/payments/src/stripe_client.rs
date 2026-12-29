@@ -14,13 +14,17 @@ use stripewire::{form, str_at, surely_refused};
 
 use crate::border::ProviderError;
 
-/// The version every request but one ([`PAY_PAGE_VERSION`]) names, so a change of the account's own version changes nothing here. A later one needs its
+/// The version every request but two ([`PAY_PAGE_VERSION`], [`PAYOUT_LINES_VERSION`]) names, so a change of the account's own version changes nothing here. A later one needs its
 /// changes read first: the newest name the kinds of payment of a page in another parameter.
 pub(crate) const API_VERSION: &str = "2024-10-28.acacia";
 
 /// The first version in which a page can be kept from asking for another currency than ours. Only the request that opens a
 /// payment page names it; Stripe calls everything between the two versions additions.
 pub(crate) const PAY_PAGE_VERSION: &str = "2024-11-20.acacia";
+
+/// The first version that tells for every movement of money which balance it touched, the one of a reserve included. Only the
+/// list of what is in a payout names it. The versions in between changed nothing that is read of a charge, refund or dispute.
+pub(crate) const PAYOUT_LINES_VERSION: &str = "2026-01-28.clover";
 
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 
@@ -131,10 +135,23 @@ impl Client {
         of: (&str, &str),
         after: Option<String>,
     ) -> Result<(Vec<Value>, Option<String>), ProviderError> {
+        let of = vec![(of.0, of.1.to_owned())];
+        self.page_in(API_VERSION, path, of, PAGE_LIMIT, after).await
+    }
+
+    /// As [`Client::page`], in another version of the API and with `limit` objects a page.
+    pub(crate) async fn page_in(
+        &self,
+        version: &'static str,
+        path: &str,
+        mut params: Vec<(&str, String)>,
+        limit: usize,
+        after: Option<String>,
+    ) -> Result<(Vec<Value>, Option<String>), ProviderError> {
         let unread = |why: &str| ProviderError::Unclear(format!("stripe GET {path}: {why}"));
-        let mut params = vec![(of.0, of.1.to_owned()), ("limit", PAGE_LIMIT.to_string())];
+        params.push(("limit", limit.to_string()));
         params.extend(after.map(|id| ("starting_after", id)));
-        let mut page = self.get(path, &params).await?;
+        let mut page = self.call(Method::GET, path, &params, None, version).await?;
         let Value::Array(listed) = page["data"].take() else {
             return Err(unread("a list without its data"));
         };
