@@ -280,6 +280,23 @@ async fn a_change_that_waits_for_the_erps_read_is_refused() {
     cleanup(&pool, &id).await;
 }
 
+/// Without a row in `shipments` there is nothing to lock, so the read ends there: it does not come to the marks, whose
+/// table is held here, and hands out no address written meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_erps_read_of_an_order_without_a_shipment_ends_before_the_marks() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let mut marks = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE shipping.handed_orders IN SHARE MODE")
+        .execute(&mut *marks)
+        .await
+        .unwrap();
+    let read = k.shipments.address_for(order(&k, &user()));
+    let read = tokio::time::timeout(std::time::Duration::from_secs(5), read).await;
+    marks.rollback().await.unwrap();
+    assert_eq!(read.expect("the read waits for the marks").unwrap(), None);
+}
+
 /// Between the deletion and the purge only the admin could still tell of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_account_leaves_no_present() {

@@ -36,6 +36,10 @@ CREATE OR REPLACE FUNCTION shipping.hand_out_order(p_order text) RETURNS TABLE (
 ) LANGUAGE plpgsql VOLATILE AS $fn$
 BEGIN
 	PERFORM 1 FROM shipping.shipments s WHERE s.order_id = p_order FOR UPDATE;
+	-- Then there was no address either, and one written since is not under the lock: the next read hands it out.
+	IF NOT FOUND THEN
+		RETURN;
+	END IF;
 	-- The key locks wait for a purge that deletes the rows and then find none.
 	INSERT INTO shipping.handed_orders (order_id)
 	SELECT a.order_id FROM shipping.addresses a WHERE a.order_id = p_order FOR KEY SHARE

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use shippingapi::Address;
+use shippingapi::{Address, Present};
 use storeapi::{AxisValue, Category, LocalText, OrderCompany, PriceListDecl, ProductGroup, ProductTexts};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,7 +118,8 @@ pub(crate) struct NewSalesOrder {
     pub(crate) reference: String,
     pub(crate) customer: String,
     pub(crate) address: Address,
-    /// Where the customer wants to hear about the order, for the customer record.
+    /// Where the customer wants to hear about the order, for the customer record. `None` for a present, whose
+    /// record is made from the recipient's name.
     pub(crate) email: Option<String>,
     pub(crate) currency: String,
     /// What the customer paid for, the extras and the delivery included.
@@ -137,6 +138,15 @@ pub(crate) trait ErpAdapter: Send + Sync {
     async fn create_sales_order(&self, order: &NewSalesOrder) -> Result<String, ErpError>;
 
     async fn confirm_sales_order(&self, id: &str) -> Result<(), ErpError>;
+
+    /// Tells whoever packs the confirmed sales order `id` that it is a present: the message, the wished day and
+    /// whether the parcel holds no prices, where no document of the customer shows them. A repeat adds nothing.
+    /// By default the adapter has no such place and refuses.
+    async fn note_present(&self, id: &str, _present: &Present) -> Result<(), ErpError> {
+        Err(ErpError::Rejected(format!(
+            "the ERP takes no present for sales order {id}"
+        )))
+    }
 
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError>;
 
@@ -174,4 +184,11 @@ pub(crate) trait ErpAdapter: Send + Sync {
     /// Strips the personal data from every customer record made for `customer` (a deleted user);
     /// a customer with none is done. The company of a sales order stays.
     async fn anonymize_customer(&self, customer: &str) -> Result<(), ErpError>;
+
+    /// Strips what a deleted customer wrote from the sales orders of these `references`: the present, and what the
+    /// lines of the products `text_refs` say instead of the product's name. A repeat goes on with what is left.
+    /// `Rejected` when the ERP keeps some of it for good; the rest is cleared then too. So by default it is.
+    async fn clear_order_texts(&self, _references: &[String], _text_refs: &[String]) -> Result<(), ErpError> {
+        Err(ErpError::Rejected("the ERP clears no texts of sales orders".into()))
+    }
 }

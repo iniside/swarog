@@ -862,5 +862,6 @@ pub(crate) mod families;
 mod media;
 pub(crate) mod odoo;
 mod pictures;
+mod present;
 pub(crate) mod shop;
 pub(crate) mod sync;

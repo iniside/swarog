@@ -2,10 +2,11 @@
 //! `store.order_refunded` write the order outbox in the delivery transaction; the worker, outside
 //! any transaction, searches the ERP for the order id before it creates and confirms the sales
 //! order (with the address from `shippingapi::Shipments`), whose lines, the extras and the paid delivery among them,
-//! add up to the amount paid; for a company or extras also with what `storeapi::Orders` says of them. It cancels it on refund, and raises an
+//! add up to the amount paid; for a company or extras also with what `storeapi::Orders` says of them. After the confirm it tells the ERP that the
+//! order is a present. It cancels it on refund, and raises an
 //! attention row when the refund comes after the picking is done. `user.deleted` plants a
 //! tombstone; with `ERP_ANONYMIZE_ON_DELETE` on, a worker anonymizes the deleted user's ERP
-//! customers, again after each later run of an order job that may have made one. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
+//! customers and clears what they wrote on the sales orders, again after each later run of an order job that may have made one. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
 //! `storeapi::CatalogFeed` and reports done pickings as shipped to `shippingapi::Shipments`.
 //! A media worker of its own then sends the pictures and 3D models that changed, and a price worker the price
 //! lists for companies to `storeapi::PriceLists`.

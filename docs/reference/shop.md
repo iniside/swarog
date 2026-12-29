@@ -1044,7 +1044,19 @@ checkout with the total shown, sets the address with the email and begins the pa
 - An extra without an ERP product parks the job. So does a job written by an `erp` that did not know extras: its lines do not add up to the
   amount paid. Such an order is made by hand as below, with the texts from the shop's order. A job whose extras were all free cannot be told
   apart, so extras are offered only when every `erp` process knows them.
-- Anonymizing a deleted customer does not clear these descriptions.
+- With `ERP_ANONYMIZE_ON_DELETE` on, the texts go when the buyer's account is deleted: see **Personal data**.
+
+### The present in the ERP order
+
+- An order that is a present (**An order that is a present**) is told to the ERP right after its sales order is confirmed: that it is a present, no
+  prices in the parcel, the wished day and the message. The job counts as confirmed only then. When the call fails it is tried again and adds nothing twice.
+- **In Odoo** it is the note of the order's pickings (`note` of `stock.picking`, found by `origin`; `modules/erp/src/odoo/present.rs`), after what a
+  person wrote there. Odoo prints that note on the Picking Operations sheet and on no document of the customer. The note of the sales order is not
+  used: Odoo prints it on the order and copies it to the invoice. **In the fake ERP** it is `present` in `address` of `erp.fake_sales_orders`.
+- A confirmed sales order without any picking parks the job, which says so. Make its delivery in Odoo and press "Try again".
+- The customer record of a present is made from the recipient's name, so the buyer's email is not written on it.
+- An order made by hand gets the present too when the job finds it, unless it has shipped.
+- The API user needs the right to read and change transfers (`stock.picking`). Without it Odoo answers 403 and the job is tried again until it has it.
 
 ### The delivery in the ERP order
 
@@ -1059,7 +1071,7 @@ checkout with the total shown, sets the address with the email and begins the pa
   The fake ERP takes any reference, as it does for products.
 - When the job says to create the sales order in the ERP, make it there with the order id as its customer reference and press
   "Try again": the job finds it, confirms it if it is a draft in the order's currency, and adds nothing to it. The customer record you
-  make for it has no reference of ours, so `ERP_ANONYMIZE_ON_DELETE` never reaches it: when the user is deleted, clear it by hand.
+  make for it has no reference of ours, so `ERP_ANONYMIZE_ON_DELETE` never reaches it: when the user is deleted, clear it by hand, with the texts of the extras.
 - In Odoo make the delivery product a service with a price-included tax (or none), like the products. The sync lists storable products only, so
   a service does not appear in the shop.
 
@@ -1518,7 +1530,7 @@ a boot, in this order:
 | `ERP_ODOO_DATABASE` | erp | none; required with `odoo` | The Odoo database name, sent as `X-Odoo-Database`. Visible ASCII only. |
 | `ERP_OUTBOUND_ALLOWLIST` | erp | empty | Comma- or whitespace-separated addresses and CIDR networks the Odoo host may resolve to although they are loopback, private, link-local or shared. Needed for a LAN or local Odoo. |
 | `ERP_SECRETS_KEK` | erp | none; required with `odoo` | Base64 key (`openssl rand -base64 32`) the Odoo API key is sealed under in `erp.secrets`. With `fake` it is optional and only enables storing a key. A changed value strands the stored key. |
-| `ERP_ANONYMIZE_ON_DELETE` | erp | off | `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; another value fails `migrate`. On: erp anonymizes the ERP customers it created for a deleted user. |
+| `ERP_ANONYMIZE_ON_DELETE` | erp | off | `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off`; another value fails `migrate`. On: erp anonymizes the ERP customers it created for a deleted user and clears what the user wrote on the sales orders. |
 | `STORE_SECRETS_KEK` | store | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `store.secrets`. The code accepts it unset, but then no secret can be stored and neither `fake` nor `stripe` is registered, so nothing can be paid. A changed value strands the stored secrets. |
 | `STORE_RETURN_ORIGINS` | store | empty | Comma-separated storefront origins (`scheme://host[:port]`) a `return_url` may point at. Unset refuses every `return_url`; a malformed entry fails startup. |
 | `STORE_AUTO_REFUND_AFTER` | store | off | A positive whole number of hours; a paid `out_of_stock` order flagged longer than that is refunded automatically, unless its customer chose to wait. Keep it off until every store process knows that choice: an older one refunds such an order. Anything else fails startup (`modules/store/src/refunds.rs:27-37`). |
@@ -1685,6 +1697,15 @@ Also in Odoo:
 - The API user should see only the shop's company: the sync reads every storable product the user can see, across
   companies, and the adapter picks the order's pricelist from every pricelist it can see.
 
+Not yet seen on a running Odoo, only read in the source of Odoo 19 and tested against a double:
+
+- The note of a present shows on the transfer and on the Picking Operations sheet, with its line breaks, and not on the delivery slip, the
+  order or the invoice.
+- With delivery in two or three steps, every transfer made at the confirm has the sales order's name as `origin`, so the first one gets the
+  note. A transfer made later, when the one before it is done, does not get it.
+- A backorder keeps the note.
+- After a deletion the line of an extra has its product's name, and a locked order answers 422 and keeps its text.
+
 ## Stripe test mode
 
 Details are in [store-stripe.md](store-stripe.md). In short: set `STORE_SECRETS_KEK`; enter the `sk_test_` key and the
@@ -1760,6 +1781,11 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
   open ones (**Requests for approval**).
 - `erp` subscribes to `user.deleted` always and plants a tombstone. Only with `ERP_ANONYMIZE_ON_DELETE` on does a
   worker anonymize the customer records it created in the ERP, the email included. The ERP keeps its sales documents.
+  On the sales orders the worker also clears what the buyer wrote: the present, and the text on the line of an extra, which then has the
+  name of its product (in the fake ERP no description). In Odoo it clears the whole note of a picking that tells a present.
+  Not reached: what Odoo copied elsewhere, such as the lines of invoices and moves, and the lines of a locked order, which Odoo refuses to
+  change. A refusal does not keep the customer record from being anonymized; erp logs a warning with the number of the
+  sales order (`sale.order`) and does not ask again. Clear those by hand.
   An order job that sent the user's data counts 3 minutes after its last run, and the worker runs again for each one
   that comes to count later, so a record created while the user was being deleted is anonymized too.
 

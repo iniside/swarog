@@ -4,6 +4,7 @@
 mod client;
 mod details;
 mod pictures;
+mod present;
 mod taxes;
 mod words;
 
@@ -14,6 +15,7 @@ use tokio::time::Instant;
 
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
+use shippingapi::Present;
 use sqlx::PgPool;
 
 use crate::adapter::{
@@ -131,6 +133,18 @@ fn level(free_qty: f64, virtual_available: f64) -> i64 {
 
 fn external_ref(row: &Row) -> Option<String> {
     text(row, "default_code").or_else(|| int(row, "id").map(|id| format!("{ID_REF_PREFIX}{id}")))
+}
+
+/// The internal references among `refs`, and the Odoo ids of the products keyed by those.
+fn split_refs<'a>(refs: impl Iterator<Item = &'a str>) -> (Vec<&'a str>, Vec<i64>) {
+    let (mut codes, mut ids) = (Vec::new(), Vec::new());
+    for r in refs {
+        match r.strip_prefix(ID_REF_PREFIX).and_then(|id| id.parse().ok()) {
+            Some(id) => ids.push(id),
+            None => codes.push(r),
+        }
+    }
+    (codes, ids)
 }
 
 fn customer_ref(customer: &str) -> String {
@@ -316,18 +330,7 @@ impl ErpAdapter for OdooErp {
             )));
         }
         let rpc = self.begin();
-        let mut codes = Vec::new();
-        let mut ids = Vec::new();
-        for line in &order.lines {
-            match line
-                .external_ref
-                .strip_prefix(ID_REF_PREFIX)
-                .and_then(|id| id.parse::<i64>().ok())
-            {
-                Some(id) => ids.push(id),
-                None => codes.push(line.external_ref.clone()),
-            }
-        }
+        let (codes, ids) = split_refs(order.lines.iter().map(|l| l.external_ref.as_str()));
         let products = rpc
             .search_read(
                 "product.product",
@@ -504,6 +507,10 @@ impl ErpAdapter for OdooErp {
         done(&answer, "sale.order.action_confirm")
     }
 
+    async fn note_present(&self, id: &str, present: &Present) -> Result<(), ErpError> {
+        self.begin().note_present(record_id(id)?, present).await
+    }
+
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError> {
         let rpc = self.begin();
         let answer = rpc
@@ -644,9 +651,15 @@ impl ErpAdapter for OdooErp {
             .await?;
         done(&answer, "res.partner.write")
     }
+
+    async fn clear_order_texts(&self, references: &[String], text_refs: &[String]) -> Result<(), ErpError> {
+        self.begin().clear_order_texts(references, text_refs).await
+    }
 }
 
 #[cfg(test)]
 pub(crate) mod double;
+#[cfg(test)]
+mod present_tests;
 #[cfg(test)]
 mod tests;

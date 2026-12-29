@@ -50,6 +50,13 @@ fn wrapped() -> Value {
     json!({"key": "wrap", "names": {"en": "Gift wrap"}, "unit_price": 0})
 }
 
+/// A paid order whose second line in the ERP is an engraving with a text.
+pub(super) async fn engraved_order(k: &Kit, order_id: &str, user_id: &str) {
+    let paid = vec![desks(0, vec![extra("engraving", 2_500, true)])];
+    k.paid_lines(order_id, user_id, paid, None).await;
+    k.store_answers(order_id, Ok(told(order_id, &[(0, json!([engraved(TEXT)]))])));
+}
+
 impl Kit {
     /// Pays for `lines` and delivers the event twice; the address is known.
     async fn paid_lines(&self, order_id: &str, user_id: &str, lines: Vec<Line>, delivery: Option<Delivery>) {

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opsapi::{Error, Status};
+use shippingapi::Present;
 use storeapi::OrderCompany;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -14,9 +15,9 @@ use crate::service::{internal, Service};
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(120);
 /// The bound on each ERP, store or shipping call the worker makes.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-/// The most calls one job makes: search, the order at the store, address, create, confirm; each ends, all its HTTP
-/// requests included, within `CALL_TIMEOUT`.
-pub(crate) const CALLS_PER_JOB: u32 = 5;
+/// The most calls one job makes: search, the order at the store, address, create, confirm, present; each ends, all its
+/// HTTP requests included, within `CALL_TIMEOUT`.
+pub(crate) const CALLS_PER_JOB: u32 = 6;
 pub(crate) const BACKOFF_MAX_SECS: f64 = 300.0;
 const WORKER_TICK: Duration = Duration::from_secs(5);
 const WORKER_BATCH: usize = 64;
@@ -171,13 +172,6 @@ async fn shipping_call<T>(fut: impl Future<Output = Result<T, Error>>) -> Result
     }
 }
 
-async fn confirm(adapter: &dyn ErpAdapter, id: String) -> Outcome {
-    match erp_call(adapter.confirm_sales_order(&id)).await {
-        Ok(()) => Outcome::Confirmed(id),
-        Err(o) => o,
-    }
-}
-
 impl Service {
     pub(crate) async fn drain_order_jobs(&self, max: usize) -> Result<usize, Error> {
         let mut ran = 0;
@@ -289,7 +283,11 @@ impl Service {
             };
         }
         match found {
-            Some(so) if so.state == SalesOrderState::Confirmed => Outcome::Confirmed(so.id),
+            Some(so) if so.state == SalesOrderState::Confirmed && so.shipped => Outcome::Confirmed(so.id),
+            Some(so) if so.state == SalesOrderState::Confirmed => match self.present_of(job).await {
+                Ok(present) => self.tell_present(adapter, job, so.id, present).await,
+                Err(o) => o,
+            },
             Some(so) if so.state == SalesOrderState::Cancelled => {
                 Outcome::Park(format!("sales order {} was cancelled in the ERP", so.id))
             }
@@ -299,7 +297,10 @@ impl Service {
                 let cancelled = erp_call(adapter.cancel_sales_order(&so.id)).await.is_ok();
                 Outcome::Park(wrong_currency(&so.id, &job.currency, cancelled))
             }
-            Some(so) => confirm(adapter, so.id).await,
+            Some(so) => match self.present_of(job).await {
+                Ok(present) => self.confirm(adapter, job, so.id, present).await,
+                Err(o) => o,
+            },
             None => {
                 let mut lines = match job.sales_lines() {
                     Ok(lines) => lines,
@@ -327,7 +328,7 @@ impl Service {
                     reference: job.order_id.clone(),
                     customer: job.user_id.clone(),
                     address: to.address,
-                    email: to.email,
+                    email: to.email.filter(|_| to.present.is_none()),
                     currency: job.currency.clone(),
                     lines,
                     company,
@@ -336,10 +337,56 @@ impl Service {
                     return o;
                 }
                 match erp_call(adapter.create_sales_order(&order)).await {
-                    Ok(id) => confirm(adapter, id).await,
+                    Ok(id) => self.confirm(adapter, job, id, to.present).await,
                     Err(o) => o,
                 }
             }
+        }
+    }
+
+    /// The present of an order the ERP already has: a person made it, or an earlier run ended before it told the
+    /// present. `None` too once the buyer is deleted.
+    async fn present_of(&self, job: &ClaimedJob) -> Result<Option<Present>, Outcome> {
+        let retry = |e: Error| Outcome::Retry(e.msg);
+        if self.buyer_purged(&job.user_id).await.map_err(retry)? {
+            return Ok(None);
+        }
+        let shipments = self.shipments().map_err(retry)?.clone();
+        let to = shipping_call(shipments.address_for(job.order_id.clone())).await?;
+        Ok(to.and_then(|to| to.present))
+    }
+
+    async fn confirm(
+        &self,
+        adapter: &dyn ErpAdapter,
+        job: &ClaimedJob,
+        id: String,
+        present: Option<Present>,
+    ) -> Outcome {
+        match erp_call(adapter.confirm_sales_order(&id)).await {
+            Ok(()) => self.tell_present(adapter, job, id, present).await,
+            Err(o) => o,
+        }
+    }
+
+    /// The end of a sold order: it counts as confirmed only once the ERP knows the present. `sent_at` makes a
+    /// deletion of the buyer reach the message also on an order a person made.
+    async fn tell_present(
+        &self,
+        adapter: &dyn ErpAdapter,
+        job: &ClaimedJob,
+        id: String,
+        present: Option<Present>,
+    ) -> Outcome {
+        let Some(present) = present else {
+            return Outcome::Confirmed(id);
+        };
+        if let Err(o) = self.mark_sent(job).await {
+            return o;
+        }
+        match erp_call(adapter.note_present(&id, &present)).await {
+            Ok(()) => Outcome::Confirmed(id),
+            Err(o) => o,
         }
     }
 

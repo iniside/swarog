@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use sqlx::PgPool;
 use storeapi::{LocalText, PriceListDecl, PriceRowDecl};
 
-use shippingapi::{Address, OrderAddress};
+use shippingapi::{Address, OrderAddress, Present};
 
 use crate::adapter::{
     DonePicking, ErpAdapter, ErpError, ErpMedia, ErpProduct, NewSalesOrder, SalesOrder, SalesOrderState,
@@ -343,6 +343,18 @@ impl ErpAdapter for FakeErp {
         tx.commit().await.map_err(unavailable)
     }
 
+    async fn note_present(&self, id: &str, present: &Present) -> Result<(), ErpError> {
+        sqlx::query(
+            "UPDATE erp.fake_sales_orders SET address = address || jsonb_build_object('present', $2::jsonb) WHERE id = $1",
+        )
+        .bind(id)
+        .bind(json(present)?)
+        .execute(&self.pool)
+        .await
+        .map_err(unavailable)?;
+        Ok(())
+    }
+
     async fn cancel_sales_order(&self, id: &str) -> Result<(), ErpError> {
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
         match FakeErp::sales_order_for_update(&mut tx, id).await? {
@@ -469,6 +481,22 @@ impl ErpAdapter for FakeErp {
             .execute(&self.pool)
             .await
             .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn clear_order_texts(&self, references: &[String], text_refs: &[String]) -> Result<(), ErpError> {
+        sqlx::query(
+            "UPDATE erp.fake_sales_orders SET address = address - 'present', lines = ( \
+               SELECT COALESCE(jsonb_agg(CASE WHEN l.line->>'external_ref' = ANY($2) THEN l.line - 'description' \
+                                              ELSE l.line END ORDER BY l.place), '[]'::jsonb) \
+                 FROM jsonb_array_elements(lines) WITH ORDINALITY AS l(line, place)) \
+              WHERE reference = ANY($1)",
+        )
+        .bind(references)
+        .bind(text_refs)
+        .execute(&self.pool)
+        .await
+        .map_err(unavailable)?;
         Ok(())
     }
 }
