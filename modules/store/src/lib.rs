@@ -12,7 +12,9 @@
 
 mod admin;
 mod capabilities;
+mod card_on_order;
 mod card_words;
+mod card_worker;
 mod cart_products;
 mod cart_rule;
 mod catalog;
@@ -123,7 +125,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use companiesapi::CompanyDirectory;
-use giftcardsapi::Cards;
+use giftcardsapi::Holds;
 use lifecycle::{Context, Ddl, Module};
 use paymentsapi::{Charges, Payouts};
 use promo_rule::SMALLEST_PAYABLE_ENV;
@@ -548,6 +550,8 @@ impl Module for StoreModule {
             .sql(payouts::PAYOUTS_FUNCTIONS_DDL)
             .sql(payout_checks::PAYOUT_CHECKS_DDL)
             .sql(payout_checks::PAYOUT_CHECKS_FUNCTIONS_DDL)
+            .sql(card_on_order::CARD_ON_ORDER_FUNCTIONS_DDL)
+            .sql(card_worker::CARD_WORKER_FUNCTIONS_DDL)
             .index(
                 "store.payout_missing_due_idx",
                 "CREATE INDEX payout_missing_due_idx ON store.payout_missing (next_attempt_at) \
@@ -584,6 +588,7 @@ impl Module for StoreModule {
             .index(order_cards::ONE_CARD_INDEX, order_cards::ONE_CARD_INDEX_DDL)
             .index(order_cards::ORDER_INDEX, order_cards::ORDER_INDEX_DDL)
             .index(order_cards::DUE_INDEX, order_cards::DUE_INDEX_DDL)
+            .index(card_worker::OPEN_EXPIRIES_INDEX, card_worker::OPEN_EXPIRIES_INDEX_DDL)
             .index(
                 "store.payment_mismatches_order_idx",
                 "CREATE INDEX payment_mismatches_order_idx ON store.payment_mismatches (order_id)",
@@ -738,9 +743,9 @@ impl Module for StoreModule {
             ctx.registry()
                 .require::<dyn CompanyDirectory>(companiesapi::company_directory_rpc::REGISTRY_KEY),
         );
-        let _ = svc.cards.set(
+        let _ = svc.holds.set(
             ctx.registry()
-                .require::<dyn Cards>(giftcardsapi::cards_rpc::REGISTRY_KEY),
+                .require::<dyn Holds>(giftcardsapi::holds_rpc::REGISTRY_KEY),
         );
         svc.connect_payments(
             ctx.registry()

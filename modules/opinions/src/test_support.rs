@@ -368,6 +368,19 @@ impl Storefront for FakeStore {
         unreachable!("no review asks this")
     }
 
+    async fn put_card_on_order(
+        &self,
+        _identity: Identity,
+        _order_id: String,
+        _card_id: String,
+    ) -> Result<Order, Error> {
+        unreachable!("no review asks this")
+    }
+
+    async fn take_card_off_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
+        unreachable!("no review asks this")
+    }
+
     async fn cancel_order(&self, _identity: Identity, _order_id: String) -> Result<Order, Error> {
         unreachable!("no review asks this")
     }

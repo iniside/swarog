@@ -815,8 +815,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   - A payment that still arrives for a replaced session pays the order as any late payment does.
   - A session without a row, one that an older `store` opened, ends with its order.
   - **Upgrade every `store` process before orders get more time than 23 hours**: an older one gives out an ended session.
-- **What a session is opened for** (`modules/store/src/order_cards.rs`). A gift card can pay a part of an order (`store.order_cards`; nothing
-  puts one there yet). The total stays, and two functions tell the rest. Without a card both answer the total.
+- **What a session is opened for** (`modules/store/src/order_cards.rs`). A gift card can pay a part of an order (`store.order_cards`). The total stays, and two functions tell the rest. Without a card both answer the total.
   - `store.provider_due(order)` is what a provider outside is asked for: the total less the amount of the card. A card in `asking`,
     `releasing` or `released` pays nothing. New sessions, charges and the limits of the methods read it.
   - `store.payment_amount(order, provider)` is what the payment at that provider has to be, or was, worth: the card's part for the
@@ -827,6 +826,19 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   - When the amount changes while a provider opens the session, that session is queued for expiry and the call is a 409: the next press opens
     one for what is due.
   - No provider can be registered as `giftcards`.
+- **A gift card on an order** (`modules/store/src/card_on_order.rs`, `card_worker.rs`). Paying the order does not spend the card yet, and an
+  order that a card covers whole cannot be paid yet; gift cards are switched off until then.
+  - `POST /store/orders/{id}/gift-card` (`store.putCardOnOrder`, a user) with `card_id` holds what the card has for the caller's `pending`
+    order, and `POST /store/orders/{id}/gift-card/remove` (`store.takeCardOffOrder`) lets it go. Both answer the order, may be repeated, and
+    refuse with a word of `api/store/api/src/order_card.rs`. `Order.card` tells the card, its part and what is left to pay.
+  - What the card does not cover is at least the smallest amount a provider takes. An order of a company or of a subscription takes no card.
+  - The open session is closed first, as in **Another method**. When its provider does not say that it is closed, nothing changes and the
+    call has the same 409s and 503.
+  - An error of `giftcards` is a 503 with `gift_card_no_answer`. The attempt stands, a repeat goes on with it, and `begin_payment` is a 409 with
+    `gift_card_changing` until it ends: by an answer, by taking the card off, or after five minutes by the worker.
+  - A card taken off pays nothing from that moment. `giftcards` is told until it answers; until then no other card can be put on.
+  - The worker looks at the order of a held card every 30 seconds. The hold of a cancelled order is released once every session that was
+    to be expired is, none is looked for, and one whose answer was lost has ended two minutes ago. This loop is apart from the others.
 - **After a mismatched payment** (`modules/store/src/payments.rs`). The order still has one recorded session. When the order got a mismatched
   payment at the session's provider, `begin_payment` first asks that provider how the session stands. A session that brought such a
   payment is spent, whether or not the money was asked back: the press opens a new one for the full amount, at any provider. Any other

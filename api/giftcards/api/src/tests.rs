@@ -97,8 +97,14 @@ fn a_hold_has_no_route_and_can_be_asked_for_again() {
 
 #[test]
 fn the_answers_about_a_hold_have_these_words() {
-    let held = serde_json::to_value(HoldAnswer::Held { amount: 5 }).unwrap();
-    assert_eq!(held, json!({"held": {"amount": 5}}));
+    let held = |number: Option<&str>| HoldAnswer::Held {
+        amount: 5,
+        number: number.map(str::to_owned),
+    };
+    let told = serde_json::to_value(held(Some("GC-1"))).unwrap();
+    assert_eq!(told, json!({"held": {"amount": 5, "number": "GC-1"}}));
+    let older = serde_json::from_value::<HoldAnswer>(json!({"held": {"amount": 5}})).unwrap();
+    assert_eq!(older, held(None));
     let refused = serde_json::to_value(HoldAnswer::NoSuchCard).unwrap();
     assert_eq!(refused, json!("no_such_card"));
     let left = serde_json::to_value(GiveBackAnswer::TooMuch { left: 0 }).unwrap();

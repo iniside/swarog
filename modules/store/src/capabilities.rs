@@ -277,6 +277,14 @@ impl Storefront for Service {
         Service::decide_company_approval(self, identity, company_id, approval_id, seen_revision, verdict, comment).await
     }
 
+    async fn put_card_on_order(&self, identity: Identity, order_id: String, card_id: String) -> Result<Order, Error> {
+        Service::put_card_on_order(self, identity, order_id, card_id).await
+    }
+
+    async fn take_card_off_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
+        Service::take_card_off_order(self, identity, order_id).await
+    }
+
     async fn cancel_order(&self, identity: Identity, order_id: String) -> Result<Order, Error> {
         Service::cancel_order(self, identity, order_id).await
     }

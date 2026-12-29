@@ -236,7 +236,7 @@ pub(crate) fn being_charged() -> Error {
 pub(crate) async fn answer<T>(call: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
     tokio::time::timeout(ANSWER_LIMIT, call)
         .await
-        .unwrap_or_else(|_| Err(Error::unavailable("payments gave no answer in time")))
+        .unwrap_or_else(|_| Err(Error::unavailable("no answer came in time")))
 }
 
 fn is_open(charge: &Charge) -> bool {

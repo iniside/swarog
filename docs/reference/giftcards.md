@@ -7,7 +7,8 @@ it. `store` requires the module and it does not know `store`. The plan is
 
 **What works now.** A signed-in customer adds a card by its code and reads what is on it and what came and went, once gift cards
 are switched on. They are off at the start and nothing switches them on yet but a row in the database; nothing but the tests makes a card yet
-(`modules/giftcards/src/making.rs`), `store` asks the module nothing, and there is no admin page.
+(`modules/giftcards/src/making.rs`), and there is no admin page. A card can be put on an unpaid order, but no payment spends it yet
+([shop.md](shop.md), **A gift card on an order**).
 
 | Call, signed in | What it answers | Wire method |
 |---|---|---|
@@ -29,6 +30,16 @@ cards out. No dev role but the full one holds the operations yet.
 - An account with 100 cards that have something left on them adds no more until one is used up. A card made for an account is not refused.
 - A guest is refused, and so is an account without an email address, which `accounts` does not tell apart from a guest without one. While it
   does not answer, or does not say who is a guest, no card is added (503) and nothing is counted.
+
+## Holds
+
+`Holds` (`api/giftcards/api/src/holds.rs`, wire-only, `modules/giftcards/src/holding.rs`) is what `store` calls. `hold` takes an amount off the
+card for an order, `release` puts it back, `spend` makes it final and `give_back` returns a part of what was spent. The switch
+matters to `hold` alone, and `store` asks about it nowhere else.
+
+- Every call has the caller's key and may be repeated. All callers share one space of keys: `store` uses the random id of its attempt.
+- A key has one answer for good. A `release` that comes before its `hold` is remembered, so the late `hold` takes nothing.
+- An error, a 404 of an older process included, is no answer.
 
 ## A deleted account
 

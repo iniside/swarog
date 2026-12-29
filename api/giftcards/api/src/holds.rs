@@ -15,7 +15,8 @@ pub const MAX_ORDER_ID_BYTES: usize = 200;
 /// What a card is to be held for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewHold {
-    /// The caller's name for this hold, a new one for each attempt. ASCII without spaces, at most [`MAX_HOLD_KEY_BYTES`].
+    /// The caller's name for this hold, a new one for each attempt. All callers share one space of keys, so it is a random
+    /// uuid or begins with the caller's name. ASCII without spaces, at most [`MAX_HOLD_KEY_BYTES`].
     pub key: String,
     pub card_id: String,
     /// The person who pays. The card has to be theirs.
@@ -40,6 +41,9 @@ pub enum HoldAnswer {
     /// `amount` is off the card and kept for the order, by this call or before.
     Held {
         amount: i64,
+        /// `Card::number` of the card; absent from an older process.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<String>,
     },
     /// The hold was made before and is spent.
     Spent {

@@ -294,13 +294,15 @@ impl Service {
 }
 
 /// The charges of recurring orders and their refunds have passes of their own beside the others, and so do the payouts, so a
-/// `payments` that does not answer delays no refund, expiry or check of another order, and its payouts delay no charge.
+/// `payments` that does not answer delays no refund, expiry or check of another order, and its payouts delay no charge. The
+/// gift cards have one too, for a `giftcards` that does not answer.
 pub(crate) fn spawn_worker(svc: Arc<Service>, stop: watch::Receiver<bool>) -> JoinHandle<()> {
     tokio::spawn(async move {
         tokio::join!(
             every_tick(stop.clone(), || svc.reconcile_pass(WORKER_BATCH)),
             every_tick(stop.clone(), || svc.charges_pass(WORKER_BATCH)),
-            every_tick(stop, || svc.payouts_pass(WORKER_BATCH)),
+            every_tick(stop.clone(), || svc.payouts_pass(WORKER_BATCH)),
+            every_tick(stop, || svc.cards_pass(WORKER_BATCH)),
         );
     })
 }

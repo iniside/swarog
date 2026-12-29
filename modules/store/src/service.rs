@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use bus::Bus;
 use companiesapi::CompanyDirectory;
-use giftcardsapi::Cards;
+use giftcardsapi::Holds;
 use paymentsapi::{Charges, Payouts};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
@@ -27,8 +27,7 @@ pub(crate) struct Service {
     pub(crate) companies: OnceLock<Arc<dyn CompanyDirectory>>,
     pub(crate) charges: OnceLock<Arc<dyn Charges>>,
     pub(crate) payouts: OnceLock<Arc<dyn Payouts>>,
-    /// Set at `init`; no order asks it yet.
-    pub(crate) cards: OnceLock<Arc<dyn Cards>>,
+    pub(crate) holds: OnceLock<Arc<dyn Holds>>,
 }
 
 impl Service {
@@ -44,7 +43,7 @@ impl Service {
             companies: OnceLock::new(),
             charges: OnceLock::new(),
             payouts: OnceLock::new(),
-            cards: OnceLock::new(),
+            holds: OnceLock::new(),
         }
     }
 

@@ -64,6 +64,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         company: None,
         approval_id: None,
         recurring: None,
+        card: None,
     }
 }
 

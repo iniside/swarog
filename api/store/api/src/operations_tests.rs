@@ -26,7 +26,7 @@ fn wire_modes() -> BTreeMap<&'static str, RetryMode> {
 #[test]
 fn method_names_are_distinct_across_the_eight_traits() {
     // These methods are asserted here and left out of the count below.
-    const UNCOUNTED: [&str; 22] = [
+    const UNCOUNTED: [&str; 24] = [
         "store.listFamilies",
         "store.getFamily",
         "store.familyCards",
@@ -48,6 +48,8 @@ fn method_names_are_distinct_across_the_eight_traits() {
         "store.companyApproval",
         "store.decideCompanyApproval",
         "store.listPaymentProviders",
+        "store.putCardOnOrder",
+        "store.takeCardOffOrder",
         "store.cancelOrder",
     ];
     let wire_modes = || {
@@ -103,6 +105,8 @@ fn every_wire_only_method_is_retry_safe() {
     assert_eq!(modes["store.startCheckout"], RetryMode::OnceAfterReconnect);
     assert_eq!(modes["store.beginPayment"], RetryMode::OnceAfterReconnect);
     assert_eq!(modes["store.cancelOrder"], RetryMode::OnceAfterReconnect);
+    assert_eq!(modes["store.putCardOnOrder"], RetryMode::OnceAfterReconnect);
+    assert_eq!(modes["store.takeCardOffOrder"], RetryMode::OnceAfterReconnect);
 }
 
 #[test]
@@ -214,6 +218,18 @@ fn only_the_reads_before_an_order_are_public() {
             "store.decideCompanyApproval",
             "POST",
             "/store/companies/{company_id}/approvals/{id}/decide",
+            AuthReq::User,
+        ),
+        (
+            "store.putCardOnOrder",
+            "POST",
+            "/store/orders/{id}/gift-card",
+            AuthReq::User,
+        ),
+        (
+            "store.takeCardOffOrder",
+            "POST",
+            "/store/orders/{id}/gift-card/remove",
             AuthReq::User,
         ),
         ("store.cancelOrder", "POST", "/store/orders/{id}/cancel", AuthReq::User),

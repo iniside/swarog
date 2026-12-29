@@ -10,6 +10,7 @@ use storeapi::{
     OrderSet, OrderState, ProductKind, StockChoice,
 };
 
+use crate::card_on_order::shown;
 use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
 use crate::order_choices::{mismatched, parse_decision};
 use crate::order_company::CompanyColumns;
@@ -43,6 +44,7 @@ const ORDERS_SQL: &str = concat!(
        co.company_id, co.name AS company_name, co.tax_number AS company_tax_number, co.line1 AS company_line1, \
        co.line2 AS company_line2, co.postal_code AS company_postal_code, co.city AS company_city, \
        co.country AS company_country, ao.approval_id, \
+       gc.card_id, gc.card_number, gc.state AS card_state, gc.amount AS card_amount, \
        sc.choice AS stock_choice, sc.revision AS stock_choice_revision, \
        rc.percent AS recurring_percent, rc.list_price AS recurring_list_price, ",
     ts!("sc.chosen_at"),
@@ -81,6 +83,8 @@ const ORDERS_SQL: &str = concat!(
        LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
        LEFT JOIN store.stock_choices sc ON sc.order_id = o.id \
        LEFT JOIN store.recurring_orders rc ON rc.order_id = o.id \
+       LEFT JOIN store.order_cards gc \
+              ON gc.order_id = o.id AND gc.state <> 'released' AND gc.state <> 'releasing' \
        LEFT JOIN LATERAL ( \
          SELECT array_agg(m.amount ORDER BY m.received_at, m.provider, m.payment_ref) AS amounts, \
                 array_agg(m.currency ORDER BY m.received_at, m.provider, m.payment_ref) AS currencies, \
@@ -156,6 +160,10 @@ struct OrderRow {
     approval_id: Option<String>,
     recurring_percent: Option<i32>,
     recurring_list_price: Option<i64>,
+    card_id: Option<String>,
+    card_number: Option<String>,
+    card_state: Option<String>,
+    card_amount: Option<i64>,
     #[sqlx(flatten)]
     company: CompanyColumns,
 }
@@ -313,6 +321,8 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             percent: percent.into(),
             list_price,
         });
+        let card = row.card_id.zip(row.card_state);
+        let card = card.map(|(id, state)| shown(id, row.card_number, &state, row.card_amount, row.total));
         let choice = row.stock_choice.zip(row.stock_chosen_at).zip(row.stock_choice_revision);
         let stock_choice = match choice {
             None => None,
@@ -363,6 +373,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             company,
             approval_id: row.approval_id,
             recurring,
+            card,
         };
         orders.insert(id, order);
     }

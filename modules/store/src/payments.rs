@@ -8,6 +8,7 @@ use opsapi::{Error, Identity};
 use storeapi::CheckoutSession;
 use storeevents::RefundReason;
 
+use crate::card_on_order::{card_changing, nothing_to_pay};
 use crate::method_change::{
     ask_state, session_paid, session_still_open, session_unknown, Asked, SessionState, MARK_CLOSING_SQL,
     REPLACE_SESSION_SQL,
@@ -293,10 +294,12 @@ ON CONFLICT (order_id, provider) DO UPDATE SET next_attempt_at = EXCLUDED.next_a
 /// A session that is recorded now though the store already asked to expire it, or already replaced it, is marked as
 /// closing, so the next call asks the provider first. An order without a choice of methods gets no mark.
 /// A session opened for another amount `$6` than is due now is not recorded. The last column: whether the recorded one is
-/// for what is due.
+/// for what is due. While the card of the order is being put on or taken off no amount is due yet, and none is recorded.
 const RECORD_SESSION_SQL: &str = "\
 WITH due AS ( \
-  SELECT store.provider_due($1) AS amount \
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM store.order_cards c \
+                                WHERE c.order_id = $1 AND c.state IN ('asking', 'removing')) \
+              THEN store.provider_due($1) END AS amount \
 ), before AS ( \
   SELECT b.session_id FROM store.payment_sessions b WHERE b.order_id = $1 AND b.provider = $2 \
 ), s AS ( \
@@ -335,7 +338,7 @@ WITH due AS ( \
   ON CONFLICT DO NOTHING \
 ) \
 SELECT s.session_id, s.redirect_url, COALESCE(m.method, CASE WHEN s.session_id = $3 THEN $5::text END), \
-       COALESCE(a.amount, CASE WHEN s.session_id = $3 THEN $6 END, o.total) = due.amount \
+       COALESCE(COALESCE(a.amount, CASE WHEN s.session_id = $3 THEN $6 END, o.total) = due.amount, false) \
   FROM due CROSS JOIN s JOIN store.orders o ON o.id = s.order_id \
   LEFT JOIN store.payment_session_methods m \
     ON m.order_id = s.order_id AND m.provider = s.provider AND m.session_id = s.session_id \
@@ -352,10 +355,13 @@ ON CONFLICT DO NOTHING";
 const TAKE_SESSION_SQL: &str = "\
 UPDATE store.payment_sessions SET provider = $2 WHERE order_id = $1 AND session_id IS NULL";
 
-/// What a provider is to be asked for the order, whether it ever had a gift card, and its session if it has one.
+/// What a provider is to be asked for the order, whether it ever had a gift card and one is being put on or taken off now, and
+/// its session if it has one.
 const HELD_SESSION_SQL: &str = "\
 SELECT store.provider_due(o.id) AS due, \
        EXISTS (SELECT 1 FROM store.order_cards c WHERE c.order_id = o.id) AS carded, \
+       EXISTS (SELECT 1 FROM store.order_cards c \
+                WHERE c.order_id = o.id AND c.state IN ('asking', 'removing')) AS changing, \
        s.provider AS at, s.session_id, s.redirect_url, \
        (SELECT k.method FROM store.payment_session_methods k \
          WHERE k.order_id = s.order_id AND k.provider = s.provider AND k.session_id = s.session_id) AS method, \
@@ -374,6 +380,7 @@ SELECT store.provider_due(o.id) AS due, \
 struct HeldRow {
     due: i64,
     carded: bool,
+    changing: bool,
     /// The provider of the session; `None` without one. What follows is about the session.
     at: Option<String>,
     session_id: Option<String>,
@@ -492,10 +499,7 @@ impl Service {
                     });
                 }
                 Claim::Closing { at, session_id, expire } => {
-                    let state = match self.holder(&at) {
-                        Some(holder) => ask_state(holder.as_ref(), &order_id, &session_id, expire).await,
-                        None => SessionState::Unknown(format!("payment provider {at:?} is not registered")),
-                    };
+                    let state = self.ask_holder(&at, &order_id, &session_id, expire).await;
                     asked = Some(Asked {
                         spent: asked.filter(|a| a.session_id == session_id).and_then(|a| a.spent),
                         session_id,
@@ -534,8 +538,22 @@ impl Service {
         })
     }
 
+    /// [`ask_state`] at the provider `at`.
+    pub(crate) async fn ask_holder(&self, at: &str, order_id: &str, session_id: &str, expire: bool) -> SessionState {
+        match self.holder(at) {
+            Some(holder) => ask_state(holder.as_ref(), order_id, session_id, expire).await,
+            None => SessionState::Unknown(format!("payment provider {at:?} is not registered")),
+        }
+    }
+
     /// Whether the session brought one of the order's mismatched payments, so it can take no other.
-    async fn is_spent(&self, order_id: &str, at: &str, session_id: &str, mismatched: &[String]) -> Result<bool, Error> {
+    pub(crate) async fn is_spent(
+        &self,
+        order_id: &str,
+        at: &str,
+        session_id: &str,
+        mismatched: &[String],
+    ) -> Result<bool, Error> {
         let Some(provider) = self.holder(at) else {
             return Ok(false);
         };
@@ -582,6 +600,12 @@ impl Service {
             .await
             .map_err(internal)?;
         let due = held.due;
+        if held.changing {
+            return Err(card_changing());
+        }
+        if held.carded && due == 0 {
+            return Err(nothing_to_pay());
+        }
         if let Some(m) = method {
             if !choice_on || !chosen.methods().contains(&m) || !m.takes(&currency, due) {
                 return Err(Error::conflict(format!(

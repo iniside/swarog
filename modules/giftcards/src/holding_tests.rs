@@ -20,8 +20,24 @@ fn asked(key: &str, card: &str, at_most: i64) -> NewHold {
     }
 }
 
+/// Without the number of the card, which every hold that stands has.
 async fn hold(pool: &PgPool, new: &NewHold) -> HoldAnswer {
-    service(pool).hold(new.clone()).await.unwrap()
+    match service(pool).hold(new.clone()).await.unwrap() {
+        HoldAnswer::Held { amount, number } => {
+            let of_card: String = sqlx::query_scalar("SELECT number FROM giftcards.cards WHERE id = $1")
+                .bind(&new.card_id)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            assert_eq!(number, Some(of_card));
+            held(amount)
+        }
+        other => other,
+    }
+}
+
+fn held(amount: i64) -> HoldAnswer {
+    HoldAnswer::Held { amount, number: None }
 }
 
 async fn release(pool: &PgPool, key: &str) -> ReleaseAnswer {
@@ -58,7 +74,7 @@ async fn two_orders_at_once_hold_no_more_than_the_card_has_and_one_order_twice_h
             let (first, again, second) = tokio::join!(hold(&pool, &a), hold(&pool, &a), hold(&pool, &b));
             assert_eq!(first, again);
             let mut amounts = [first, second].map(|answer| match answer {
-                HoldAnswer::Held { amount } => amount,
+                HoldAnswer::Held { amount, .. } => amount,
                 other => panic!("{other:?}"),
             });
             amounts.sort();
@@ -89,10 +105,10 @@ async fn a_hold_takes_the_whole_or_leaves_the_least_that_must_be_paid() {
                 least_left,
                 ..asked(&turn.to_string(), &card, at_most)
             };
-            let want = want.map_or(HoldAnswer::Nothing, |amount| HoldAnswer::Held { amount });
+            let want = want.map_or(HoldAnswer::Nothing, held);
             assert_eq!(hold(&pool, &new).await, want, "{turn}");
             assert_eq!(hold(&pool, &new).await, want, "{turn} again");
-            let held = if let HoldAnswer::Held { amount } = want {
+            let held = if let HoldAnswer::Held { amount, .. } = want {
                 amount
             } else {
                 0
@@ -109,7 +125,7 @@ async fn each_end_of_a_hold_is_final_and_repeatable() {
         let card = owned(&pool, "card", ANN, 5_000).await;
         let (paid, unpaid) = (asked("paid", &card, 1_000), asked("unpaid", &card, 2_000));
         for new in [&paid, &unpaid] {
-            assert_eq!(hold(&pool, new).await, HoldAnswer::Held { amount: new.at_most });
+            assert_eq!(hold(&pool, new).await, held(new.at_most));
         }
         for _ in 0..2 {
             assert_eq!(spend(&pool, "paid").await, SpendAnswer::Spent { amount: 1_000 });
@@ -151,10 +167,7 @@ async fn a_release_beside_a_spending_ends_the_hold_one_way() {
         for turn in 0..10 {
             let key = turn.to_string();
             let before = balance(&pool, &card).await;
-            assert_eq!(
-                hold(&pool, &asked(&key, &card, 100)).await,
-                HoldAnswer::Held { amount: 100 }
-            );
+            assert_eq!(hold(&pool, &asked(&key, &card, 100)).await, held(100));
             let (released, spent) = tokio::join!(release(&pool, &key), spend(&pool, &key));
             let after = match (released, spent) {
                 (ReleaseAnswer::Released, SpendAnswer::Released) => before,
@@ -178,7 +191,7 @@ async fn a_release_before_its_hold_arrives_keeps_the_hold_out() {
         assert_eq!(spend(&pool, "never").await, SpendAnswer::NoSuchHold);
         assert_eq!(give_back(&pool, "never", "r", 1).await, Back::NoSuchHold);
         let late = hold(&pool, &asked("never", &card, 1_000)).await;
-        assert_eq!(late, HoldAnswer::Held { amount: 1_000 }, "asking kept nothing");
+        assert_eq!(late, held(1_000), "asking kept nothing");
         assert_eq!(balance(&pool, &card).await, 4_000);
     })
     .await;
@@ -234,7 +247,7 @@ async fn a_key_with_other_contents_is_told_and_a_broken_value_is_invalid() {
         let card = owned(&pool, "card", ANN, 5_000).await;
         let other_card = owned(&pool, "other", ANN, 5_000).await;
         let new = asked("a", &card, 1_000);
-        assert_eq!(hold(&pool, &new).await, HoldAnswer::Held { amount: 1_000 });
+        assert_eq!(hold(&pool, &new).await, held(1_000));
         let with = |change: fn(&mut NewHold)| {
             let mut other = new.clone();
             change(&mut other);
@@ -259,6 +272,7 @@ async fn a_key_with_other_contents_is_told_and_a_broken_value_is_invalid() {
             with(|h| h.key = String::new()),
             with(|h| h.key = "a key".into()),
             with(|h| h.order_id = Some(String::new())),
+            with(|h| h.user_id = "a\0b".into()),
             with(|h| h.currency = "pln".into()),
             with(|h| h.at_most = 0),
             with(|h| h.least_left = -1),
@@ -283,8 +297,8 @@ async fn a_key_with_other_contents_is_told_and_a_broken_value_is_invalid() {
 async fn returns_happen_once_each_and_never_go_above_what_was_spent() {
     on_own_database(async |pool| {
         let card = owned(&pool, "card", ANN, 5_000).await;
-        let held = hold(&pool, &asked("a", &card, 3_000)).await;
-        assert_eq!(held, HoldAnswer::Held { amount: 3_000 });
+        let first = hold(&pool, &asked("a", &card, 3_000)).await;
+        assert_eq!(first, held(3_000));
         for _ in 0..2 {
             assert_eq!(give_back(&pool, "a", "1", 1_000).await, Back::Returned);
         }
@@ -306,10 +320,7 @@ async fn returns_happen_once_each_and_never_go_above_what_was_spent() {
         assert_eq!(give_back(&pool, "a", "5", 1).await, Back::TooMuch { left: 0 });
         assert_eq!(balance(&pool, &card).await, 5_000);
 
-        assert_eq!(
-            hold(&pool, &asked("b", &card, 10)).await,
-            HoldAnswer::Held { amount: 10 }
-        );
+        assert_eq!(hold(&pool, &asked("b", &card, 10)).await, held(10));
         assert_eq!(
             give_back(&pool, "b", "1", 10).await,
             Back::Returned,
@@ -325,18 +336,12 @@ async fn a_block_and_the_switch_stop_new_holds_and_not_those_that_stand() {
     on_own_database(async |pool| {
         let card = owned(&pool, "card", ANN, 5_000).await;
         for key in ["paid", "unpaid"] {
-            assert_eq!(
-                hold(&pool, &asked(key, &card, 1_000)).await,
-                HoldAnswer::Held { amount: 1_000 }
-            );
+            assert_eq!(hold(&pool, &asked(key, &card, 1_000)).await, held(1_000));
         }
         run(&pool, BLOCK, &card).await;
         assert_eq!(hold(&pool, &asked("new", &card, 1)).await, HoldAnswer::CardBlocked);
         switch(&pool, false).await;
-        assert_eq!(
-            hold(&pool, &asked("paid", &card, 1_000)).await,
-            HoldAnswer::Held { amount: 1_000 }
-        );
+        assert_eq!(hold(&pool, &asked("paid", &card, 1_000)).await, held(1_000));
         assert_eq!(spend(&pool, "paid").await, SpendAnswer::Spent { amount: 1_000 });
         assert_eq!(release(&pool, "unpaid").await, ReleaseAnswer::Released);
         assert_eq!(give_back(&pool, "paid", "1", 400).await, Back::Returned);
@@ -350,10 +355,7 @@ async fn after_the_account_was_deleted_a_release_is_removed_and_a_return_is_for_
     on_own_database(async |pool| {
         let card = owned(&pool, "card", ANN, 5_000).await;
         for key in ["unpaid", "paid", "unsaid"] {
-            assert_eq!(
-                hold(&pool, &asked(key, &card, 1_000)).await,
-                HoldAnswer::Held { amount: 1_000 }
-            );
+            assert_eq!(hold(&pool, &asked(key, &card, 1_000)).await, held(1_000));
         }
         assert_eq!(give_back(&pool, "paid", "before", 300).await, Back::Returned);
         delete_ann(&pool).await;
@@ -393,7 +395,7 @@ async fn a_release_beside_the_deletion_leaves_nothing_on_the_card() {
                 user_id: BOB.into(),
                 ..asked(&key, &card, 1_000)
             };
-            assert_eq!(hold(&pool, &new).await, HoldAnswer::Held { amount: 1_000 });
+            assert_eq!(hold(&pool, &new).await, held(1_000));
             let close = async {
                 let mut deletion = pool.begin().await.unwrap();
                 sqlx::query("DELETE FROM giftcards.purged_users")
@@ -420,10 +422,7 @@ async fn a_code_added_again_shows_what_is_held() {
     on_own_database(async |pool| {
         let (card, code) = coded(&pool, "card", 5_000).await;
         assert_eq!(add(&pool, ANN, &code).await.unwrap().card.held, 0);
-        assert_eq!(
-            hold(&pool, &asked("a", &card, 2_000)).await,
-            HoldAnswer::Held { amount: 2_000 }
-        );
+        assert_eq!(hold(&pool, &asked("a", &card, 2_000)).await, held(2_000));
         let again = add(&pool, ANN, &code).await.unwrap();
         assert!(!again.added);
         assert_eq!((again.card.balance, again.card.held), (3_000, 2_000));

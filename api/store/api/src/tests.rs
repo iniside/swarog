@@ -528,6 +528,13 @@ fn wire_types_round_trip() {
             percent: 10,
             list_price: 5_555,
         }),
+        card: Some(OrderCard {
+            card_id: "c1".into(),
+            number: Some("GC-1".into()),
+            state: OrderCardState::On,
+            amount: Some(1_800),
+            left_to_pay: 3_200,
+        }),
     });
     round_trip(&CheckoutSession {
         order_id: "o1".into(),

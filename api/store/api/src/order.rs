@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    LocalText, MismatchedPayment, OrderCompany, OrderDelivery, OrderRecurring, ProductKind, StockChoice, StockDecision,
-    VatBreakdown,
+    LocalText, MismatchedPayment, OrderCard, OrderCompany, OrderDelivery, OrderRecurring, ProductKind, StockChoice,
+    StockDecision, VatBreakdown,
 };
 
 /// An order's state: `pending → paid → fulfilled`, `refunded`, `chargeback`, and
@@ -180,4 +180,8 @@ pub struct Order {
     /// Present for an order a subscription made; absent for any other and from an older store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recurring: Option<OrderRecurring>,
+    /// The gift card that pays a part of `total` or all of it, which stays what it is; absent without one and from an
+    /// older store. A cancelled order has it until its value is given back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<OrderCard>,
 }

@@ -201,7 +201,11 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
                     at_most: 1_000,
                     least_left: 0,
                 };
-                assert_eq!(holds.hold(new).await.unwrap(), HoldAnswer::Held { amount: 1_000 });
+                let held = HoldAnswer::Held {
+                    amount: 1_000,
+                    number: Some(card.number.clone()),
+                };
+                assert_eq!(holds.hold(new).await.unwrap(), held);
             }
             let give_back = async |key: &str| holds.give_back("paid".into(), key.into(), 500).await.unwrap();
             assert_eq!(give_back("1").await, GiveBackAnswer::Returned);

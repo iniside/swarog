@@ -166,7 +166,9 @@ END
 $$;
 "#;
 
-const HOLD_SQL: &str = "SELECT outcome, worth FROM giftcards.hold($1, $2, $3, $4, $5, $6, $7)";
+const HOLD_SQL: &str = "\
+SELECT h.outcome, h.worth, (SELECT c.number FROM giftcards.cards c WHERE c.id = $2) \
+  FROM giftcards.hold($1, $2, $3, $4, $5, $6, $7) h";
 const RELEASE_SQL: &str = "SELECT outcome, worth FROM giftcards.release($1)";
 const SPEND_SQL: &str = "SELECT outcome, worth FROM giftcards.spend($1)";
 const GIVE_BACK_SQL: &str = "SELECT outcome, worth FROM giftcards.give_back($1, $2, $3)";
@@ -187,6 +189,9 @@ fn check(hold: &NewHold) -> Result<(), Error> {
     check_name("the key", &hold.key, MAX_HOLD_KEY_BYTES)?;
     if let Some(order) = &hold.order_id {
         check_name("order_id", order, MAX_ORDER_ID_BYTES)?;
+    }
+    if hold.user_id.contains('\0') {
+        return Err(Error::invalid("user_id must not contain a NUL byte"));
     }
     if hold.currency.len() != 3 || !hold.currency.bytes().all(|b| b.is_ascii_uppercase()) {
         return Err(Error::invalid("currency must be three capital letters"));
@@ -209,7 +214,7 @@ impl Holds for Service {
         if !can_be_a_card(&hold.card_id) {
             return Ok(HoldAnswer::NoSuchCard);
         }
-        let told: Told = sqlx::query_as(HOLD_SQL)
+        let (word, worth, number): (String, Option<i64>, Option<String>) = sqlx::query_as(HOLD_SQL)
             .bind(&hold.key)
             .bind(&hold.card_id)
             .bind(&hold.user_id)
@@ -220,8 +225,8 @@ impl Holds for Service {
             .fetch_one(&self.pool)
             .await
             .map_err(unavailable)?;
-        Ok(match (told.0.as_str(), told.1) {
-            ("held", Some(amount)) => HoldAnswer::Held { amount },
+        Ok(match (word.as_str(), worth) {
+            ("held", Some(amount)) => HoldAnswer::Held { amount, number },
             ("spent", Some(amount)) => HoldAnswer::Spent { amount },
             ("released", _) => HoldAnswer::Released,
             ("other contents", _) => HoldAnswer::OtherContents,
@@ -231,7 +236,7 @@ impl Holds for Service {
             ("closed", _) => HoldAnswer::CardClosed,
             ("other currency", _) => HoldAnswer::OtherCurrency,
             ("nothing", _) => HoldAnswer::Nothing,
-            _ => return Err(unknown("hold", &told)),
+            _ => return Err(unknown("hold", &(word, worth))),
         })
     }
 

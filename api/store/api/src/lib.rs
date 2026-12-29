@@ -21,6 +21,7 @@ mod families;
 mod listing;
 mod media;
 mod order;
+mod order_card;
 mod order_problems;
 mod partial_refunds;
 mod price_lists;
@@ -39,6 +40,7 @@ pub use families::*;
 pub use listing::*;
 pub use media::*;
 pub use order::*;
+pub use order_card::*;
 pub use order_problems::*;
 pub use partial_refunds::*;
 pub use price_lists::*;
@@ -665,6 +667,36 @@ pub trait Storefront: Send + Sync {
         verdict: Option<ApprovalVerdict>,
         comment: Option<String>,
     ) -> Result<CompanyApproval, Error>;
+
+    /// Has the caller's gift card `card_id` pay as much of the caller's `pending` order as it can, and answers the order with
+    /// it in `Order::card`. When it does not cover all, the smallest amount that can be paid another way is left. An open
+    /// checkout of the order is closed first. The refusals are the words of `GIFT_CARD_CHANGING` and below it; another
+    /// user's or an unknown order is `Status::NotFound`, as is the call at a process that does not know it yet.
+    ///
+    /// Retry-safe because an order has at most one card: a repeat goes on with the attempt that stands, and with the card on
+    /// the order answers it as it is.
+    #[http(
+        verb = "POST",
+        path = "/store/orders/{id}/gift-card",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn put_card_on_order(&self, identity: Identity, order_id: String, card_id: String) -> Result<Order, Error>;
+
+    /// Takes the gift card off the caller's order that is not paid yet and answers the order; what it held is back on the card
+    /// soon after. The refusals are those of `put_card_on_order`. Retry-safe because an order without a card is answered as
+    /// it is.
+    #[http(
+        verb = "POST",
+        path = "/store/orders/{id}/gift-card/remove",
+        auth = "user",
+        success = 200,
+        path_args(order_id = "id")
+    )]
+    #[retry_safe]
+    async fn take_card_off_order(&self, identity: Identity, order_id: String) -> Result<Order, Error>;
 
     /// Cancels the caller's `pending` order and returns it: its stock is free at once and its open
     /// checkout session is expired at the provider soon after. A payment that still arrives makes the
