@@ -1,33 +1,16 @@
-import type { AlertTargets, GiftCard, LoyaltyAccount, NotificationSettings, Profile, SavedAddress, SavedCard, Subscription, Tier } from '../../contract/account';
+import type { AlertTargets, GiftCard, LoyaltyAccount, Movement, NotificationSettings, PointsLevel, Profile, SavedAddress, SavedCard, Standing, Subscription } from '../../contract/account';
 import type { Text } from '../../contract/catalog';
 import { families } from './catalog';
 
 const t = (en: string, pl: string): Text => ({ en, pl });
 const DAY = 24 * 60 * 60 * 1000;
 
-export const tiers: Tier[] = [
-  {
-    id: 'apprentice',
-    name: t('Apprentice', 'Czeladnik'),
-    threshold: 0,
-    perks: [t('1 point for every 1 zł', '1 punkt za każdą złotówkę'), t('Care guide with every blade', 'Poradnik pielęgnacji do każdego ostrza')],
-  },
-  {
-    id: 'journeyman',
-    name: t('Journeyman', 'Wędrowny kowal'),
-    threshold: 1000,
-    perks: [t('1.25 points for every 1 zł', '1,25 punktu za każdą złotówkę'), t('Free sharpening once a year', 'Darmowe ostrzenie raz w roku'), t('Early access to weekly drops', 'Wcześniejszy dostęp do cotygodniowych premier')],
-  },
-  {
-    id: 'master',
-    name: t('Master smith', 'Mistrz kowalski'),
-    threshold: 3000,
-    perks: [t('1.5 points for every 1 zł', '1,5 punktu za każdą złotówkę'), t('Free delivery on every order', 'Darmowa dostawa każdego zamówienia'), t('A visit to the forge, by invitation', 'Wizyta w kuźni, na zaproszenie')],
-  },
+const levels: PointsLevel[] = [
+  { name: t('Apprentice', 'Czeladnik'), from_points: 0, points_per_100_zl: 100 },
+  { name: t('Journeyman', 'Wędrowny kowal'), from_points: 1000, points_per_100_zl: 125 },
+  { name: t('Master smith', 'Mistrz kowalski'), from_points: 3000, points_per_100_zl: 150 },
 ];
 
-export const REDEEM_STEP = 500;
-export const POINT_VALUE = 5;
 export const SUBSCRIPTION_DISCOUNT = 10;
 
 export const subscribable = (() => {
@@ -88,19 +71,30 @@ export function seedNotifications(customer_id: string): NotificationSettings {
   };
 }
 
+/** The rest of a standing follows from these, as the server works it out. */
+export function standingOf({ balance, year_points, waiting }: Pick<Standing, 'balance' | 'year_points' | 'waiting'>): Standing {
+  const level = levels.findLastIndex(({ from_points }) => from_points <= year_points);
+  const next = levels[level + 1];
+  return { balance, waiting, days_after_delivery: 30, levels, level, year_points, ...(next && { to_next_level: next.from_points - year_points }) };
+}
+
+export const NO_POINTS: LoyaltyAccount = { standing: standingOf({ balance: 0, year_points: 0, waiting: [] }), history: [] };
+
 export function seedLoyalty(customer_id: string, now: number): LoyaltyAccount {
-  if (customer_id !== 'c-anna' && customer_id !== 'c-marek') return { balance: 0, year_points: 0, history: [], vouchers: [] };
+  if (customer_id !== 'c-anna') return NO_POINTS;
+  const move = (id: string, ago: number, kind: Movement['kind'], points: number, order_id?: string): Movement => ({ id, at: new Date(now - ago * DAY).toISOString(), kind, points, ...(order_id && { order_id }) });
   const history = [
-    { id: 'p-1', at: now - 300 * DAY, label: t('Welcome to KOVAN', 'Witamy w KOVAN'), points: 100 },
-    { id: 'p-2', at: now - 210 * DAY, label: t('Order: chef knife 210', 'Zamówienie: nóż szefa 210'), points: 689, order_id: 'o-1004' },
-    { id: 'p-3', at: now - 150 * DAY, label: t('Review with a photo', 'Opinia ze zdjęciem'), points: 50 },
-    { id: 'p-4', at: now - 120 * DAY, label: t('Voucher for 25 zł', 'Bon na 25 zł'), points: -500 },
-    { id: 'p-5', at: now - 60 * DAY, label: t('Order: carbon-steel pan', 'Zamówienie: patelnia ze stali węglowej'), points: 486, order_id: 'o-1003' },
-    { id: 'p-6', at: now - 20 * DAY, label: t('A friend joined with your link', 'Znajomy dołączył z twojego linku'), points: 200 },
-    { id: 'p-7', at: now - 4 * DAY, label: t('Order: splitting axe', 'Zamówienie: siekiera rozłupująca'), points: 911, order_id: 'o-1002' },
+    move('p-8', 2, 'earned', 911, 'o-1003'),
+    move('p-7', 9, 'earned', 640, 'o-1004'),
+    move('p-6', 18, 'earned', 512, 'o-1010'),
+    move('p-5', 55, 'taken_back', -689, 'o-1006'),
+    move('p-4', 60, 'earned', 689, 'o-1006'),
+    move('p-3', 250, 'correction', 50),
+    move('p-2', 300, 'earned', 640),
   ];
-  const balance = history.reduce((sum, e) => sum + e.points, 0);
-  return { balance, year_points: 2340, history: history.reverse(), vouchers: [] };
+  const day = (ahead: number) => new Date(now + ahead * DAY).toISOString().slice(0, 10);
+  const waiting = [{ points: 512, usable_from: day(15) }, { points: 640, usable_from: day(25) }, { points: 911 }];
+  return { standing: standingOf({ balance: 690, year_points: 2703, waiting }), history };
 }
 
 export function seedSubscriptions(customer_id: string, now: number): Subscription[] {

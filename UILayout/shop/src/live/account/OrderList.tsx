@@ -1,4 +1,4 @@
-/** What a list of orders looks like, the customer's own or those of a company. */
+/** What a list read page by page looks like: orders, the customer's own or those of a company, and points. */
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Button } from '@kovan/ds/components/Button';
@@ -12,8 +12,8 @@ import type { OrderPages } from '../useOrderPages';
 /** How many of an order's products a row names. */
 const LINES = 2;
 
-/** The rows with "show more". `failed` is the title when the first page was not read, `empty` what stands for no orders. */
-export function OrderList<T extends { id: string }>({ pages, label, failed, empty, row }: { pages: OrderPages<T>; label: string; failed: string; empty: ReactNode; row: (order: T) => ReactNode }) {
+/** The rows with "show more". `failed` is the title when the first page was not read, `moreFailed` when a later one was not, `empty` what stands for no rows. */
+export function OrderList<T extends { id: string }>({ pages, label, failed, moreFailed, empty, row }: { pages: OrderPages<T>; label: string; failed: string; moreFailed?: string; empty: ReactNode; row: (order: T) => ReactNode }) {
   const x = useText(orderText);
   const { t } = useI18n();
   const { shown, more, loadMore, retry } = pages;
@@ -26,7 +26,8 @@ export function OrderList<T extends { id: string }>({ pages, label, failed, empt
     if (askedAt.current === undefined || !shown || shown.next) return;
     const rows = list.current?.children;
     if (rows && (document.activeElement === null || document.activeElement === document.body)) {
-      rows[Math.min(askedAt.current, rows.length - 1)]?.querySelector('a')?.focus();
+      const first = rows[Math.min(askedAt.current, rows.length - 1)] as HTMLElement | undefined;
+      (first?.querySelector('a') ?? first)?.focus();
     }
     askedAt.current = undefined;
   }, [shown]);
@@ -47,12 +48,14 @@ export function OrderList<T extends { id: string }>({ pages, label, failed, empt
     <>
       <ul ref={list} aria-label={label} className="flex flex-col gap-4">
         {shown.orders.map((order) => (
-          <li key={order.id}>{row(order)}</li>
+          <li key={order.id} tabIndex={-1} className="focus-ring rounded-skin">
+            {row(order)}
+          </li>
         ))}
       </ul>
       {more === 'error' && (
         <div role="alert">
-          <Banner tone="danger" title={x.showMoreFailed}>
+          <Banner tone="danger" title={moreFailed ?? x.showMoreFailed}>
             {t.state.errorBody}
           </Banner>
         </div>

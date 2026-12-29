@@ -9,13 +9,13 @@ import { HoodMarker } from '@kovan/ds/components/Platform';
 import { accountApi, giftCardBalance, useAccount } from '../../api/account';
 import { catalog, findVariantSync } from '../../api/catalog';
 import type { OrderState } from '../../api/contract/orders';
-import { tiers } from '../../api/mock/seed/account';
 import { orders } from '../../api/orders';
 import { GridSkeleton, StateView } from '../../app/StateView';
 import { FamilyCard } from '../../features/FamilyCard';
 import { PageHeader, RowsSkeleton, live, useCount, useCustomerId, useDay, useHoodOn } from '../../features/account/shared';
 import { useT, useText } from '../../i18n';
 import { accountText, settingsText } from '../../i18n/account';
+import { levelOf } from '../../lib/points';
 import { useAsync } from '../../lib/useAsync';
 import { clock } from '../../state/clock';
 import { useLists } from '../../state/lists';
@@ -111,21 +111,18 @@ function LoyaltyPanel({ customerId }: { customerId: string }) {
   return (
     <Panel title={s.loyaltyTitle} action={<Link to="/account/loyalty" className={linkClass}>{s.seeLoyalty}</Link>}>
       <StateView state={state} reload={loaded.reload} skeleton={<TileSkeleton label={x.loading} />}>
-        {(loyalty) => {
-          const index = tiers.reduce((found, tier, i) => (loyalty.year_points >= tier.threshold ? i : found), 0);
-          const current = tiers[index]!;
-          const next = tiers[index + 1];
-          const progress = next ? (loyalty.year_points - current.threshold) / (next.threshold - current.threshold) : 1;
+        {({ standing }) => {
+          const { current, next, progress } = levelOf(standing);
           return (
             <HoodMarker on={hood} label="swarog.loyalty">
               <PointsMeter
-                balance={x.pointsValue(count(loyalty.balance))}
+                balance={x.pointsValue(count(standing.balance))}
                 balanceLabel={x.points}
                 progress={progress}
                 progressLabel={s.pointsProgress}
                 from={x.tierNow(pick(current.name))}
                 to={next ? pick(next.name) : undefined}
-                caption={next ? x.toNext(count(next.threshold - loyalty.year_points), pick(next.name)) : x.topTier}
+                caption={next ? x.toNext(count(next.from_points - standing.year_points), pick(next.name)) : x.topTier}
               />
             </HoodMarker>
           );

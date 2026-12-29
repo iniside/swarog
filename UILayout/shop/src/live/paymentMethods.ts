@@ -3,7 +3,7 @@
  * only, for the account that is signed in.
  */
 import { create } from 'zustand';
-import { send, statusOf } from './account/api';
+import { isAbsent, send, statusOf } from './account/api';
 import { session, useAccount } from './account/session';
 import type { AccountState } from './account/session';
 import { connect } from './client';
@@ -64,8 +64,6 @@ async function readMethods(as: string): Promise<PaymentMethod[]> {
   if (!Array.isArray(methods)) throw malformed();
   return methods.map(readMethod);
 }
-
-const isAbsent = (error: unknown) => statusOf(error) === 404 || statusOf(error) === 403;
 
 let turn = 0;
 

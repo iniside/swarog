@@ -1,8 +1,5 @@
 /** The words of the page of payment methods, of the live shop and of the mockup. */
-const polish = (count: number, one: string, few: string, many: string) => {
-  const kind = new Intl.PluralRules('pl-PL').select(count);
-  return kind === 'one' ? one : kind === 'few' ? few : many;
-};
+import { polish } from '../lib/polish';
 
 const en = {
   title: 'Payment methods',

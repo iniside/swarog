@@ -144,6 +144,11 @@ server can save a card or there is one to remove. Adding shows the server's cons
 `payment_saving` in the query, which leaves the address before anything renders (`src/live/savingReturn.ts`), stays in the session storage of the tab and is asked about until
 the saving has ended, for about a minute and a half at a time. Both builds share the words (`src/i18n/paymentMethods.ts`).
 
+A signed-in customer, a guest too, sees their points on "Points and levels" (`src/live/account/PointsPage.tsx`, `src/live/loyalty.ts`, `/account/loyalty`): what can be used, what waits
+and until when, the level and the history. The entry shows only while the server says that points are on. Points switched off, an older server and a key without
+`loyalty.myPoints` and `loyalty.myHistory` show nothing; no answer is told as such. Days are those the server names, in UTC. Both builds share the words
+(`src/i18n/loyalty.ts`) and the view (`src/features/points/PointsView.tsx`).
+
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.
 
@@ -159,7 +164,7 @@ The slim bar at the top of every shop page:
 | Control | What it does |
 | --- | --- |
 | Play demo | Runs one scripted journey with "Under the hood" on: intent search → product → 3D configurator → cart → checkout → payment confirmation → ERP confirmation → shipment → delivered. It calls the same flow functions the pages call (`src/demo/play.ts`). |
-| Jump to a state | Search box over 122 named states: every page, and each page's edge cases (reservation expiring, payment declined, out of stock after payment, amount mismatch, empty, loading, backend down …). |
+| Jump to a state | Search box over 136 named states: every page, and each page's edge cases (reservation expiring, payment declined, out of stock after payment, amount mismatch, empty, loading, backend down …). |
 | Forge / Paper / Pop | Switches the skin live. |
 | Dark / Light | Each skin has both. |
 | Shopper / Business | B2C or B2B view (net prices, company features). |
@@ -208,7 +213,7 @@ Features the backend does not have yet are marked **Planned** in the event strea
 | `/account/orders/:id` | Order detail in every order and shipment state, the way of the parcel with what to do when it waits, was not handed over or comes back, the four edge cases, the agent's plain-words explanation |
 | `/account/orders/:id/return` | Return request: guided conversation or classic form |
 | `/account/returns/:id` | Refund status |
-| `/account/loyalty` | Points and tiers |
+| `/account/loyalty` | Points: to use, waiting, the levels with their rates, the history |
 | `/account/subscriptions` | Subscriptions (care oil, sharpening) |
 | `/account/payment-methods` | Saved cards: add after the consent, remove with the warning about repeated payments |
 | `/account/alerts` | Back-in-stock, price-drop and drop-waitlist alerts |

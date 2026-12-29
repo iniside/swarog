@@ -1373,6 +1373,8 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
+  | Saved payment methods | `payments.providerStatus`, `payments.savingConsent`, `payments.startSaving`, `payments.saving`, `payments.myMethods`, `payments.removeMethod` |
+  | Points | `loyalty.myPoints`, `loyalty.myHistory` |
   | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
   | An order with a problem | `shipping.chooseOnProblem` |
   | Reviews | `opinions.listReviews`, `opinions.myReview`, `opinions.saveReview`, `opinions.deleteReview` |
@@ -1391,6 +1393,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add `shipping.searchLockers` only once every gateway and shipping process runs the release that has it: before that it answers 404.
   For the list of wishes and the alerts upgrade store and accounts first (a wishes process is not ready without both), then the wishes processes, then the gateways and `admin-svc`; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
+  Add the two for points only once every gateway knows the loyalty processes: before that they answer 404 and the page leaves the points out.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

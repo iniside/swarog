@@ -23,35 +23,50 @@ export type Channel = 'email' | 'sms' | 'push';
 export type Topic = 'orders' | 'back_in_stock' | 'price_drops' | 'drops' | 'agent_approvals';
 export type NotificationSettings = Record<Topic, Record<Channel, boolean>>;
 
-export type TierId = 'apprentice' | 'journeyman' | 'master';
-
-export interface Tier {
-  id: TierId;
+/** The points of a customer, as `api/loyalty` tells them. */
+export interface PointsLevel {
   name: Text;
-  threshold: number;
-  perks: Text[];
+  from_points: number;
+  /** 125 is 1.25 points for every 1 zł. */
+  points_per_100_zl: number;
 }
 
-export interface PointsEntry {
+export interface WaitingPoints {
+  points: number;
+  /** The first day they can be used, `YYYY-MM-DD` in UTC; absent until the order is delivered. */
+  usable_from?: string;
+}
+
+export interface Standing {
+  /** What can be used now; it can be below zero. */
+  balance: number;
+  waiting: WaitingPoints[];
+  days_after_delivery: number;
+  /** Rising; never empty. */
+  levels: PointsLevel[];
+  /** The place of the customer's level in `levels`. */
+  level: number;
+  year_points: number;
+  /** Absent on the highest level. */
+  to_next_level?: number;
+}
+
+export const MOVEMENT_KINDS = ['earned', 'taken_back', 'given_back', 'correction', 'spent', 'spending_returned', 'other'] as const;
+export type MovementKind = (typeof MOVEMENT_KINDS)[number];
+
+export interface Movement {
   id: string;
-  at: number;
-  label: Text;
+  /** RFC 3339 in UTC. */
+  at: string;
+  kind: MovementKind;
   points: number;
   order_id?: string;
 }
 
-export interface Voucher {
-  code: string;
-  amount: number;
-  points: number;
-  created_at: number;
-}
-
 export interface LoyaltyAccount {
-  balance: number;
-  year_points: number;
-  history: PointsEntry[];
-  vouchers: Voucher[];
+  standing: Standing;
+  /** The newest first. */
+  history: Movement[];
 }
 
 export type SubscriptionState = 'active' | 'paused' | 'cancelled';
@@ -139,7 +154,6 @@ export interface AccountApi {
   notifications(customer_id: string): Promise<NotificationSettings>;
   saveNotifications(customer_id: string, settings: NotificationSettings): Promise<void>;
   loyalty(customer_id: string): Promise<LoyaltyAccount>;
-  redeem(customer_id: string, points: number): Promise<Voucher>;
   subscriptions(customer_id: string): Promise<Subscription[]>;
   startSubscription(customer_id: string, input: { product_id: string; interval_months: number }): Promise<Subscription>;
   updateSubscription(customer_id: string, id: string, patch: Partial<Pick<Subscription, 'interval_months' | 'state' | 'next_at' | 'skipped' | 'quantity'>>): Promise<Subscription>;

@@ -1,7 +1,4 @@
-const polish = (count: number, one: string, few: string, many: string) => {
-  const kind = new Intl.PluralRules('pl-PL').select(count);
-  return kind === 'one' ? one : kind === 'few' ? few : many;
-};
+import { polish } from '../lib/polish';
 
 /** The number beside the stars, with the language's decimal mark. */
 export const oneDecimal = (lang: 'pl' | 'en', value: number) => new Intl.NumberFormat(lang === 'pl' ? 'pl-PL' : 'en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value);

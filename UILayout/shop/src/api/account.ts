@@ -4,8 +4,7 @@ import { findVariantSync } from './catalog';
 import { respond } from './mock/control';
 import { ApiError } from './error';
 import {
-  POINT_VALUE,
-  REDEEM_STEP,
+  NO_POINTS,
   SUBSCRIPTION_DISCOUNT,
   seedAddresses,
   seedAlertTargets,
@@ -78,7 +77,7 @@ const NONE_ADDRESSES: SavedAddress[] = [];
 const NONE_SUBSCRIPTIONS: Subscription[] = [];
 const NONE_SAVED_CARDS: SavedCard[] = [];
 const NONE_GIFT_CARDS: GiftCard[] = [];
-const NONE_LOYALTY: LoyaltyAccount = { balance: 0, year_points: 0, history: [], vouchers: [] };
+const NONE_LOYALTY: LoyaltyAccount = { ...NO_POINTS };
 const faultEmpty = new Set<unknown>([NONE_ADDRESSES, NONE_SUBSCRIPTIONS, NONE_SAVED_CARDS, NONE_GIFT_CARDS, NONE_LOYALTY]);
 
 export function isFaultEmpty(value: unknown) {
@@ -160,22 +159,6 @@ export const accountApi: AccountApi = {
       useAccount.getState().patch(id, () => ({ notifications }));
     }),
   loyalty: (id) => respond(() => accountRecord(id).loyalty, NONE_LOYALTY),
-  redeem: (id, points) =>
-    respond(() => {
-      const loyalty = accountRecord(id).loyalty;
-      if (points < REDEEM_STEP || points % REDEEM_STEP !== 0 || points > loyalty.balance) throw new ApiError('Invalid', 'points');
-      const voucher = { code: code('KOVAN-PTS'), amount: points * POINT_VALUE, points, created_at: clock.now() };
-      giftCardBalances[voucher.code] = voucher.amount;
-      useAccount.getState().patch(id, (r) => ({
-        loyalty: {
-          ...r.loyalty,
-          balance: r.loyalty.balance - points,
-          vouchers: [voucher, ...r.loyalty.vouchers],
-          history: [{ id: nextId('p'), at: voucher.created_at, label: { en: 'Points exchanged for a voucher', pl: 'Punkty wymienione na bon' }, points: -points }, ...r.loyalty.history],
-        },
-      }));
-      return voucher;
-    }),
   subscriptions: (id) => respond(() => accountRecord(id).subscriptions, NONE_SUBSCRIPTIONS),
   startSubscription: (id, input) =>
     respond(() => {

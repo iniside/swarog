@@ -15,6 +15,7 @@ import { CompanyRequestsPage } from './account/CompanyRequests';
 import { DeletePage } from './account/DeletePage';
 import { Goodbye } from './account/Goodbye';
 import { OrdersPage } from './account/OrdersPage';
+import { PointsPage } from './account/PointsPage';
 import { PasswordPage } from './account/PasswordPage';
 import { RequestsPage } from './account/RequestsPage';
 import { SessionsPage } from './account/SessionsPage';
@@ -87,6 +88,7 @@ export const routes: RouteObject[] = [
           { path: 'profile', element: <ProfilePage /> },
           { path: 'addresses', element: <AddressesPage /> },
           { path: 'payment-methods', element: <PaymentMethodsPage /> },
+          { path: 'loyalty', element: <PointsPage /> },
           { path: 'sessions', element: <SessionsPage /> },
           { path: 'password', element: <PasswordPage /> },
           { path: 'delete', element: <DeletePage /> },

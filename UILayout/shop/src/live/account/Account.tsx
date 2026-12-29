@@ -6,6 +6,7 @@ import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { PageBoundary } from '../../app/PageBoundary';
 import { NotFound, StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
+import { loyaltyText } from '../../i18n/loyalty';
 import { paymentMethodsText } from '../../i18n/paymentMethods';
 import { useAsync } from '../../lib/useAsync';
 import { alertText } from '../alertText';
@@ -14,6 +15,7 @@ import { approvalText } from '../approvalText';
 import { bulkText } from '../bulkText';
 import { useMayOrder } from '../company';
 import { invitationPageText } from '../invitationPageText';
+import { POINTS_PAGE, usePoints, wantPoints } from '../loyalty';
 import { useMemberships, wantMemberships } from '../memberships';
 import { orderText } from '../orderText';
 import { PAYMENT_METHODS_PAGE, usePaymentMethods, wantPaymentMethods } from '../paymentMethods';
@@ -60,15 +62,19 @@ function Pages() {
   const invitation = useText(invitationPageText);
   const payments = useText(paymentMethodsText);
   const { armed, methods = [] } = usePaymentMethods();
+  const points = useText(loyaltyText);
+  const { standing } = usePoints();
   const { token: invited } = useMailLink('invitation');
   const { pathname } = useLocation();
   // A failed read is tried again on the next page.
   useEffect(wantMemberships, [pathname]);
   useEffect(wantPaymentMethods, [pathname]);
+  useEffect(wantPoints, [pathname]);
   const path = pathname.replace(/\/$/, '');
   const items = [
     { id: '/account', label: text.overview },
     { id: '/account/orders', label: orders.mine },
+    ...(standing ? [{ id: POINTS_PAGE, label: points.title }] : []),
     ...(companies.length > 0 ? [{ id: '/account/company', label: people.company }] : []),
     ...(mayOrder ? [{ id: '/account/company/bulk', label: bulk.title }, { id: '/account/company/prices', label: priceTable.title }, { id: REQUESTS_PAGE, label: requests.title }] : []),
     // A way back from the profile, where an address is given or verified first.

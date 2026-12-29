@@ -13,6 +13,9 @@ export class Refused extends Error {
 
 export const statusOf = (error: unknown) => (error instanceof Refused ? error.status : 0);
 
+/** This server does not know the operation, or the key may not call it. For a call that never answers so itself. */
+export const isAbsent = (error: unknown) => statusOf(error) === 404 || statusOf(error) === 403;
+
 /** `as` is the user the operation is for: once someone else is signed in it is not sent and answers 401. `answered` sees the response's headers. */
 export async function send(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: object, as?: string, answered?: (response: Response) => void): Promise<unknown> {
   try {

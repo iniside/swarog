@@ -2,7 +2,6 @@ import type { OrderState, ShipmentState } from '../api/contract/orders';
 
 export { authText } from '../features/account/text/auth';
 export { settingsText } from '../features/account/text/settings';
-export { loyaltyText } from '../features/account/text/loyalty';
 export { subscriptionsText } from '../features/account/text/subscriptions';
 export { alertsText } from '../features/account/text/alerts';
 export { giftText } from '../features/account/text/gifts';
@@ -47,9 +46,9 @@ const en = {
   retry: 'Try again',
   points: 'Points',
   pointsValue: (n: string) => `${n} pts`,
-  tierNow: (tier: string) => `${tier} tier`,
+  tierNow: (tier: string) => `Level: ${tier}`,
   toNext: (n: string, tier: string) => `${n} pts to ${tier}`,
-  topTier: 'You have reached the top tier.',
+  topTier: 'You are at the highest level.',
   nextDelivery: 'Next subscription delivery',
   noSubscription: 'No active subscriptions',
   noSubscriptionBody: 'Care oil and sharpening can arrive on a schedule.',

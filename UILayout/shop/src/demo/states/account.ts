@@ -1,6 +1,7 @@
 import { useAccount } from '../../api/account';
+import type { Movement, Standing } from '../../api/contract/account';
 import { mockControl } from '../../api/mock/control';
-import { seedLoyalty } from '../../api/mock/seed/account';
+import { seedLoyalty, standingOf } from '../../api/mock/seed/account';
 import { families } from '../../api/mock/seed/catalog';
 import { clock } from '../../state/clock';
 import { useLists } from '../../state/lists';
@@ -11,10 +12,10 @@ const group = { en: 'Account', pl: 'Konto' };
 const signIn = () => useSession.getState().signIn();
 const signOut = () => useSession.getState().signOut();
 
-const setYearPoints = (points?: number) =>
-  useAccount.getState().patch(DEMO_CUSTOMER_ID, (r) => ({
-    loyalty: { ...r.loyalty, year_points: points ?? seedLoyalty(DEMO_CUSTOMER_ID, clock.now()).year_points },
-  }));
+const setPoints = (change: Partial<Standing> = {}, last: Movement[] = []) => {
+  const { standing, history } = seedLoyalty(DEMO_CUSTOMER_ID, clock.now());
+  useAccount.getState().patch(DEMO_CUSTOMER_ID, () => ({ loyalty: { standing: standingOf({ ...standing, ...change }), history: [...last, ...history] } }));
+};
 
 const products = () => families.filter((f) => f.kind === 'product');
 
@@ -46,13 +47,21 @@ export const accountStates: DemoState[] = [
   state('account-profile', 'Profile', 'Profil', '/account/profile'),
   state('account-addresses', 'Addresses', 'Adresy', '/account/addresses'),
   state('account-notifications', 'Notification settings', 'Ustawienia powiadomień', '/account/notifications'),
-  state('account-loyalty', 'Loyalty points', 'Program lojalnościowy', '/account/loyalty', () => {
+  state('account-loyalty', 'Points: some to use, some waiting', 'Punkty: część do użycia, część czeka', '/account/loyalty', () => {
     signIn();
-    setYearPoints();
+    setPoints();
   }),
-  state('account-loyalty-near-tier', 'Loyalty: 50 points to the next tier', 'Lojalność: 50 punktów do progu', '/account/loyalty', () => {
+  state('account-loyalty-near-tier', 'Points: 50 to the next level', 'Punkty: 50 do następnego poziomu', '/account/loyalty', () => {
     signIn();
-    setYearPoints(2950);
+    setPoints({ year_points: 2950 });
+  }),
+  state('account-loyalty-below-zero', 'Points: below zero', 'Punkty: poniżej zera', '/account/loyalty', () => {
+    signIn();
+    setPoints({ balance: -120 }, [{ id: 'p-9', at: new Date(clock.now()).toISOString(), kind: 'correction', points: -810 }]);
+  }),
+  state('account-loyalty-empty', 'Points: none yet', 'Punkty: jeszcze żadnych', '/account/loyalty', () => {
+    signIn();
+    mockControl.fault = 'empty';
   }),
   state('account-subscriptions', 'Subscriptions', 'Subskrypcje', '/account/subscriptions'),
   state('account-subscriptions-empty', 'Subscriptions: none yet', 'Subskrypcje: brak', '/account/subscriptions', () => {
