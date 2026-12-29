@@ -1226,6 +1226,7 @@ dependencies = [
  "sqlx",
  "storage-svc",
  "store-svc",
+ "subscriptions-svc",
  "tokio",
  "tracker-svc",
  "wallet-svc",
@@ -4815,6 +4816,7 @@ dependencies = [
  "shippingapi",
  "storageapi",
  "storeapi",
+ "subscriptionsapi",
  "trackerapi",
  "walletapi",
  "webhooksapi",
@@ -6529,6 +6531,7 @@ dependencies = [
  "sqlx",
  "storage",
  "store",
+ "subscriptions",
  "testdb",
  "tokio",
  "tracing",
@@ -7245,6 +7248,73 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "subscriptions"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "async-trait",
+ "bus",
+ "edge",
+ "lifecycle",
+ "opsapi",
+ "sqlx",
+ "subscriptionsapi",
+ "subscriptionsrpc",
+ "testdb",
+ "tokio",
+]
+
+[[package]]
+name = "subscriptions-svc"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "app",
+ "asyncevents",
+ "bus",
+ "edge",
+ "lifecycle",
+ "metrics",
+ "opsapi",
+ "reqwest",
+ "sqlx",
+ "subscriptions",
+ "subscriptionsapi",
+ "subscriptionsrpc",
+ "testdb",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "subscriptionsapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "subscriptionsrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "opsapi",
+ "registry",
+ "remote",
+ "rpc-macro",
+ "serde_json",
+ "subscriptionsapi",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7751,6 +7821,7 @@ dependencies = [
  "storageapi",
  "storeapi",
  "storeevents",
+ "subscriptionsapi",
  "tokio",
  "trackerapi",
  "walletapi",

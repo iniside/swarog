@@ -699,6 +699,7 @@ store.waitingCompanyApprovals	company_id	external
 store.withdrawCompanyApproval	approval_id	external
 store.withdrawCompanyApproval	company_id	external
 store.withdrawCompanyApproval	seen_state	external
+subscriptions.listOffers	product_ids	external
 tracker.addArea	name	external
 tracker.addArea	project	external
 tracker.addMember	handle	external

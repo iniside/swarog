@@ -255,6 +255,10 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
         "payments.providerStatus",
         "no page of the shop asks it yet; dev-key-server reaches it",
     ),
+    (
+        "subscriptions.listOffers",
+        "no page of the shop asks it yet; dev-key-server reaches it",
+    ),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";

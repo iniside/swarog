@@ -69,6 +69,7 @@ fn split_process_modules() -> Vec<(&'static str, Vec<Box<dyn Module>>)> {
         ("wishes-svc", wishes_svc::modules(&w)),
         ("companies-svc", companies_svc::modules(&w)),
         ("payments-svc", payments_svc::modules(&w)),
+        ("subscriptions-svc", subscriptions_svc::modules(&w)),
         ("erp-svc", erp_svc::modules(&w)),
     ]
 }

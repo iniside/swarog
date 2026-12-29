@@ -193,6 +193,8 @@ members = [
     "api/companies/rpc",
     "api/payments/api",
     "api/payments/rpc",
+    "api/subscriptions/api",
+    "api/subscriptions/rpc",
     "api/webhooks/api",
     "api/webhooks/rpc",
     "api/webhooks/events",
@@ -215,6 +217,7 @@ members = [
     "modules/wishes",
     "modules/companies",
     "modules/payments",
+    "modules/subscriptions",
     "modules/erp",
     "modules/notifications",
     "modules/mail",
@@ -299,6 +302,7 @@ members = [
     "cmd/wishes-svc",
     "cmd/companies-svc",
     "cmd/payments-svc",
+    "cmd/subscriptions-svc",
     "cmd/erp-svc",
     "cmd/authz-svc",
     "cmd/lorehub-svc",
@@ -581,6 +585,8 @@ companiesapi = { path = "api/companies/api" }
 companiesrpc = { path = "api/companies/rpc" }
 paymentsapi = { path = "api/payments/api" }
 paymentsrpc = { path = "api/payments/rpc" }
+subscriptionsapi = { path = "api/subscriptions/api" }
+subscriptionsrpc = { path = "api/subscriptions/rpc" }
 webhooksapi = { path = "api/webhooks/api" }
 webhooksrpc = { path = "api/webhooks/rpc" }
 webhooksevents = { path = "api/webhooks/events" }
@@ -607,6 +613,7 @@ opinions = { path = "modules/opinions" }
 wishes = { path = "modules/wishes" }
 companies = { path = "modules/companies" }
 payments = { path = "modules/payments" }
+subscriptions = { path = "modules/subscriptions" }
 erp = { path = "modules/erp" }
 notifications = { path = "modules/notifications" }
 mail = { path = "modules/mail" }
@@ -655,6 +662,7 @@ opinions-svc = { path = "cmd/opinions-svc" }
 wishes-svc = { path = "cmd/wishes-svc" }
 companies-svc = { path = "cmd/companies-svc" }
 payments-svc = { path = "cmd/payments-svc" }
+subscriptions-svc = { path = "cmd/subscriptions-svc" }
 erp-svc = { path = "cmd/erp-svc" }
 authz-svc = { path = "cmd/authz-svc" }
 lorehub-svc = { path = "cmd/lorehub-svc" }

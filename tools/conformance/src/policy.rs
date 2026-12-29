@@ -47,6 +47,8 @@ mod policy_store_prices;
 mod policy_store_quote;
 #[path = "policy_store_refunds.rs"]
 mod policy_store_refunds;
+#[path = "policy_subscriptions.rs"]
+mod policy_subscriptions;
 #[path = "policy_wishes.rs"]
 mod policy_wishes;
 
@@ -109,6 +111,7 @@ pub fn entries() -> Vec<Entry> {
         characters(),
         policy_companies::entry(),
         policy_payments::entry(),
+        policy_subscriptions::entry(),
         config(),
         erp(),
         friends(),
@@ -967,6 +970,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_store_quote::input_policies());
     rows.extend(policy_store_media::input_policies());
     rows.extend(policy_store_refunds::input_policies());
+    rows.extend(policy_subscriptions::input_policies());
     rows.extend(policy_wishes::input_policies());
     rows
 }

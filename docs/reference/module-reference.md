@@ -188,6 +188,11 @@ refund and reads its state through `PartialRefunds` (`api/store/api/src/lib.rs`)
 the secrets of its providers, answers whether one is armed, receives their webhooks and has a pretended one with a page for saving a card. Every provider is reached through `PaymentProvider`
 (`modules/payments/src/border.rs`) and has its place in `modules/payments/src/registry.rs`. See [payments](payments.md).
 
+## Subscriptions
+
+`subscriptions` (`SubscriptionsModule` `modules/subscriptions/src/lib.rs`) will deliver products of the shop again and again; today it only
+answers that nothing can be subscribed to. See [subscriptions](subscriptions.md).
+
 ## Reading order
 
 Post-split, numbered, maps to files:

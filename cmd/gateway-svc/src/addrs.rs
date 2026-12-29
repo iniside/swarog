@@ -295,6 +295,12 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9029",
     },
+    AddrSpec {
+        env_key: "SUBSCRIPTIONS_EDGE_ADDR",
+        provider: "subscriptions",
+        class: AddrClass::Edge,
+        env_default: "127.0.0.1:9030",
+    },
     // webhooks' user ops front here Remote over the mTLS edge; like the other pure-HTTP
     // providers its routes arrive through `__describe`, so this table supplies only the address.
     AddrSpec {
