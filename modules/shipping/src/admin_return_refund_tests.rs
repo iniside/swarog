@@ -7,7 +7,10 @@ use super::returns::{FIELD_STATE, FIELD_TEXT, RETURN_KIND};
 use super::*;
 use crate::admin::return_page::tests::{page, rows};
 use crate::projection;
+use crate::return_extras_tests::delivered_engraved;
 use crate::return_refunds_tests::{press, quiet, received, settle, state, work};
+use crate::returns_operator::SeenReturn;
+use crate::returns_tests::{put, request};
 use crate::service::lock_user;
 use crate::tests::{cleanup, drop_database, kit, own_database, uid, user, wait_parked, DB_LOCK};
 
@@ -133,6 +136,58 @@ async fn the_form_offers_what_a_failed_refund_did_not_leave_on_the_card() {
         .await
         .unwrap();
     cleanup(&pool, &r.order_id).await;
+}
+
+/// The store parts the amount into goods and extras: the press names one sum with the pieces.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_proposed_amount_and_its_limit_count_the_extras_of_the_pieces() {
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
+    let k = kit(&pool).await;
+    let a = ShippingAdmin::new(k.svc.clone());
+    let owner = user();
+    let order = delivered_engraved(&k, &owner).await;
+    let mut asked = request(&[(0, 1), (1, 1)]);
+    asked.reason = shippingapi::ReturnReason::Damaged;
+    let r = k.delivery.ask_return(owner, order.clone(), asked).await.unwrap();
+    put(&pool, &r.id, REFUNDABLE).await;
+
+    let form = form_for(&a, &r.id).await.unwrap();
+    let amount = form.fields.iter().find(|f| f.key == FIELD_AMOUNT).unwrap();
+    let whole = money_of("1.85", "PLN");
+    assert_eq!(amount.default.as_deref(), Some(whole.as_str()));
+    let above = money_of("1.86", "PLN");
+    let above = a.invoke(call(&r.id, 1, &[(FIELD_AMOUNT, &above)])).await.unwrap();
+    assert_eq!(error_on(above), FIELD_AMOUNT);
+    let goods = money_of("1.50", "PLN");
+    let goods = a.invoke(call(&r.id, 1, &[(FIELD_AMOUNT, &goods)])).await.unwrap();
+    assert_eq!(error_on(goods), FIELD_TEXT, "the goods alone are less than was paid");
+    let seen = SeenReturn {
+        id: &r.id,
+        state: REFUNDABLE,
+        changes: 1,
+    };
+    let above = RefundAmounts {
+        lines: 186,
+        delivery: 0,
+    };
+    let refused = k.svc.press_refund(&seen, above, "ola", Some("x")).await.unwrap_err();
+    assert_eq!(refused.status, opsapi::Status::Invalid);
+    assert!(refund_rows(&pool, &r.id).await.is_empty());
+
+    let pressed = a.invoke(call(&r.id, 1, &[(FIELD_AMOUNT, &whole)])).await.unwrap();
+    assert!(matches!(pressed, InvokeOutcome::Ok { .. }), "{pressed:?}");
+    // The store has given a wrap back before, so less is left than the pieces cost.
+    let refusal = PartialRefundAnswer::Refused(RefundRefusal::LinesAmount);
+    k.refunds.answers.lock().unwrap().insert(order.clone(), refusal);
+    work(&k, &format!("return:{}:1", r.id)).await;
+    let asked = k.refunds.asked_for(&order);
+    assert_eq!((asked[0].lines_amount, asked[0].lines.len()), (185, 2));
+    let (actions, shown) = listed(&a, &r.id, "received").await;
+    assert_eq!(actions[0], REFUND_RETURN, "a lower amount can be asked for");
+    assert!(shown.contains("give back less"), "{shown}");
+    cleanup(&pool, &order).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

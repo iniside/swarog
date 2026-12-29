@@ -81,6 +81,11 @@ fn refusal_text(why: &str) -> String {
                        partial refunds on Shop → Orders"
                 .into()
         }
+        "lines_amount" => {
+            "a part of what these pieces and their extras cost is already refunded or in a refund that is not settled; \
+             look at the order's partial refunds on Shop → Orders and give back less"
+                .into()
+        }
         "delivery_amount" => "it is more than is left of the delivery price".into(),
         "amount" => "it is more than is left of the payment".into(),
         other => format!("store answered {:?}", words(other)),
@@ -250,7 +255,9 @@ impl ShippingAdmin {
             products,
             Field {
                 default: Some(encode_field(&kind, &full)),
-                help: Some(format!("At most {worth}, what the products cost{already}.")),
+                help: Some(format!(
+                    "At most {worth}, what the products cost with their extras{already}."
+                )),
                 ..field(FIELD_AMOUNT, "For the products", kind.clone())
             },
         ];

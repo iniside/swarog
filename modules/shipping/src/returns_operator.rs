@@ -4,6 +4,7 @@ use opsapi::Error;
 use shippingapi::{OrderReturn, ReturnPieces, ReturnRequest};
 use storeapi::OrderLine;
 
+use crate::return_extras::{paid_for_piece, told_to_operator};
 use crate::return_mail::ReturnMailKind;
 use crate::returns::{check_lines, check_payment, checked_note, customer_deleted, decode, no_such_order};
 use crate::service::{internal, is_uuid_text, lock_user, Service};
@@ -101,8 +102,10 @@ pub(crate) struct FreeLine {
     pub(crate) title: String,
     pub(crate) bought: i64,
     pub(crate) free: i64,
-    /// What was paid for one piece, in minor units of the order's currency.
-    pub(crate) unit_price: i64,
+    /// What was paid for one piece with its extras, in minor units of the order's currency.
+    pub(crate) paid: i64,
+    /// The extras as [`told_to_operator`] writes them.
+    pub(crate) extras: String,
 }
 
 /// A delivered order that a return can be opened for.
@@ -164,10 +167,11 @@ impl Service {
             .into_iter()
             .map(|l| FreeLine {
                 free: free_pieces(&l, &held),
+                paid: paid_for_piece(&l),
+                extras: told_to_operator(&l, &order.currency),
                 index: l.index,
                 title: l.title,
                 bought: l.quantity,
-                unit_price: l.unit_price,
             })
             .filter(|l| l.free > 0)
             .collect();

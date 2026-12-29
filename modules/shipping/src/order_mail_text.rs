@@ -8,6 +8,7 @@ use url::Url;
 pub(crate) use mailtext::{clean, minor_digits, money};
 
 use crate::order_mail::MailKind;
+use crate::order_mail_extras::ExtraRows;
 
 /// Byte cap on an order number, an order id and a tracking number in a mail.
 const MAX_CODE_BYTES: usize = 128;
@@ -86,7 +87,8 @@ fn itemised(order: &Order) -> bool {
 
 /// The order's lines, delivery and total. An itemised order is written at the prices before its sets and code, with a
 /// row for each set that took something off and one for the code; any other at the prices paid. Either way the rows
-/// add up. In an order with sets, neighbouring pieces of a product at one written price are one row again.
+/// add up. In an order with sets, neighbouring pieces of a product at one written price and with the same extras are one
+/// row again.
 fn lines(order: &Order, polish: bool) -> String {
     let amount = |minor: i128| money(minor, &order.currency, polish);
     let itemised = itemised(order);
@@ -98,6 +100,7 @@ fn lines(order: &Order, polish: bool) -> String {
                 && r.price == price
                 && r.line.product_id == line.product_id
                 && r.line.title == line.title
+                && r.line.extras == line.extras
         }) {
             Some(row) => row.quantity = row.quantity.saturating_add(line.quantity),
             None => rows.push(Row {
@@ -107,14 +110,15 @@ fn lines(order: &Order, polish: bool) -> String {
             }),
         }
     }
+    let extras = ExtraRows::new(order, polish);
     let row = |r: &Row| {
         let title = clean(&r.line.title, MAX_TITLE_BYTES);
         let sum = amount(i128::from(r.quantity) * i128::from(r.price));
         let each = amount(i128::from(r.price));
         if polish {
-            format!("- {title}, {} szt. po {each}: {sum}\n", r.quantity)
+            format!("- {title}, {} szt. po {each}: {sum}\n", r.quantity) + &extras.under(r.line, r.quantity)
         } else {
-            format!("- {title}, {} at {each} each: {sum}\n", r.quantity)
+            format!("- {title}, {} at {each} each: {sum}\n", r.quantity) + &extras.under(r.line, r.quantity)
         }
     };
     let mut text: String = rows.iter().take(MAX_CART_LINES).map(row).collect();
@@ -126,6 +130,7 @@ fn lines(order: &Order, polish: bool) -> String {
             format!("- further lines: {more}\n")
         });
     }
+    text.push_str(&extras.sum());
     if itemised {
         for set in order.sets.iter().filter(|s| s.taken_off > 0) {
             let label = if polish { "Rabat za zestaw:" } else { "Set discount:" };

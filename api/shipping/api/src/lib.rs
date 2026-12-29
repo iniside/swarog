@@ -320,7 +320,8 @@ pub trait Delivery: Send + Sync {
     ///
     /// Another user's and an unknown order are the same `Status::NotFound`. `Status::Conflict` is an order that is
     /// not delivered, whose last day has passed, whose payment was given back, which has an open return, more
-    /// pieces than were bought less those held by other returns, or more than `MAX_RETURNS_PER_DAY`.
+    /// pieces than were bought less those held by other returns, more than `MAX_RETURNS_PER_DAY`, or a reason that a
+    /// named line does not come back for (`RETURN_ONLY_FAULTY`).
     /// `Status::Unavailable` means that the order could not be checked now.
     ///
     /// NOT `#[retry_safe]`: a replay is a `Status::Conflict` with the return the first call opened.

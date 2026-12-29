@@ -12,6 +12,7 @@ use shippingapi::{
 use sqlx::PgConnection;
 use storeapi::{Order, OrderLine, OrderState};
 
+use crate::return_extras::{check_reason, paid_for_piece};
 use crate::service::{caller, env_text, internal, is_uuid_text, Service};
 
 pub(crate) const RETURN_DAYS_ENV: &str = "SHIPPING_RETURN_DAYS";
@@ -167,7 +168,7 @@ impl Service {
     }
 
     /// Opens a return of an order that store answered, with lines and a note already checked. An `operator` opens
-    /// it for the customer: the last day and the daily limit do not hold them.
+    /// it for the customer: the last day, the daily limit and the reasons a line comes back for do not hold them.
     pub(crate) async fn open_return(
         &self,
         conn: &mut PgConnection,
@@ -183,6 +184,9 @@ impl Service {
             .map(|l| order.lines.iter().find(|b| b.index == l.index))
             .collect::<Option<_>>()
             .ok_or_else(|| Error::invalid("the order has no such line"))?;
+        if operator.is_none() {
+            check_reason(request.reason, &bought)?;
+        }
         let index: Vec<i32> = lines
             .iter()
             .map(|l| i32::try_from(l.index))
@@ -200,7 +204,7 @@ impl Service {
             .bind(index)
             .bind(lines.iter().map(|l| l.quantity).collect::<Vec<_>>())
             .bind(bought.iter().map(|b| b.quantity).collect::<Vec<_>>())
-            .bind(bought.iter().map(|b| b.unit_price).collect::<Vec<_>>())
+            .bind(bought.iter().map(|b| paid_for_piece(b)).collect::<Vec<_>>())
             .bind(bought.iter().map(|b| b.title.as_str()).collect::<Vec<_>>())
             .bind(operator)
             .fetch_one(conn)

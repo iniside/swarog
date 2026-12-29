@@ -37,7 +37,7 @@ END
 $fn$;
 
 -- The operator's press: `shipping.move_return` from 'received' to 'refund_asked', with what is asked of store under
--- a key of its own. `outcome` is that of the move, or 'amount' when an amount is outside what the return is worth.
+-- a key of its own. The price of a line has its extras in it; store parts the amount. `outcome` is that of the move, or 'amount' when an amount is outside what the return is worth.
 CREATE OR REPLACE FUNCTION shipping.press_refund(
 	p_return text, p_seen integer, p_operator text, p_lines_amount bigint, p_delivery_amount bigint, p_text text,
 	OUT outcome text, OUT now_changes integer, OUT user_gone boolean

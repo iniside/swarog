@@ -255,7 +255,9 @@ impl ShippingAdmin {
             column("pieces", "Pieces", CellKind::Number, Align::Right),
             column("price", "Price of one", CellKind::Mono, Align::Right),
         ];
-        Ok(whole_table(columns, rows, Some(Noun::new("line", "lines"))))
+        let mut body = whole_table(columns, rows, Some(Noun::new("line", "lines")));
+        body.foot = Some("The price of one is what was paid for it with its extras, such as an engraving.".to_string());
+        Ok(body)
     }
 
     pub(super) async fn return_note(&self, req: &PanelQuery) -> Result<PanelBody, Error> {

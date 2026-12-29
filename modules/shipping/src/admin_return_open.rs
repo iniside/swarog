@@ -56,10 +56,11 @@ impl ShippingAdmin {
             .map(|l| Field {
                 default: Some("0".to_string()),
                 help: Some(format!(
-                    "{} of {} bought can be returned. Paid {} each.",
+                    "{} of {} bought can be returned. Paid {} each.{}",
                     l.free,
                     l.bought,
-                    money(i128::from(l.unit_price), &order.currency, false)
+                    money(i128::from(l.paid), &order.currency, false),
+                    l.extras
                 )),
                 ..field(&format!("{LINE_PREFIX}{}", l.index), &l.title, FieldKind::Int)
             })

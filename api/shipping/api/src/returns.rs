@@ -9,6 +9,11 @@ pub const MAX_RETURN_LINES: usize = 50;
 /// How many returns a customer can ask for on one order in 24 hours, withdrawn ones included.
 pub const MAX_RETURNS_PER_DAY: i64 = 3;
 
+/// The word that starts the message of `Delivery::ask_return`'s `Status::Conflict`, before a colon, when a named line has
+/// an extra with `storeapi::OrderLineExtra::no_return` and the reason is none of `Damaged`, `WrongItem` and
+/// `NotAsDescribed`. The other lines can be returned for that reason in a return of their own.
+pub const RETURN_ONLY_FAULTY: &str = "return_only_faulty";
+
 /// Why the customer returns the products.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

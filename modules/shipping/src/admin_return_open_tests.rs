@@ -7,6 +7,7 @@ use super::*;
 use crate::admin::return_page::tests::{history, shown};
 use crate::admin::return_page::RETURN_NOTE;
 use crate::projection;
+use crate::return_extras_tests::delivered_engraved;
 use crate::returns::DEFAULT_RETURN_DAYS;
 use crate::returns_tests::{ask, bought, count, delivered, delivered_days_ago, put, read, store_has, withdraw};
 use crate::service::lock_user;
@@ -113,6 +114,38 @@ async fn an_operator_opens_a_return_for_a_customer_after_the_last_day() {
         Primitive::PropertyList(p) => assert_eq!(p.items[0].1.value, "operator ola"),
         other => panic!("expected the note, got {other:?}"),
     }
+    cleanup(&pool, &order).await;
+}
+
+/// The rule that holds the customer is on the form, and it does not hold the operator.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operator_opens_a_return_of_an_engraved_piece_for_any_reason() {
+    let Some(pool) = test_pool().await else { return };
+    let k = kit(&pool).await;
+    let a = ShippingAdmin::new(k.svc.clone());
+    let owner = user();
+    let order = delivered_engraved(&k, &owner).await;
+    let form = form_of(&a, &order).await.unwrap();
+    assert_eq!(controlplane::form_spec_errors(&form), Vec::<String>::new());
+    let help: Vec<&str> = form.fields[..2].iter().map(|f| f.help.as_deref().unwrap()).collect();
+    assert_eq!(
+        help,
+        [
+            "2 of 2 bought can be returned. Paid 1.30 PLN each. With Gift wrap 0.05 PLN, Engraving 0.25 PLN \"Anna\". \
+             The customer can ask for this only when it is damaged, wrong or not as described.",
+            "1 of 1 bought can be returned. Paid 0.55 PLN each. With Gift wrap 0.05 PLN."
+        ]
+    );
+    let mut call = send(&order, 0, &[("0", "2"), ("1", "1")], "");
+    call.input.insert(FIELD_REASON.into(), "changed_mind".into());
+    let id = opened(a.invoke(call).await.unwrap());
+    let paid: Vec<i64> =
+        sqlx::query_scalar("SELECT unit_price FROM shipping.return_lines WHERE return_id = $1 ORDER BY line_index")
+            .bind(&id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(paid, [130, 55]);
     cleanup(&pool, &order).await;
 }
 

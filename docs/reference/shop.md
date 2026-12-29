@@ -129,6 +129,11 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
   orders already delivered.
 - **The pieces.** A return holds its pieces until it is rejected, withdrawn or closed. An order has one open return at a time, and its customer
   asks at most 3 times in 24 hours. `shipping.ask_return` decides all of it under the user's lock and the order's row in `order_facts`.
+- **Extras.** The price of a piece in a return is what was paid for it with its extras, so the value, the proposed refund and its limit count
+  them; store parts the refund into goods and extras. A line with an extra that takes away the right to return comes back for its customer only
+  as `damaged`, `wrong_item` or `not_as_described`; a return that names it with another reason is a 409 whose text starts with
+  `return_only_faulty`, and the other lines go in a return of their own. An operator who opens the return is not held by it; the form names
+  the extras and the rule (`modules/shipping/src/return_extras.rs`).
 - **What was bought and paid** comes from `Orders::find_order`. A store that is away or does not know the method is a 503, never a refusal.
 - **A refund or a chargeback of the whole order** stops a return that is `requested`, `accepted`, `received` or `refund_asked`. A partial refund
   stops none.
@@ -710,8 +715,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 
 An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. It belongs to a line of the cart and is no
 product. An operator keeps the extras on Shop → Extras (role operator or admin; `modules/store/src/admin_extras.rs`), in the table
-`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): refunds, returns, mails and
-the shop page do not count extras. The page says so.
+`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): the shop page
+does not show extras yet.
 
 | Setting | Rule |
 |---|---|
@@ -1210,7 +1215,7 @@ for trying the shop out only. It takes any number and keeps the way of each parc
 
   | Mail | After | Says | Not sent |
   |---|---|---|---|
-  | `paid` | `store.order_paid` | The lines with quantities and amounts, the delivery with its price, the total. With a promo code the lines are at list prices and one row says what the code took off | Once the payment was refunded or charged back; it waits while a refund is in progress |
+  | `paid` | `store.order_paid` | The lines with quantities and amounts, the delivery with its price, the total. With a promo code the lines are at list prices and one row says what the code took off. The extras of a line stand under it with their price and never with the customer's text; above 50 of them are one row with their sum | Once the payment was refunded or charged back; it waits while a refund is in progress |
   | `shipped` | The first `shipped` status; a corrected tracking number sends nothing | The tracking number, when there is one | Once the payment was refunded or charged back |
   | `delivered` | The `delivered` status | That the order is marked as delivered | Once the payment was refunded or charged back |
   | `refunded` | `store.order_refunded`, never a chargeback | The total, and that the bank may take a few days | For an order without a shipment, which has no email |

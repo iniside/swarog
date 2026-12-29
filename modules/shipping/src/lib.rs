@@ -40,6 +40,7 @@ mod fulfil;
 mod mail_job;
 mod order_locker;
 mod order_mail;
+mod order_mail_extras;
 mod order_mail_send;
 mod order_mail_text;
 mod parcel_worker;
@@ -50,6 +51,7 @@ mod points_fake;
 mod present;
 mod problem_choice;
 mod projection;
+mod return_extras;
 mod return_mail;
 mod return_mail_text;
 mod return_notice;
@@ -521,6 +523,8 @@ mod parcel_worker_tests;
 mod parcels_tests;
 #[cfg(test)]
 mod present_tests;
+#[cfg(test)]
+mod return_extras_tests;
 #[cfg(test)]
 mod return_mail_tests;
 #[cfg(test)]
