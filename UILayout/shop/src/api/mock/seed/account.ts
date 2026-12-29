@@ -152,6 +152,25 @@ export function seedGiftCards(customer_id: string, now: number): GiftCard[] {
         { at: now - 360 * DAY, label: t('Spent on an order: paring knife 90', 'Wykorzystana na zamówienie: nóż do obierania 90'), amount: -15000 },
       ],
     },
+    {
+      code: 'KOVAN-GIFT-BLOCKED',
+      initial: 10000,
+      state: 'blocked',
+      bought: false,
+      received_from: 'KOVAN',
+      history: [{ at: now - 60 * DAY, label: t('Received from KOVAN', 'Otrzymana od KOVAN'), amount: 10000 }],
+    },
+    {
+      code: 'KOVAN-GIFT-CLOSED',
+      initial: 5000,
+      state: 'closed',
+      bought: false,
+      received_from: 'KOVAN',
+      history: [
+        { at: now - 200 * DAY, label: t('Received from KOVAN', 'Otrzymana od KOVAN'), amount: 5000 },
+        { at: now - 190 * DAY, label: t('The card was closed', 'Karta została zamknięta'), amount: -5000 },
+      ],
+    },
   ];
 }
 

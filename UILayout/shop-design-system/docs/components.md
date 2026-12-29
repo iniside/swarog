@@ -198,7 +198,8 @@ router link.
 - `CartLine` — Props: `name`, `detail`, `shape`, `price`, `quantity`, `note`,
   `actions`.
 - `OrderSummary` — totals block. Props: `title`, `rows: SummaryRow[]`,
-  `totalLabel`, `total`, `totalNote`, `footer`, `gift`, `giftNote`.
+  `totalLabel`, `total`, `totalNote`, `after: SummaryRow[]` (how the total is
+  paid, below it), `footer`, `gift`, `giftNote`.
 - `PaymentMethodPicker` — radio group of methods. Props: `label`,
   `options: PaymentOption[]`, `value`, `onChange`.
 - `MapFrame` — schematic map with pins (lockers, stores). Props: `label`,

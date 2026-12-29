@@ -289,6 +289,7 @@ pub(crate) fn shown(
         },
         amount,
         left_to_pay: total - amount.unwrap_or(0),
+        refunded_in_parts: None,
     }
 }
 

@@ -46,7 +46,20 @@ export interface SummaryRow {
   tone?: 'default' | 'discount' | 'muted';
 }
 
-export function OrderSummary({ title, rows, totalLabel, total, totalNote, footer, gift = false, giftNote, className }: { title: string; rows: SummaryRow[]; totalLabel: string; total: string; totalNote?: string; footer?: ReactNode; gift?: boolean; giftNote?: string; className?: string }) {
+function SummaryRows({ rows }: { rows: SummaryRow[] }) {
+  return (
+    <dl className="flex flex-col gap-2 type-small">
+      {rows.map((row) => (
+        <div key={row.label} className="flex justify-between gap-4">
+          <dt className="text-muted">{row.label}</dt>
+          <dd className={cx('tabular-nums', row.tone === 'discount' && 'text-success', row.tone === 'muted' && 'text-muted')}>{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function OrderSummary({ title, rows, totalLabel, total, totalNote, after, footer, gift = false, giftNote, className }: { title: string; rows: SummaryRow[]; totalLabel: string; total: string; totalNote?: string; after?: SummaryRow[]; footer?: ReactNode; gift?: boolean; giftNote?: string; className?: string }) {
   return (
     <section aria-label={title} className={cx('flex flex-col gap-4 rounded-skin border-skin border-line bg-surface p-4 md:p-6', className)}>
       <h2 className="type-title">{title}</h2>
@@ -54,19 +67,13 @@ export function OrderSummary({ title, rows, totalLabel, total, totalNote, footer
         <p className="type-small text-muted">{giftNote}</p>
       ) : (
         <>
-          <dl className="flex flex-col gap-2 type-small">
-            {rows.map((row) => (
-              <div key={row.label} className="flex justify-between gap-4">
-                <dt className="text-muted">{row.label}</dt>
-                <dd className={cx('tabular-nums', row.tone === 'discount' && 'text-success', row.tone === 'muted' && 'text-muted')}>{row.value}</dd>
-              </div>
-            ))}
-          </dl>
+          <SummaryRows rows={rows} />
           <div className="flex items-baseline justify-between gap-4 border-t border-line pt-4">
             <span className="font-semibold">{totalLabel}</span>
             <span className="type-heading tabular-nums">{total}</span>
           </div>
           {totalNote ? <p className="type-caption text-muted">{totalNote}</p> : null}
+          {after ? <SummaryRows rows={after} /> : null}
         </>
       )}
       {footer}

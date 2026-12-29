@@ -96,7 +96,8 @@ function PayForm({ session, checkoutId }: { session: CheckoutSession; checkoutId
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const total = checkoutQuote(session).amount_due;
+  const { amount_due, gift_card } = checkoutQuote(session);
+  const total = amount_due - gift_card;
   const blikDigits = blik.replace(/\s/g, '');
   const blikError = tried && !/^\d{6}$/.test(blikDigits) ? base.blikBad : undefined;
   const cardError = (value: string) => (tried && value.trim() === '' ? more.cardRequired : undefined);

@@ -128,6 +128,7 @@ async fn parts_take_the_provider_s_payment_first_and_then_the_card() {
         (shown.state, shown.refunded_in_parts, reasons(&shown)),
         (OrderState::Paid, Some(TOTAL), vec![])
     );
+    assert_eq!(shown.card.unwrap().refunded_in_parts, Some(PART));
     let told = told(&k, &p).await;
     assert_eq!(told.len(), 4, "{told:?}");
     let on_card = told.iter().filter_map(|(_, share)| share["lines_amount"].as_i64());
@@ -155,7 +156,11 @@ async fn a_part_that_fails_after_it_was_made_leaves_its_share_on_the_card() {
         [("made".into(), share(800)), ("failed".into(), share(800))]
     );
     assert_eq!(problems(&k, &p).await, [("part_failed".into(), Some(DUE))]);
-    assert_eq!(k.order(&p).await.refunded_in_parts, Some(800));
+    let shown = k.order(&p).await;
+    assert_eq!(
+        (shown.refunded_in_parts, shown.card.unwrap().refunded_in_parts),
+        (Some(800), Some(800))
+    );
 
     above_the_rest(&k, &p, TOTAL - 800 + 1).await;
     ask(&k, &p, TOTAL - 800).await;
@@ -191,7 +196,11 @@ async fn a_part_the_provider_never_made_gives_the_card_nothing_and_frees_its_sha
         (problems(&k, &p).await, cards.left(CARD)),
         (vec![("part_failed".into(), Some(TOTAL))], 0)
     );
-    assert_eq!(k.order(&p).await.refunded_in_parts, None);
+    let shown = k.order(&p).await;
+    assert_eq!(
+        (shown.refunded_in_parts, shown.card.unwrap().refunded_in_parts),
+        (None, None)
+    );
 
     k.fake.answer_refunds(RefundAnswers::Prompt);
     ask(&k, &p, TOTAL).await;
@@ -409,6 +418,7 @@ async fn a_part_of_an_order_wholly_by_card_goes_back_once_whatever_answer_is_los
         (shown.refunded_in_parts, reasons(&shown)),
         (Some(1_200), vec![AttentionReason::RefundFailed])
     );
+    assert_eq!(shown.card.unwrap().refunded_in_parts, Some(1_200));
     cards.go(Goes::Well);
     ask(&k, &p, TOTAL - 1_200).await;
     give_back(&k, &p).await;

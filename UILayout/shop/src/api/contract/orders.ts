@@ -54,6 +54,8 @@ export interface OrderTotals {
   discount: number;
   delivery: number;
   amount_due: number;
+  /** What a gift card pays of `amount_due`. */
+  gift_card?: number;
   amount_paid: number;
   amount_refunded: number;
 }

@@ -113,7 +113,7 @@ export interface SavedCard {
   schedules: number;
 }
 
-export type GiftCardState = 'active' | 'scheduled' | 'spent';
+export type GiftCardState = 'active' | 'scheduled' | 'spent' | 'blocked' | 'closed';
 
 export interface GiftCardEntry {
   at: number;

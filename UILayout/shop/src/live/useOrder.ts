@@ -22,13 +22,24 @@ export interface OrderRead {
   /** Another read is coming by itself. */
   asking: boolean;
   again: () => void;
+  /** Shows the order a change of it answered, and reads again. */
+  take: (order: LiveOrder) => void;
 }
 
+const held = (order?: LiveOrder) => ({ order, endsAt: order?.timeLeft === undefined ? undefined : now() + order.timeLeft });
+
 export function useOrder(id: string, userId: string): OrderRead {
-  const [state, setState] = useState<Omit<OrderRead, 'again'>>({ read: false, failed: false, asking: true });
+  const [state, setState] = useState<Omit<OrderRead, 'again' | 'take'>>({ read: false, failed: false, asking: true });
   const [round, setRound] = useState(0);
   const { renewed } = useAccount();
   const again = useCallback(() => setRound((n) => n + 1), []);
+  const take = useCallback(
+    (order: LiveOrder) => {
+      setState((before) => ({ ...before, ...held(order) }));
+      again();
+    },
+    [again],
+  );
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -45,10 +56,8 @@ export function useOrder(id: string, userId: string): OrderRead {
       if (!live) return;
       if (answer) waits = answer.order !== undefined && (answer.order.payable || answer.order.charging === true || mayStillBePaid(answer.order));
       const asking = waits && tries < POLL_MS.length;
-      if (answer) {
-        const left = answer.order?.timeLeft;
-        setState({ order: answer.order, ...(left !== undefined && { endsAt: now() + left }), read: true, failed: false, asking });
-      } else setState((before) => ({ ...before, failed: true, asking }));
+      if (answer) setState({ ...held(answer.order), read: true, failed: false, asking });
+      else setState((before) => ({ ...before, failed: true, asking }));
       if (asking) timer = setTimeout(() => void read(), POLL_MS[tries++]);
     };
     void read();
@@ -64,5 +73,5 @@ export function useOrder(id: string, userId: string): OrderRead {
     document.addEventListener('visibilitychange', shown);
     return () => document.removeEventListener('visibilitychange', shown);
   }, [again]);
-  return { ...state, again };
+  return { ...state, again, take };
 }

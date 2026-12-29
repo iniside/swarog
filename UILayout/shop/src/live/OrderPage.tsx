@@ -15,9 +15,11 @@ import { useMe } from './account/useMe';
 import { companyIgnored, readAttempt, sameOrder, useAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { Known, StepHeading } from './checkout/Frame';
+import { GiftCardOnOrder } from './checkout/GiftCardParts';
+import { giftCardText } from './checkout/giftCardText';
 import { leave } from './checkout/leave';
 import { choosePayment, PaymentChoice } from './checkout/PaymentChoice';
-import { abandonOrder, payOrder } from './checkout/placeOrder';
+import { abandonOrder, changeCard, payByCard, payOrder } from './checkout/placeOrder';
 import type { MethodRefusal, Outcome } from './checkout/placeOrder';
 import { requestPage } from './approvals';
 import { approvalText } from './approvalText';
@@ -37,6 +39,7 @@ import { checkoutText } from './checkout/text';
 import { localized } from './family';
 import { listPaymentProviders, shopPrice } from './orders';
 import type { LiveOrder } from './orders';
+import { useMyCards } from './giftCards';
 import { History, Shipment } from './OrderHistory';
 import { OrderProblem } from './OrderProblem';
 import { OrderReviews } from './OrderReviews';
@@ -191,7 +194,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
         <Banner tone="warning" title={x.stale} action={<Button variant="secondary" size="sm" onClick={read.again}>{x.again}</Button>} />
       )}
       <OrderProblem order={order} userId={userId} shipment={shipment} again={read.again} />
-      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} />}
+      {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} guest={guest} />}
       {order.state === 'paid' && !order.refunding && locker === 'missing' && <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={mine} kept={kept} again={read.again} />}
       {!paid && !order.payable && !order.subscription && !late && (
         <>
@@ -248,7 +251,7 @@ function useUnsentChange(attempt: Attempt | undefined) {
 /** The last press, as the page tells about it. */
 type Told = Extract<Outcome['kind'], 'payFailed' | 'payElsewhere' | 'providers' | 'otherUser' | 'lost'> | MethodRefusal | 'choose' | 'cancelFailed';
 
-function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead; shipment: ShipmentRead; kept: { current?: Kept } }) {
+function Unpaid({ order, userId, attempt, read, shipment, kept, guest }: { order: LiveOrder; userId: string; attempt?: Attempt; read: OrderRead; shipment: ShipmentRead; kept: { current?: Kept }; guest: boolean }) {
   const p = useText(lockerText);
   const locker = lockerState(order, shipment);
   const unsent = useUnsentChange(attempt);
@@ -259,8 +262,17 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
   const providers = useAsync(listPaymentProviders, []);
   const [picked, setPicked] = useState<string>();
   // The review page sends the customer here with the reason it could not change the method.
-  const [told, setTold] = useState<Told | undefined>((useLocation().state as { refused?: MethodRefusal } | null)?.refused);
-  const [busy, setBusy] = useState<'pay' | 'cancel'>();
+  const sent = useLocation().state as { refused?: MethodRefusal; card?: string } | null;
+  const [told, setTold] = useState<Told | undefined>(sent?.refused);
+  /** The word about the gift card, told until the next press. */
+  const [cardTold, setCardTold] = useState(sent?.card);
+  const t = useText(giftCardText);
+  const { card } = order;
+  const mine = useMyCards(userId, !card && !order.company && !order.subscription);
+  const left = card?.left ?? order.total;
+  /** The card pays for all of it. */
+  const covered = card?.state === 'on' && card.left === 0;
+  const [busy, setBusy] = useState<'pay' | 'cancel' | 'card'>();
   /** Of the last refused change: whether the earlier method is known. */
   const [namesEarlier, setNamesEarlier] = useState(false);
   /** Ahead of `busy`, which a second click in the same moment does not see yet. */
@@ -269,13 +281,13 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
   /** The time the server was already asked about after the countdown ended. */
   const ended = useRef<string>(undefined);
   const alert = useRef<HTMLDivElement>(null);
-  const choice = choosePayment(attempt, providers.status === 'ready' ? providers.data : [], picked, order.total, order.currency);
+  const choice = choosePayment(attempt, providers.status === 'ready' ? providers.data : [], picked, left, order.currency);
   /** Paying an order that holds no address would leave it with nowhere to go. */
   const unaddressed = locker !== 'held' && attempt !== undefined && !attempt.addressed;
   /** The payment is not offered: the order has nowhere to go, or it is not yet known whether it has. */
   const held = locker === 'missing' || locker === 'loading' || unaddressed || ignored;
 
-  const { again } = read;
+  const { again, take } = read;
   useEffect(() => {
     here.current = true;
     // Back from the provider's page, the browser may show this one as it was left.
@@ -292,19 +304,41 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
     };
   }, [again]);
   useEffect(() => {
-    if (told) alert.current?.focus();
-  }, [told]);
+    if (told || cardTold) alert.current?.focus();
+  }, [told, cardTold]);
+
+  async function change(cardId: string | undefined) {
+    if (running.current) return;
+    running.current = true;
+    setBusy('card');
+    setTold(undefined);
+    setCardTold(undefined);
+    const changed = await changeCard(order.id, userId, cardId);
+    running.current = false;
+    if (!here.current) return;
+    setBusy(undefined);
+    setPicked(undefined);
+    if (typeof changed !== 'string') {
+      take(changed);
+      return;
+    }
+    setCardTold(changed);
+    // The balance shown may be what the refusal is about.
+    mine.reload();
+    again();
+  }
 
   async function pay() {
     if (running.current) return;
-    if (!choice.chosen) {
+    if (!covered && !choice.chosen) {
       setTold('choose');
       return;
     }
     running.current = true;
     setBusy('pay');
     setTold(undefined);
-    const outcome = await payOrder(order.id, userId, choice.chosen);
+    setCardTold(undefined);
+    const outcome = covered ? await payByCard(order.id, userId) : await payOrder(order.id, userId, choice.chosen!, left);
     if (!here.current) return;
     // A second tab may change the method meanwhile: from now on what is remembered says which one is open.
     if (outcome.kind === 'leave' || outcome.kind === 'methodRefused') setPicked(undefined);
@@ -315,7 +349,10 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
     running.current = false;
     setBusy(undefined);
     if (outcome.kind === 'order') again();
-    else if (outcome.kind === 'methodRefused') {
+    else if (outcome.kind === 'card') {
+      setCardTold(outcome.word);
+      again();
+    } else if (outcome.kind === 'methodRefused') {
       setTold(outcome.word);
       setNamesEarlier(outcome.namesEarlier);
       if (outcome.word === 'session_paid') again();
@@ -328,6 +365,7 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
     running.current = true;
     setBusy('cancel');
     setTold(undefined);
+    setCardTold(undefined);
     const outcome = await abandonOrder(order.id, userId);
     running.current = false;
     if (!here.current) return;
@@ -371,6 +409,13 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
           {x.again}
         </Button>
       )}
+      {cardTold && !words && (
+        <div ref={alert} tabIndex={-1} className="focus-ring rounded-skin">
+          <Banner tone="warning" title={t.check}>
+            {t.refused[cardTold] ?? t.refused.lost}
+          </Banner>
+        </div>
+      )}
       {words && !(choice.closed && told === 'payElsewhere') && (
         <div ref={alert} tabIndex={-1} className="focus-ring rounded-skin">
           <Banner tone={told === 'choose' ? 'warning' : 'danger'} title={words[0]!}>
@@ -397,20 +442,21 @@ function Unpaid({ order, userId, attempt, read, shipment, kept }: { order: LiveO
             {unsent && (
               <Banner tone="warning" title={p.unsent} action={<Link to={unsent} className={buttonClass({ variant: 'secondary', size: 'sm' })}>{p.finish}</Link>} />
             )}
-            <PaymentChoice providers={providers} choice={choice} busy={busy !== undefined} cancelling={busy === 'cancel'} onPick={setPicked} onCancel={() => void cancel()} />
-            {choice.options.length > 0 && (
-              <Button size="lg" loading={busy === 'pay'} disabled={busy === 'cancel'} onClick={() => void pay()}>
-                {x.pay}
+            <GiftCardOnOrder order={order} mine={mine} guest={guest} changing={busy === 'card'} busy={busy === 'pay' || busy === 'cancel'} onChange={(cardId) => void change(cardId)} />
+            {(!card || card.state === 'on') && !covered && <PaymentChoice providers={providers} choice={choice} busy={busy !== undefined} cancelling={busy === 'cancel'} onPick={setPicked} onCancel={() => void cancel()} />}
+            {(covered || ((!card || card.state === 'on') && choice.options.length > 0)) && (
+              <Button size="lg" loading={busy === 'pay'} disabled={busy === 'cancel' || busy === 'card'} onClick={() => void pay()}>
+                {covered ? t.payAll : x.pay}
               </Button>
             )}
             <p role="status" className="type-small text-muted">
-              {busy === 'pay' && x.opening}
+              {busy === 'pay' && (covered ? t.paying : x.opening)}
             </p>
           </>
         )}
         {/* A closed provider's banner offers the cancel itself. */}
-        {(held || !choice.closed) && (
-          <Button variant="ghost" loading={busy === 'cancel'} disabled={busy === 'pay'} onClick={() => void cancel()}>
+        {(held || covered || (card && card.state !== 'on') || !choice.closed) && (
+          <Button variant="ghost" loading={busy === 'cancel'} disabled={busy === 'pay' || busy === 'card'} onClick={() => void cancel()}>
             {x.cancel}
           </Button>
         )}
@@ -428,7 +474,13 @@ function Summary({ order }: { order: LiveOrder }) {
   const y = useText(companyText);
   const money = (minor: number) => moneyIn(minor, order.currency);
   const both = useNetGross(order.currency);
-  const { delivery, code, sets, company } = order;
+  const { delivery, code, sets, company, card, refundedInParts } = order;
+  const t = useText(giftCardText);
+  /** An order that is over without a payment took nothing from the card. */
+  const byCard = card?.amount !== undefined && (order.payable || wasPaid(order)) ? card.amount : undefined;
+  /** Where the money given back went, by what of it the card has. */
+  const returned = (all: number, toCard: number) => [...(toCard > 0 ? [t.refundToCard(money(toCard))] : []), ...(all > toCard ? [t.refundElsewhere(money(all - toCard))] : [])];
+  const whole = order.state === 'refunded' && byCard !== undefined;
   /** What the lines come to at the shop's prices. */
   const before = (sets ?? []).reduce((sum, set) => sum + set.takenOff, order.linesTotal + (code?.takenOff ?? 0));
   return (
@@ -474,8 +526,12 @@ function Summary({ order }: { order: LiveOrder }) {
         totalLabel={company ? y.toPay : x.total}
         total={money(order.total)}
         totalNote={order.vat === undefined ? undefined : c.vatIncluded(money(order.vat))}
+        after={byCard === undefined ? undefined : [{ label: t.fromCard(card!.number ?? ''), value: `−${money(byCard)}` }, ...(card!.left > 0 || order.payable ? [{ label: order.payable ? t.leftToPay : t.paidOtherwise, value: money(card!.left) }] : [])]}
       />
-      {order.refundedInParts !== undefined && <p className="font-semibold">{x.refundedPart(money(order.refundedInParts))}</p>}
+      {refundedInParts !== undefined && !whole && <p className="font-semibold">{x.refundedPart(money(refundedInParts))}</p>}
+      {(whole ? returned(order.total, byCard) : refundedInParts !== undefined && card?.refunded !== undefined ? returned(refundedInParts, card.refunded) : []).map((part) => (
+        <p key={part}>{part}</p>
+      ))}
     </section>
   );
 }

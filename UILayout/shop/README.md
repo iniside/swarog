@@ -146,6 +146,11 @@ reviews operations shows none of it. While the server follows a parcel the page 
 news, when a button goes on. The server must list the app's
 origin in `STORE_RETURN_ORIGINS`. What the storefront key needs is in `docs/reference/shop.md`.
 
+A signed-in customer pays with a gift card, whole or in part (`src/live/giftCards.ts`, `src/live/checkout/GiftCardParts.tsx`): the review page offers the cards of the account and a field for a code, counts what
+is left and offers only the ways to pay that take it. The order's page has the word on what the card pays: a press that finds another amount than was shown, or gets no answer about the card, ends there with nothing charged, and there
+the card is changed. An order for a company and a subscription take none. Without an answer about the cards, or with gift cards switched off, nothing is said of them; a card that is on an order is always shown. The key needs the five
+operations of `docs/reference/shop.md`, **The storefront key**, Paying with a gift card.
+
 A signed-in customer saves and removes cards on "Payment methods" (`src/live/account/PaymentMethodsPage.tsx`, `/account/payment-methods`). The entry shows only while the
 server can save a card or there is one to remove. Adding shows the server's consent, sends its version along and leaves for the provider's page; whoever comes back has
 `payment_saving` in the query, which leaves the address before anything renders (`src/live/savingReturn.ts`), stays in the session storage of the tab and is asked about until

@@ -350,6 +350,10 @@ async fn a_failed_refund_leaves_its_share_on_the_card_and_the_next_one_gives_the
     drain(&k).await;
 
     let sent = mails(&pool, &r).await;
+    let split = "0.45 PLN goes back to your gift card and 1.25 PLN to the payment method";
+    assert!(sent
+        .iter()
+        .any(|m| m.kind == "return-refunded" && m.body.contains(split)));
     let failed = sent.iter().find(|m| m.kind == "return-refund-failed").unwrap();
     for part in [
         "had refunded 1.70 PLN",

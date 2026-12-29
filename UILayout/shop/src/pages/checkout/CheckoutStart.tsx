@@ -217,6 +217,7 @@ function CartPreview({ pick }: { pick: ReturnType<typeof useT>['pick'] }) {
       totalLabel={x.summary.total}
       total={summary.total}
       totalNote={summary.note}
+      after={summary.after}
       gift={gift}
       giftNote={x.summary.hidden}
       footer={

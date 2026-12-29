@@ -27,7 +27,7 @@ const en = {
   noSession: { title: 'No checkout in progress', body: 'Start from your cart and we will hold the items for 35 minutes.', action: 'Back to cart' },
   paidAlready: { title: 'This checkout is already paid', body: 'There is nothing left to do here.', action: 'See the order' },
   expiredHere: { title: 'This reservation has ended', body: 'Your cart is kept. Reserve the items again to continue.', action: 'See what happened' },
-  summary: { title: 'Your order', items: (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`, lines: 'Products', services: 'Engraving and wrap', promo: 'Discount', giftCard: 'Gift card', delivery: 'Delivery', later: 'Chosen in the next step', free: 'Free', total: 'To pay', vat: 'Prices include 23% VAT.', net: 'Net prices; VAT is added on the invoice.', hidden: 'Gift: prices will not appear in the parcel.' },
+  summary: { title: 'Your order', items: (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`, lines: 'Products', services: 'Engraving and wrap', promo: 'Discount', delivery: 'Delivery', later: 'Chosen in the next step', free: 'Free', total: 'To pay', vat: 'Prices include 23% VAT.', net: 'Net prices; VAT is added on the invoice.', hidden: 'Gift: prices will not appear in the parcel.' },
   start: {
     heading: 'How would you like to check out?',
     signIn: 'Sign in',
@@ -253,7 +253,7 @@ const pl: CheckoutText = {
   noSession: { title: 'Nie masz rozpoczętego zamówienia', body: 'Zacznij od koszyka, a zarezerwujemy produkty na 35 minut.', action: 'Wróć do koszyka' },
   paidAlready: { title: 'To zamówienie jest już opłacone', body: 'Nie ma tu już nic do zrobienia.', action: 'Zobacz zamówienie' },
   expiredHere: { title: 'Ta rezerwacja się skończyła', body: 'Koszyk został. Zarezerwuj produkty ponownie, żeby iść dalej.', action: 'Zobacz, co się stało' },
-  summary: { title: 'Twoje zamówienie', items: (n) => `${n} ${plPlural(n, 'produkt', 'produkty', 'produktów')}`, lines: 'Produkty', services: 'Grawer i pakowanie', promo: 'Rabat', giftCard: 'Karta podarunkowa', delivery: 'Dostawa', later: 'Wybierzesz w następnym kroku', free: 'Gratis', total: 'Do zapłaty', vat: 'Ceny zawierają 23% VAT.', net: 'Ceny netto; VAT doliczamy na fakturze.', hidden: 'Prezent: w paczce nie będzie cen.' },
+  summary: { title: 'Twoje zamówienie', items: (n) => `${n} ${plPlural(n, 'produkt', 'produkty', 'produktów')}`, lines: 'Produkty', services: 'Grawer i pakowanie', promo: 'Rabat', delivery: 'Dostawa', later: 'Wybierzesz w następnym kroku', free: 'Gratis', total: 'Do zapłaty', vat: 'Ceny zawierają 23% VAT.', net: 'Ceny netto; VAT doliczamy na fakturze.', hidden: 'Prezent: w paczce nie będzie cen.' },
   start: {
     heading: 'Jak chcesz złożyć zamówienie?',
     signIn: 'Zaloguj się',

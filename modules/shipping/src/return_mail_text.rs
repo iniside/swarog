@@ -4,7 +4,7 @@
 use storeapi::Order;
 use url::Url;
 
-use crate::order_mail_text::{clean, money, order_name, order_page, Mail};
+use crate::order_mail_text::{clean, money, order_name, order_page, refunded_to, Mail};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum News<'a> {
@@ -17,10 +17,12 @@ pub(crate) enum News<'a> {
     Closed {
         text: Option<&'a str>,
     },
-    /// `amount` is what store confirmed, `lower` why it is less than the return and its delivery cost.
+    /// `amount` is what store confirmed, `on_card` the part of it for the gift card, `lower` why it is less than the
+    /// return and its delivery cost.
     Refunded {
         amount: i128,
         currency: &'a str,
+        on_card: Option<i128>,
         lower: Option<&'a str>,
     },
     /// `amount` was told as refunded, `on_card` is the part of it that stays on the gift card, `others` is what other refunds of the same return gave back.
@@ -70,6 +72,7 @@ pub(crate) fn return_mail(news: &News<'_>, shop: &Url, language: Option<&str>, o
             News::Refunded {
                 amount,
                 currency,
+                on_card,
                 lower,
             },
             true,
@@ -79,12 +82,13 @@ pub(crate) fn return_mail(news: &News<'_>, shop: &Url, language: Option<&str>, o
                 "Zwróciliśmy {} za produkty odesłane z zamówienia {number} ze sklepu {host}.\n",
                 money(amount, currency, true)
             ) + &quoted("Kwota jest niższa niż cena produktów z dostawą. Powód:", lower)
-                + "\nBank może potrzebować kilku dni, zanim pieniądze będą widoczne na koncie.\n",
+                + &refunded_to(amount, on_card, currency, true),
         ),
         (
             News::Refunded {
                 amount,
                 currency,
+                on_card,
                 lower,
             },
             false,
@@ -96,7 +100,7 @@ pub(crate) fn return_mail(news: &News<'_>, shop: &Url, language: Option<&str>, o
             ) + &quoted(
                 "The amount is lower than the products and the delivery cost. Reason:",
                 lower,
-            ) + "\nYour bank may take a few days to show the money on your account.\n",
+            ) + &refunded_to(amount, on_card, currency, false),
         ),
         (News::Closed { text }, true) => (
             format!("Zamówienie {number}: zwrot zamknięty"),

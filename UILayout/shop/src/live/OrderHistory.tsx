@@ -8,6 +8,7 @@ import { useI18n, useText } from '../i18n/core';
 import { addressLines } from './account/addresses';
 import { providerName } from './checkout/PaymentChoice';
 import { LockerCard } from './checkout/LockerSearch';
+import { giftCardText } from './checkout/giftCardText';
 import { lockerText } from './checkout/lockerText';
 import { wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
@@ -29,6 +30,9 @@ export function History({ order, shipment }: { order: LiveOrder; shipment?: Live
   const x = useText(orderText);
   const c = useText(checkoutText);
   const { date } = useI18n();
+  const t = useText(giftCardText);
+  const { card, paidProvider } = order;
+  const means = [...(card?.amount ? [t.named(card.number ?? '')] : []), ...(paidProvider ? [paidBy(paidProvider, order.paidMethod, c)] : [])];
   const events = orderEvents(order, shipment);
   if (events.length === 0) return null;
   return (
@@ -38,7 +42,7 @@ export function History({ order, shipment }: { order: LiveOrder; shipment?: Live
         label={x.history}
         steps={events.map(({ kind, at }) => ({
           id: kind,
-          label: kind === 'paid' && order.paidProvider ? x.paidWith(paidBy(order.paidProvider, order.paidMethod, c)) : x.events[kind],
+          label: kind === 'paid' && means.length > 0 ? x.paidWith(means.join(t.and)) : x.events[kind],
           at: date(at),
           state: kind === 'cancelled' || kind === 'shipmentCancelled' || kind === 'chargedBack' ? 'problem' : 'done',
         }))}

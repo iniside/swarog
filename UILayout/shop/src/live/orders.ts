@@ -18,6 +18,8 @@ const STOCK_CHOICES = ['wait', 'refund'] as const;
 export type StockChoice = (typeof STOCK_CHOICES)[number];
 export type ProblemChoice = StockChoice | 'return_mismatched';
 
+const CARD_STATES = ['adding', 'on', 'removing'] as const;
+
 const MISMATCH_STATES = ['held', 'asked', 'returned'] as const;
 
 export interface LiveOrder {
@@ -49,6 +51,11 @@ export interface LiveOrder {
   sets?: SetSaving[];
   /** The promo code and what it took off `linesTotal`; present only when every line has its `listPrice`. */
   code?: { code: string; percent: number; takenOff: number };
+  /**
+   * The gift card on it: `amount` is what it pays of `total`, `left` what is paid another way. The order can be paid only
+   * while it is `on`. `refunded` is what of `refundedInParts` went back to it; absent from an older store.
+   */
+  card?: { id: string; number?: string; state: (typeof CARD_STATES)[number] | 'unknown'; amount?: number; left: number; refunded?: number };
   /** What was given back by refunds of a part of the order; absent while there is none. */
   refundedInParts?: number;
   /** The VAT in `total` as the order was made; absent when the store does not tell it. */
@@ -132,6 +139,15 @@ export const orderState = (word: unknown) => STATES.find((name) => name === word
 export const orderLines = (value: unknown): LiveOrder['lines'] =>
   list(value).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price), ...(typeof line.set === 'string' && { set: line.set, priceBeforeSet: amount(line.price_before_set) }), net: amount(line.net_price), netTotal: amount(line.net_total) }));
 
+/** A card that cannot be read hides what is left to pay, so the order is not read either. */
+function toOrderCard(value: unknown): LiveOrder['card'] {
+  if (!present(value)) return undefined;
+  const { card_id: id, number, state, amount: pays, left_to_pay: rest, refunded_in_parts: refunded } = fields(value);
+  const left = amount(rest);
+  if (typeof id !== 'string' || left === undefined) throw new Refused(0);
+  return { id, ...(typeof number === 'string' && { number }), state: CARD_STATES.find((name) => name === state) ?? 'unknown', amount: amount(pays), left, refunded: amount(refunded) };
+}
+
 /** An answer that is no order leaves open what happened, as no answer does. `now` is the server's time of the answer. */
 function toOrder(value: unknown, now = Date.now()): LiveOrder {
   const body = fields(value);
@@ -170,6 +186,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     lines,
     ...(sets.length > 0 && { sets }),
     ...(typeof coded.code === 'string' && percent !== undefined && takenOff !== undefined && lines.every((line) => line.listPrice !== undefined) && { code: { code: coded.code, percent, takenOff } }),
+    ...(present(body.card) && { card: toOrderCard(body.card) }),
     ...((amount(body.refunded_in_parts) ?? 0) > 0 && { refundedInParts: body.refunded_in_parts as number }),
     ...(vat !== undefined && { vat, net }),
     ...(typeof company.id === 'string' && {
@@ -367,6 +384,11 @@ export async function beginPayment(id: string, provider: string, method: PayMeth
   if (!url) throw new Refused(0);
   return { url, method: payMethod(answer.method) };
 }
+
+/** Puts a gift card of the customer on an unpaid order, takes it off, or pays an order it covers. Each may be repeated. */
+export const putCardOnOrder = async (id: string, cardId: string, as: string) => toOrder(await send('POST', `${path(id)}/gift-card`, { card_id: cardId }, as));
+export const takeCardOffOrder = async (id: string, as: string) => toOrder(await send('POST', `${path(id)}/gift-card/remove`, {}, as));
+export const payOrderWithCard = async (id: string, as: string) => toOrder(await send('POST', `${path(id)}/gift-card/pay`, {}, as));
 
 /** A method this page has no name for is left out. */
 const terms = (value: unknown): PayTerms[] =>

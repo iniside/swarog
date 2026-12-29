@@ -6,8 +6,8 @@ use opsapi::{Error, Identity};
 use sqlx::types::Json;
 use sqlx::PgConnection;
 use storeapi::{
-    Attention, AttentionReason, LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderPage, OrderRecurring,
-    OrderSet, OrderState, ProductKind, StockChoice,
+    Attention, AttentionReason, LocalText, Order, OrderCard, OrderCode, OrderDelivery, OrderLine, OrderPage,
+    OrderRecurring, OrderSet, OrderState, ProductKind, StockChoice,
 };
 
 use crate::card_on_order::shown;
@@ -47,6 +47,9 @@ const ORDERS_SQL: &str = concat!(
        co.line2 AS company_line2, co.postal_code AS company_postal_code, co.city AS company_city, \
        co.country AS company_country, ao.approval_id, \
        gc.card_id, gc.card_number, gc.state AS card_state, gc.amount AS card_amount, \
+       (SELECT LEAST(sum(k.lines_amount + k.delivery_amount), gc.amount)::bigint \
+          FROM store.partial_refunds pr CROSS JOIN LATERAL store.refund_on_card(pr.id) k \
+         WHERE pr.order_id = o.id AND pr.state IN ('done', 'failed')) AS card_refunded, \
        sc.choice AS stock_choice, sc.revision AS stock_choice_revision, \
        rc.percent AS recurring_percent, rc.list_price AS recurring_list_price, \
        COALESCE(o.state = 'pending' AND NOT isfinite(o.expires_at), false) AS being_charged, ",
@@ -170,6 +173,7 @@ struct OrderRow {
     card_number: Option<String>,
     card_state: Option<String>,
     card_amount: Option<i64>,
+    card_refunded: Option<i64>,
     #[sqlx(flatten)]
     company: CompanyColumns,
 }
@@ -354,7 +358,10 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             charging: Some(row.being_charged),
         });
         let card = row.card_id.zip(row.card_state);
-        let card = card.map(|(id, state)| shown(id, row.card_number, &state, row.card_amount, row.total));
+        let card = card.map(|(id, state)| OrderCard {
+            refunded_in_parts: row.refunded_in_parts.and(row.card_refunded),
+            ..shown(id, row.card_number, &state, row.card_amount, row.total)
+        });
         let choice = row.stock_choice.zip(row.stock_chosen_at).zip(row.stock_choice_revision);
         let stock_choice = match choice {
             None => None,

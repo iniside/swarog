@@ -7,6 +7,7 @@ import { useI18n, useText } from '../../i18n/core';
 import { useAsync } from '../../lib/useAsync';
 import { addressLines } from '../account/addresses';
 import { useAccount } from '../account/session';
+import { useMe } from '../account/useMe';
 import { approvalText } from '../approvalText';
 import { dropCode } from '../cart';
 import { useNetGross, useOverLimit } from '../CompanyParts';
@@ -15,6 +16,7 @@ import { companyText } from '../companyText';
 import { codeText, reasonOf } from '../codeText';
 import type { DeliveryMethod } from '../delivery';
 import { localized } from '../family';
+import { usable, useMyCards } from '../giftCards';
 import type { LockerWord } from '../lockers';
 import { getShipment, listPaymentProviders, lockerOf } from '../orders';
 import { CODE_ALREADY_USED, CODE_HELD_BY_UNPAID_ORDER } from '../quote';
@@ -31,6 +33,8 @@ import { strayAttempt, useAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { useDraft } from './draft';
 import { CheckoutLayout, focusHeading, Gate, retrying, useResumed } from './Frame';
+import { CardSplit, GiftCardPicker } from './GiftCardParts';
+import { giftCardText } from './giftCardText';
 import { leave } from './leave';
 import { LockerCard } from './LockerSearch';
 import { lockerText } from './lockerText';
@@ -41,7 +45,7 @@ import { checkoutText } from './text';
 import { useDelivery } from './useDelivery';
 
 /** The last press, as the page tells about it. */
-type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'methodRefused' | 'lockerRefused'> | MethodRefusal | LockerWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string; limit?: OrderLimit; price?: CartPrice };
+type Told = { kind: Exclude<Outcome['kind'], 'leave' | 'order' | 'card' | 'methodRefused' | 'lockerRefused'> | MethodRefusal | LockerWord | 'choose' | 'cancelFailed'; total: string; code?: string; word?: string; namesEarlier?: boolean; orderId?: string; limit?: OrderLimit; price?: CartPrice };
 
 export function ReviewStep() {
   const x = useText(checkoutText);
@@ -117,6 +121,8 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   const resumed = useResumed(cart);
   const providers = useAsync(listPaymentProviders, []);
   const [picked, setPicked] = useState<string>();
+  const [cardId, setCardId] = useState<string>();
+  const t = useText(giftCardText);
   const [told, setTold] = useState<Told>();
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -167,19 +173,27 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     return amounts ? both(amounts.netTotal, amounts.total) : unpriced ? '—' : money(pieceOf(pricing, row).price * row.line.quantity);
   };
 
-  const choice = choosePayment(resumed, providers.status === 'ready' ? providers.data : [], picked, total, currency);
+  /** The card the order already made holds; it is changed on the order's own page. */
+  const held = pricing.order?.total === total ? pricing.order.card : undefined;
+  const mine = useMyCards(userId, status === 'signedIn' && companyId === undefined && requestId === undefined && total > 0 && !held);
+  const me = useMe(userId, mine.cards !== null);
+  const card = mine.cards?.find((one) => one.id === cardId && usable(one, currency));
+  /** What is left to pay beside the card. The store may hold another amount; the press then ends on the order's page. */
+  const left = held ? held.left : card ? Math.max(0, total - card.balance) : total;
+  const covered = left === 0 && (held ?? card) !== undefined;
+  const choice = choosePayment(resumed, providers.status === 'ready' ? providers.data : [], picked, left, currency);
   const { closed, options, chosen: paying } = choice;
 
   async function press() {
     if (running.current) return;
-    if (!paying) {
+    if (!paying && !covered) {
       setTold({ kind: 'choose', total: '' });
       return;
     }
     running.current = true;
     setBusy(true);
     setTold(undefined);
-    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, way: paying, companyId, ...(requestId !== undefined && { requestId, approved }), ...(price && { price }) });
+    const outcome = await placeOrder({ lines: linesOf(cart), method: method ?? null, total, currency, ...(!covered && { way: paying }), ...(card && { giftCard: card.id }), ...((held ?? card) && { left }), companyId, ...(requestId !== undefined && { requestId, approved }), ...(price && { price }) });
     // The customer went elsewhere meanwhile; the order waits for them.
     if (!here.current) return;
     // A second tab may change the method meanwhile: from now on what is remembered says which one is open.
@@ -192,6 +206,10 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     setBusy(false);
     if (outcome.kind === 'order') {
       void navigate(`/orders/${encodeURIComponent(outcome.id)}`);
+      return;
+    }
+    if (outcome.kind === 'card') {
+      void navigate(`/orders/${encodeURIComponent(outcome.id)}`, { state: { card: outcome.word } });
       return;
     }
     // Paid already: the order's page reads it again and says so while the payment is not booked yet.
@@ -395,7 +413,22 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
           }}
         />
       )}
-      {!over && !shut && (
+      {!over && !shut && held && (
+        <section aria-label={t.title} className="flex flex-col gap-2 border-t border-line pt-4">
+          <h2 className="type-title">{t.title}</h2>
+          {held.state === 'on' ? <CardSplit number={held.number} pays={held.amount ?? 0} left={held.left} currency={currency} /> : <p>{held.state === 'adding' ? t.adding : t.removing}</p>}
+          <Link to={`/orders/${encodeURIComponent(pricing.order!.id)}`} className="focus-ring inline-flex min-h-11 items-center self-start rounded-sm type-small underline">
+            {t.changeOnOrder}
+          </Link>
+        </section>
+      )}
+      {!over && !shut && mine.cards && me.status === 'ready' && (
+        <section aria-label={t.title} className="flex flex-col gap-3 border-t border-line pt-4">
+          <h2 className="type-title">{t.title}</h2>
+          <GiftCardPicker mine={{ ...mine, cards: mine.cards }} currency={currency} picked={card?.id} onPick={setCardId} guest={me.data.guest} busy={busy} />
+        </section>
+      )}
+      {!over && !shut && !covered && (
         <section aria-label={x.payment} className="flex flex-col gap-3 border-t border-line pt-4">
           <h2 className="type-title">{x.payment}</h2>
           <PaymentChoice providers={providers} choice={choice} busy={busy} cancelling={cancelling} onPick={setPicked} onCancel={(held) => void abandon(held)} />
@@ -413,12 +446,13 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
               {companyId === undefined ? x.total : y.toPay}: <span className="tabular-nums">{money(total)}</span>
             </p>
           )}
+          {card && <CardSplit number={card.number} pays={total - left} left={left} currency={currency} />}
           {companyId !== undefined && <p className="max-w-prose type-small text-muted">{y.seenBy}</p>}
-          <Button size="lg" loading={busy} disabled={!busy && !(ready && priced && delivery !== undefined && options.length > 0)} onClick={() => void press()}>
-            {x.order}
+          <Button size="lg" loading={busy} disabled={!busy && !(ready && priced && delivery !== undefined && (covered || options.length > 0))} onClick={() => void press()}>
+            {covered ? t.orderAll : x.order}
           </Button>
           <p role="status" className="type-small text-muted">
-            {busy && x.ordering}
+            {busy && (covered ? t.ordering : x.ordering)}
           </p>
         </div>
       )}

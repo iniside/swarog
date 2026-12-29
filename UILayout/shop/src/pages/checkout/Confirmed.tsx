@@ -15,6 +15,7 @@ import { Empty } from '../../app/StateView';
 import { confirmText } from '../../features/checkout/textD';
 import { OrderPointsLine } from '../../features/points/OrderPointsLine';
 import { useT, useText } from '../../i18n';
+import { cartMoreText } from '../../i18n/cartMore';
 import { checkoutText } from '../../i18n/checkout';
 import { estimateArrival, loyaltyPoints, shipDay } from '../../state/checkout';
 import { useSession } from '../../state/session';
@@ -63,11 +64,13 @@ function Summary({ order }: { order: Order }) {
   const d = useText(confirmText).confirmed;
   const p = useText(checkoutText).payment;
   const del = useText(checkoutText).delivery;
+  const more = useText(cartMoreText);
   const hood = useSettings((s) => s.hood);
   const rows: SummaryRow[] = [{ label: t.cart.lines, value: money(order.totals.lines_total) }];
   if (order.totals.discount > 0) rows.push({ label: t.cart.discount, value: money(-order.totals.discount), tone: 'discount' });
   rows.push({ label: t.cart.delivery, value: order.totals.delivery === 0 ? d.free : money(order.totals.delivery) });
-  rows.push({ label: d.paidWith, value: order.payment.method === 'blik' ? p.blik : p.card, tone: 'muted' });
+  const { amount_due, gift_card } = order.totals;
+  rows.push({ label: d.paidWith, value: gift_card === amount_due ? more.paidByGiftCard : order.payment.method === 'blik' ? p.blik : p.card, tone: 'muted' });
   const a = order.address;
   const kind = order.shipment.kind;
   return (
@@ -86,7 +89,7 @@ function Summary({ order }: { order: Order }) {
         })}
       </ul>
       <HoodMarker on={hood} label="erp.sale_order">
-        <OrderSummary title={d.summary} rows={rows} totalLabel={t.cart.total} total={money(order.totals.amount_due)} totalNote={t.cart.vatNote} />
+        <OrderSummary title={d.summary} rows={rows} totalLabel={t.cart.total} total={money(amount_due)} totalNote={t.cart.vatNote} after={gift_card ? [{ label: more.fromGiftCard, value: money(-gift_card) }] : undefined} />
       </HoodMarker>
       <div className="flex flex-col gap-1 rounded-skin border-skin border-line bg-surface p-4">
         <h3 className="type-title">{kind === 'pickup' ? del.pickup : d.shipTo}</h3>

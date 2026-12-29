@@ -97,7 +97,10 @@ export interface Quote {
   lines_total: number;
   adjustments: { code: string; amount: number }[];
   delivery: number;
+  /** What the order costs, gift card or not. */
   amount_due: number;
+  /** What the gift card pays of `amount_due`: a means of payment, not a discount. */
+  gift_card: number;
   count: number;
 }
 
@@ -120,9 +123,7 @@ export function quote(items: CartItem[], promo: string | undefined, delivery = 0
   if (bundled < 0) adjustments.push({ code: 'bundle', amount: bundled });
   const percent = promo ? promoCodes[promo.toUpperCase()] : undefined;
   if (percent) adjustments.push({ code: 'promo', amount: -Math.round((lines_total * percent) / 100) });
-  const before = lines_total + delivery + adjustments.reduce((s, a) => s + a.amount, 0);
-  const balance = giftCard ? giftCardBalances[giftCard.toUpperCase()] : undefined;
-  if (balance) adjustments.push({ code: 'gift_card', amount: -Math.min(balance, before) });
   const amount_due = lines_total + delivery + adjustments.reduce((s, a) => s + a.amount, 0);
-  return { lines_total, adjustments, delivery, amount_due, count };
+  const balance = giftCard ? (giftCardBalances[giftCard.toUpperCase()] ?? 0) : 0;
+  return { lines_total, adjustments, delivery, amount_due, gift_card: Math.min(balance, amount_due), count };
 }

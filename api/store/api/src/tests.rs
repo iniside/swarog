@@ -546,6 +546,7 @@ fn wire_types_round_trip() {
             state: OrderCardState::On,
             amount: Some(1_800),
             left_to_pay: 3_200,
+            refunded_in_parts: Some(300),
         }),
     });
     round_trip(&CheckoutSession {

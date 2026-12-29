@@ -33,7 +33,7 @@ function CardItem({ card }: { card: GiftCard }) {
   const toast = useToast();
   const hood = useHoodOn();
   const balance = giftCardBalance(card);
-  const tone = card.state === 'active' ? 'success' : card.state === 'scheduled' ? 'info' : 'neutral';
+  const tone = card.state === 'active' ? 'success' : card.state === 'scheduled' ? 'info' : card.state === 'blocked' ? 'warning' : 'neutral';
   const caption = card.bought
     ? [card.recipient ? g.forWhom(card.recipient) : undefined, card.state === 'scheduled' && card.deliver_on ? g.deliversOn(day(card.deliver_on)) : undefined].filter(Boolean).join(' · ')
     : card.received_from
@@ -52,7 +52,7 @@ function CardItem({ card }: { card: GiftCard }) {
   return (
     <li className="flex flex-col gap-4">
       <HoodMarker on={hood} label={g.liveBalance}>
-        <GiftCardFace amount={money(card.state === 'scheduled' ? card.initial : balance)} code={card.code} caption={caption || undefined} dimmed={card.state === 'spent'} status={<StatusPill tone={tone} label={g[card.state]} />} />
+        <GiftCardFace amount={money(card.state === 'scheduled' ? card.initial : balance)} code={card.code} caption={caption || undefined} dimmed={card.state !== 'active' && card.state !== 'scheduled'} status={<StatusPill tone={tone} label={g[card.state]} />} />
       </HoodMarker>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="type-small text-muted">
@@ -62,6 +62,7 @@ function CardItem({ card }: { card: GiftCard }) {
           {g.copy}
         </Button>
       </div>
+      {card.state === 'blocked' || card.state === 'closed' ? <p className="type-small">{card.state === 'blocked' ? g.blockedBody : g.closedBody}</p> : null}
       {card.message ? <blockquote className="border-l-strong border-accent pl-3 type-small text-muted">{card.message}</blockquote> : null}
       <details className="group">
         <summary className="focus-ring flex min-h-11 cursor-pointer items-center rounded-sm type-small font-semibold">{g.history}</summary>

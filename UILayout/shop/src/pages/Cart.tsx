@@ -13,6 +13,7 @@ import type { Text } from '../api/contract/catalog';
 import { services } from '../api/mock/seed/catalog';
 import { Empty } from '../app/StateView';
 import { BundleOffers, CodesPanel, CrossSell, GiftPanel, ShippingMeter, SourceBanner, variantDetail } from '../features/browse/CartParts';
+import { useGiftRows } from '../features/checkout/useGiftRows';
 import { useSourceRefusal } from '../features/browse/quickAdd';
 import { useT, useText } from '../i18n';
 import { browseText } from '../i18n/browse';
@@ -29,6 +30,7 @@ export function useSummaryRows(items: CartItem[], promo: string | undefined, del
   const text = useText(browseText);
   const storeCard = useCart((s) => s.giftCard);
   const card = giftCard ?? storeCard;
+  const giftRows = useGiftRows();
   const q = quote(items, promo, delivery ?? 0, b2b, card);
   const show = (minor: number) => money(b2b ? net(minor) : minor);
   const rows: SummaryRow[] = [{ label: t.cart.lines, value: show(q.lines_total) }];
@@ -41,10 +43,8 @@ export function useSummaryRows(items: CartItem[], promo: string | undefined, del
   if (bundle) rows.push({ label: text.cart.bundleRow, value: show(bundle.amount), tone: 'discount' });
   const off = adj('promo');
   if (off) rows.push({ label: `${t.cart.discount} ${promo?.toUpperCase() ?? ''}`.trim(), value: show(off.amount), tone: 'discount' });
-  const gift = adj('gift_card');
-  if (gift) rows.push({ label: `${text.cart.giftCardRow} ${card?.toUpperCase() ?? ''}`.trim(), value: show(gift.amount), tone: 'discount' });
   rows.push({ label: t.cart.delivery, value: delivery === undefined ? t.cart.deliveryLater : show(delivery), tone: delivery === undefined ? 'muted' : 'default' });
-  return { rows, quote: q, total: show(q.amount_due), note: b2b ? t.cart.netNote : t.cart.vatNote };
+  return { rows, quote: q, after: giftRows(q.amount_due, q.gift_card), total: show(q.amount_due), note: b2b ? t.cart.netNote : t.cart.vatNote };
 }
 
 type Change = { name: Text; stock: number };
@@ -212,6 +212,7 @@ export function Cart() {
               totalLabel={t.cart.total}
               total={summary.total}
               totalNote={summary.note}
+              after={summary.after}
               footer={
                 <div className="flex flex-col gap-4">
                   <CodesPanel />

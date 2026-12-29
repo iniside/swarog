@@ -67,4 +67,7 @@ pub struct OrderCard {
     pub amount: Option<i64>,
     /// `Order::total` less `amount`: what is paid another way, 0 when the card covers all.
     pub left_to_pay: i64,
+    /// What of `Order::refunded_in_parts` went back to the card, 0 included; absent without partial refunds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refunded_in_parts: Option<i64>,
 }

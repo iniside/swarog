@@ -174,6 +174,7 @@ pub(crate) fn order_mail(kind: MailKind, shop: &Url, language: Option<&str>, ord
     let host = shop.host_str().unwrap_or_default();
     let tracking = code(tracking);
     let total = money(i128::from(order.total), &order.currency, polish);
+    let on_card = order.card.as_ref().and_then(|card| card.amount).map(i128::from);
     let (subject, news) = match (kind, polish) {
         (MailKind::Paid, true) => (
             format!("Zamówienie {number}: mamy Twoją płatność"),
@@ -209,15 +210,15 @@ pub(crate) fn order_mail(kind: MailKind, shop: &Url, language: Option<&str>, ord
         (MailKind::Refunded, true) => (
             format!("Zamówienie {number}: zwrot pieniędzy"),
             format!(
-                "Zwróciliśmy całą kwotę zamówienia {number} ze sklepu {host}: {total}.\n\n\
-                 Bank może potrzebować kilku dni, zanim pieniądze będą widoczne na koncie.\n"
+                "Zwróciliśmy całą kwotę zamówienia {number} ze sklepu {host}: {total}.\n{}",
+                refunded_to(i128::from(order.total), on_card, &order.currency, true)
             ),
         ),
         (MailKind::Refunded, false) => (
             format!("Order {number}: refunded"),
             format!(
-                "We have returned the total of order {number} from {host}: {total}.\n\n\
-                 Your bank may take a few days to show the money on your account.\n"
+                "We have returned the total of order {number} from {host}: {total}.\n{}",
+                refunded_to(i128::from(order.total), on_card, &order.currency, false)
             ),
         ),
     };
@@ -225,6 +226,35 @@ pub(crate) fn order_mail(kind: MailKind, shop: &Url, language: Option<&str>, ord
         subject,
         body: format!("{news}\n{}", order_page(shop, &order.id, polish)),
     }
+}
+
+/// Where a refund of `amount` goes, `on_card` of it to the gift card, and that a bank takes its time.
+pub(crate) fn refunded_to(amount: i128, on_card: Option<i128>, currency: &str, polish: bool) -> String {
+    let on_card = on_card.unwrap_or(0).clamp(0, amount.max(0));
+    if on_card > 0 && on_card == amount {
+        return if polish {
+            "\nCała ta kwota wraca na Twoją kartę podarunkową.\n".to_owned()
+        } else {
+            "\nAll of it goes back to your gift card.\n".to_owned()
+        };
+    }
+    let split = if on_card == 0 {
+        String::new()
+    } else {
+        let card = money(on_card, currency, polish);
+        let rest = money(amount - on_card, currency, polish);
+        if polish {
+            format!("\nZ tej kwoty {card} wraca na Twoją kartę podarunkową, a {rest} na użytą metodę płatności.\n")
+        } else {
+            format!("\nOf it, {card} goes back to your gift card and {rest} to the payment method you used.\n")
+        }
+    };
+    let bank = if polish {
+        "Bank może potrzebować kilku dni, zanim pieniądze będą widoczne na koncie."
+    } else {
+        "Your bank may take a few days to show the money on your account."
+    };
+    format!("{split}\n{bank}\n")
 }
 
 fn labelled(label: &str, value: &str) -> String {

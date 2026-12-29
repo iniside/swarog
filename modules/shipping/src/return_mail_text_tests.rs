@@ -24,6 +24,7 @@ fn each_kind_is_written_in_polish_and_in_english() {
     let refunded = |lower| News::Refunded {
         amount: 12_050,
         currency: "PLN",
+        on_card: None,
         lower,
     };
     let failed = |others| News::RefundFailed {
@@ -157,6 +158,39 @@ fn a_failed_refund_with_a_share_on_the_card_says_what_stays_there() {
 }
 
 #[test]
+fn a_refund_says_what_goes_to_the_card_and_names_the_bank_only_for_the_rest() {
+    let body = |on_card, language| {
+        let news = News::Refunded {
+            amount: 12_050,
+            currency: "PLN",
+            on_card,
+            lower: None,
+        };
+        written(news, Some(language)).body
+    };
+    for (language, split, all, bank) in [
+        (
+            "pl",
+            "Z tej kwoty 20,00 PLN wraca na Twoją kartę podarunkową, a 100,50 PLN na użytą metodę płatności.\n\nBank",
+            "Cała ta kwota wraca na Twoją kartę podarunkową.\n",
+            "Bank może",
+        ),
+        (
+            "en",
+            "Of it, 20.00 PLN goes back to your gift card and 100.50 PLN to the payment method you used.\n\nYour bank",
+            "All of it goes back to your gift card.\n",
+            "Your bank",
+        ),
+    ] {
+        let part = body(Some(2_000), language);
+        assert!(part.contains(split), "{part}");
+        let whole = body(Some(12_050), language);
+        assert!(whole.contains(all) && !whole.contains(bank), "{whole}");
+        assert_eq!(body(Some(0), language), body(None, language));
+    }
+}
+
+#[test]
 fn the_longest_text_keeps_to_the_limits_of_mail() {
     let text = "a\n".repeat(MAX_RETURN_TEXT_BYTES / 2);
     let shop = "https://shop.example/".parse().unwrap();
@@ -175,6 +209,7 @@ fn the_longest_text_keeps_to_the_limits_of_mail() {
         News::Refunded {
             amount: i128::from(i64::MAX) * 2,
             currency: "PLN",
+            on_card: Some(i128::from(i64::MAX)),
             lower: Some(&text),
         },
     ];

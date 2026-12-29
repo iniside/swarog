@@ -185,7 +185,7 @@ describe('the public reviews', () => {
     await screen.findByText('Sig r1');
     await act(() => router.navigate('/product/b'));
     expect(screen.getByText('Sig r1')).toBeTruthy();
-    expect(server.calls.filter((call) => call.route.endsWith('/list'))).toHaveLength(1);
+    expect(server.calls.filter((call) => /^POST \/opinions\/.*\/list$/.test(call.route))).toHaveLength(1);
   });
 
   it('never tells a failed read as no reviews, and reads again', async () => {

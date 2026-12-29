@@ -17,7 +17,7 @@ are switched on. They are off at the start; an operator switches them on and giv
 
 The fields and the words refusals start with are described in `api/giftcards/api/src/lib.rs`; amounts are in minor units of the card's
 currency. An error, a 404 of an older process included, is no answer and never "switched off" or "no cards"; a page then leaves the
-cards out. No dev role but the full one holds the operations yet.
+cards out. The dev role `dev-storefront` holds the first two, which the shop's checkout asks; the history has no page yet.
 
 ## Codes
 

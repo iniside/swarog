@@ -13,9 +13,11 @@ import type { CheckoutSession } from '../../api/contract/checkout';
 import type { Address, PaymentMethod } from '../../api/contract/orders';
 import { StepFrame } from '../../features/checkout/StepFrame';
 import { checkoutTextB } from '../../features/checkout/textB';
+import { useGiftRows } from '../../features/checkout/useGiftRows';
 import { useT, useText } from '../../i18n';
 import { checkoutText } from '../../i18n/checkout';
-import { checkoutQuote, reservableItems, setPaymentMethod } from '../../state/checkout';
+import { cartMoreText } from '../../i18n/cartMore';
+import { checkoutQuote, payWithGiftCard, reservableItems, setPaymentMethod } from '../../state/checkout';
 
 const linkClass = 'focus-ring type-small inline-flex min-h-11 items-center rounded-sm underline decoration-line underline-offset-4 transition motion-strike hover:decoration-accent';
 
@@ -76,11 +78,15 @@ function Review({ session }: { session: CheckoutSession }) {
   const xb = useText(checkoutTextB);
   const { pick, money, unit, net, date } = useT();
   const navigate = useNavigate();
+  const more = useText(cartMoreText);
+  const giftRows = useGiftRows();
   const [method, setMethod] = useState<PaymentMethod>(session.method);
   const [terms, setTerms] = useState(false);
   const [termsError, setTermsError] = useState(false);
 
   const q = checkoutQuote(session);
+  const left = q.amount_due - q.gift_card;
+  const covered = q.gift_card > 0 && left === 0;
   const show = (minor: number) => money(session.b2b ? net(minor) : minor);
   const items = reservableItems(session);
   const delivery = session.delivery;
@@ -93,7 +99,6 @@ function Review({ session }: { session: CheckoutSession }) {
   for (const adj of q.adjustments) {
     if (adj.code === 'services') rows.push({ label: x.summary.services, value: show(adj.amount) });
     else if (adj.code === 'bundle') rows.push({ label: xb.payment.bundle, value: show(adj.amount), tone: 'discount' });
-    else if (adj.code === 'gift_card') rows.push({ label: x.summary.giftCard, value: show(adj.amount), tone: 'discount' });
     else rows.push({ label: session.promo ? `${x.summary.promo} ${session.promo.toUpperCase()}` : x.summary.promo, value: show(adj.amount), tone: 'discount' });
   }
   rows.push({ label: x.summary.delivery, value: delivery.price === 0 ? x.summary.free : show(delivery.price), tone: delivery.price === 0 ? 'discount' : undefined });
@@ -104,6 +109,10 @@ function Review({ session }: { session: CheckoutSession }) {
       document.getElementById('checkout-terms')?.focus();
       return;
     }
+    if (covered) {
+      navigate(`/checkout/confirmed/${payWithGiftCard(session.id)}`);
+      return;
+    }
     setPaymentMethod(method, session.id);
     navigate(`/pay/${session.id}`);
   };
@@ -112,15 +121,17 @@ function Review({ session }: { session: CheckoutSession }) {
     <div className="flex flex-col gap-8">
       {session.outcome === 'declined' ? <Banner tone="warning" title={x.payment.retryTitle}>{x.payment.retryBody}</Banner> : null}
 
-      <PaymentMethodPicker
-        label={x.payment.method}
-        value={method}
-        onChange={(v) => setMethod(v === 'blik' ? 'blik' : 'card')}
-        options={[
-          { value: 'card', label: x.payment.card, hint: `${x.payment.cardHint} ${xb.payment.nextCard}`, icon: <Icon name="card" size="md" /> },
-          { value: 'blik', label: x.payment.blik, hint: `${x.payment.blikHint} ${xb.payment.nextBlik}`, icon: <Icon name="phone" size="md" /> },
-        ]}
-      />
+      {covered ? null : (
+        <PaymentMethodPicker
+          label={x.payment.method}
+          value={method}
+          onChange={(v) => setMethod(v === 'blik' ? 'blik' : 'card')}
+          options={[
+            { value: 'card', label: x.payment.card, hint: `${x.payment.cardHint} ${xb.payment.nextCard}`, icon: <Icon name="card" size="md" /> },
+            { value: 'blik', label: x.payment.blik, hint: `${x.payment.blikHint} ${xb.payment.nextBlik}`, icon: <Icon name="phone" size="md" /> },
+          ]}
+        />
+      )}
 
       <section aria-labelledby="review-heading" className="flex flex-col gap-4 rounded-skin border-skin border-line bg-surface p-4 md:p-6">
         <h2 id="review-heading" className="type-title">{x.payment.review}</h2>
@@ -204,6 +215,16 @@ function Review({ session }: { session: CheckoutSession }) {
             </div>
           </dl>
           <p className="type-caption text-muted">{session.b2b ? x.summary.net : x.summary.vat}</p>
+          {q.gift_card > 0 ? (
+            <dl className="type-small flex flex-col gap-2">
+              {giftRows(q.amount_due, q.gift_card)!.map((row) => (
+                <div key={row.label} className="flex justify-between gap-4">
+                  <dt className="text-muted">{row.label}</dt>
+                  <dd className="tabular-nums">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
         </Section>
       </section>
 
@@ -230,10 +251,10 @@ function Review({ session }: { session: CheckoutSession }) {
           ) : null}
         </div>
         <Button size="lg" block onClick={pay} iconEnd={<Icon name="lock" size="sm" />}>
-          {x.payment.pay(money(q.amount_due))}
+          {covered ? more.payByGiftCard : x.payment.pay(money(left))}
         </Button>
         <div className="flex flex-col gap-1">
-          <p className="type-small text-muted">{x.payment.payNote}</p>
+          {covered ? null : <p className="type-small text-muted">{x.payment.payNote}</p>}
           <p className="type-caption text-muted">{xb.payment.demoNote}</p>
         </div>
         <Link to="/checkout/address" className={cx(buttonClass({ variant: 'ghost' }), 'self-start')}>

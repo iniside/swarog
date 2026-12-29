@@ -167,6 +167,7 @@ impl Facts {
         News::Refunded {
             amount: self.amount(),
             currency: &self.currency,
+            on_card: self.on_card.map(i128::from),
             lower: self.text.as_deref().filter(|_| self.lower),
         }
     }

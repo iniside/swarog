@@ -7,10 +7,12 @@ import type { CheckoutSession } from '../../api/contract/checkout';
 import { useT, useText } from '../../i18n';
 import { checkoutText } from '../../i18n/checkout';
 import { checkoutQuote, reservableItems } from '../../state/checkout';
+import { useGiftRows } from './useGiftRows';
 
 export function SummaryPanel({ session, delivery }: { session: CheckoutSession; delivery?: number }) {
   const x = useText(checkoutText);
   const { pick, money, unit, net } = useT();
+  const giftRows = useGiftRows();
   const deliveryPrice = delivery ?? session.delivery?.price;
   const q = checkoutQuote(session, deliveryPrice ?? 0);
   const show = (minor: number) => money(session.b2b ? net(minor) : minor);
@@ -19,7 +21,6 @@ export function SummaryPanel({ session, delivery }: { session: CheckoutSession; 
   const rows: SummaryRow[] = [{ label: x.summary.lines, value: show(q.lines_total) }];
   for (const adj of q.adjustments) {
     if (adj.code === 'services') rows.push({ label: x.summary.services, value: show(adj.amount) });
-    else if (adj.code === 'gift_card') rows.push({ label: x.summary.giftCard, value: show(adj.amount), tone: 'discount' });
     else rows.push({ label: adj.code === 'promo' && session.promo ? `${x.summary.promo} ${session.promo.toUpperCase()}` : x.summary.promo, value: show(adj.amount), tone: 'discount' });
   }
   rows.push({
@@ -36,6 +37,7 @@ export function SummaryPanel({ session, delivery }: { session: CheckoutSession; 
         totalLabel={x.summary.total}
         total={show(q.amount_due)}
         totalNote={session.b2b ? x.summary.net : x.summary.vat}
+        after={giftRows(q.amount_due, q.gift_card)}
         footer={
           <div className="flex flex-col gap-4">
             <details className="group" open>

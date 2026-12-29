@@ -889,7 +889,8 @@ does not show extras yet.
   can be refunded whole and in part; what of it goes back to the card is below and in **Partial refunds**.
   - `POST /store/orders/{id}/gift-card` (`store.putCardOnOrder`, a user) with `card_id` holds what the card has for the caller's `pending`
     order, and `POST /store/orders/{id}/gift-card/remove` (`store.takeCardOffOrder`) lets it go. Both answer the order, may be repeated, and
-    refuse with a word of `api/store/api/src/order_card.rs`. `Order.card` tells the card, its part and what is left to pay.
+    refuse with a word of `api/store/api/src/order_card.rs`. `Order.card` tells the card, its part and what is left to pay, and after partial
+    refunds in `refunded_in_parts` what of `Order.refunded_in_parts` went back to it; an older store leaves that out.
   - What the card does not cover is at least the smallest amount a provider takes. An order of a company or of a subscription takes no card.
   - The open session is closed first, as in **Another method**. When its provider does not say that it is closed, nothing changes and the
     call has the same 409s and 503.
@@ -911,6 +912,8 @@ does not show extras yet.
     refund problems. After a dispute the card gets nothing by itself: an operator gives its part back, once, with
     *Give the gift card its part back…* on the order. The Payment column of the Orders page tells what the card paid and what of it went back
     (`modules/store/src/admin_order_cards.rs`).
+  - The mails about a whole refund and about the refund of a return say what goes back to the card and what to the payment method, and
+    name the bank only for the latter (`refunded_to` in `modules/shipping/src/order_mail_text.rs`).
 - **After a mismatched payment** (`modules/store/src/payments.rs`). The order still has one recorded session. When the order got a mismatched
   payment at the session's provider, `begin_payment` first asks that provider how the session stands. A session that brought such a
   payment is spent, whether or not the money was asked back: the press opens a new one for the full amount, at any provider. Any other
@@ -1627,6 +1630,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The orders of a company | `store.companyOrders`, `store.companyOrder` |
   | Requests for approval | `store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval`, `store.reviseCompanyApproval`, `store.withdrawCompanyApproval`, `store.companyApprovals`, `store.waitingCompanyApprovals`, `store.companyApproval`, `store.decideCompanyApproval` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
+  | Paying with a gift card | `giftcards.myCards`, `giftcards.addCard`, `store.putCardOnOrder`, `store.takeCardOffOrder`, `store.payOrderWithCard` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
@@ -1654,6 +1658,8 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add those for subscriptions only once every gateway and subscriptions process runs the release that has `subscriptions.keptPrice`: before that the page shows no total for a change and takes none of quantity or delivery.
   Add `subscriptions.startConsent`, `subscriptions.deliveryPrice` and `subscriptions.startSubscription` together: without the first the product page shows no offer, and without the other two it leads to a start that is refused.
   Add the three for points only once every gateway knows the loyalty processes: before that they answer 404 and the page leaves the points out.
+  Add the five for paying with a gift card together, and only once every gateway, store and giftcards process runs the release that has them: with
+  `giftcards.myCards` alone the checkout offers a card that cannot be put on the order. Without them the pages say nothing about gift cards.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

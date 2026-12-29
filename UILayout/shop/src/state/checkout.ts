@@ -155,7 +155,7 @@ function buildOrder(session: CheckoutSession, method: PaymentMethod): Order {
       const line = seedLine(i.product_id, i.quantity, { engraving: i.engraving, gift_wrap: i.gift_wrap });
       return session.b2b ? { ...line, unit_price: pieceGross(line.unit_price, i.quantity) } : line;
     }),
-    totals: { lines_total: q.lines_total + services, discount, delivery: q.delivery, amount_due: q.amount_due, amount_paid: 0, amount_refunded: 0 },
+    totals: { lines_total: q.lines_total + services, discount, delivery: q.delivery, amount_due: q.amount_due, ...(q.gift_card > 0 && { gift_card: q.gift_card }), amount_paid: 0, amount_refunded: 0 },
     payment: { method, provider_ref: `pi_3Q${Math.random().toString(36).slice(2, 12)}` },
     address: session.recipient ?? session.address ?? { name: '', line1: '', postcode: '', city: '', country: 'PL', phone: '' },
     gift: session.gift ? { message: session.gift_message, deliver_on: session.deliver_on ? Date.parse(session.deliver_on) : undefined, hide_prices: true, recipient: session.recipient } : undefined,
@@ -174,9 +174,19 @@ export function submitPayment(method: PaymentMethod, outcome: PaymentOutcome, ch
   }
   putOrder(order);
   patchSession(session.id, { order_id: order.id, outcome, method });
-  emit({ name: 'payment.authorised', plain: { en: method === 'blik' ? 'BLIK code accepted by the provider' : 'Card details accepted by the provider', pl: method === 'blik' ? 'Operator przyjął kod BLIK' : 'Operator przyjął dane karty' }, source: 'stripe', destination: 'stripe', path: ['stripe'], payload: { order_id: order.id, amount: order.totals.amount_due, currency: 'PLN', method }, proposed: false });
+  emit({ name: 'payment.authorised', plain: { en: method === 'blik' ? 'BLIK code accepted by the provider' : 'Card details accepted by the provider', pl: method === 'blik' ? 'Operator przyjął kod BLIK' : 'Operator przyjął dane karty' }, source: 'stripe', destination: 'stripe', path: ['stripe'], payload: { order_id: order.id, amount: order.totals.amount_due - (order.totals.gift_card ?? 0), currency: 'PLN', method }, proposed: false });
   emit({ name: 'order.pending', plain: { en: 'Order waits for the payment confirmation', pl: 'Zamówienie czeka na potwierdzenie płatności' }, source: 'shop', destination: 'swarog', path: ['shop', 'swarog'], payload: { order_id: order.id, state: 'pending' }, proposed: false });
   scheduleWebhook(order.id, outcome);
+  return order.id;
+}
+
+/** The gift card pays for all of it: no payment provider is asked. */
+export function payWithGiftCard(checkoutId?: string): string {
+  const session = current(checkoutId);
+  const order = buildOrder(session, session.method);
+  putOrder(order);
+  patchSession(session.id, { order_id: order.id });
+  markPaid(order.id);
   return order.id;
 }
 
@@ -233,8 +243,9 @@ function markPaid(orderId: string) {
   const order = findOrder(orderId);
   if (!order) return;
   const revived = order.state === 'cancelled';
+  const byCard = order.totals.gift_card === order.totals.amount_due;
   patchOrder(orderId, (o) =>
-    withHistory({ ...o, state: 'paid', issue: revived ? 'late_payment_revived' : o.issue, shipment: { ...o.shipment, state: 'awaiting' }, payment: { ...o.payment, confirmed_at: clock.now() }, totals: { ...o.totals, amount_paid: o.totals.amount_due } }, { at: clock.now(), label: revived ? { en: 'Payment arrived after the cancellation; order revived', pl: 'Płatność dotarła po anulowaniu; zamówienie przywrócone' } : { en: 'Payment confirmed by Stripe', pl: 'Stripe potwierdził płatność' }, technical: revived ? 'order.revived' : 'order.paid' }),
+    withHistory({ ...o, state: 'paid', issue: revived ? 'late_payment_revived' : o.issue, shipment: { ...o.shipment, state: 'awaiting' }, payment: { ...o.payment, confirmed_at: clock.now() }, totals: { ...o.totals, amount_paid: o.totals.amount_due } }, { at: clock.now(), label: revived ? { en: 'Payment arrived after the cancellation; order revived', pl: 'Płatność dotarła po anulowaniu; zamówienie przywrócone' } : byCard ? { en: 'Paid with the gift card', pl: 'Opłacone kartą podarunkową' } : { en: 'Payment confirmed by Stripe', pl: 'Stripe potwierdził płatność' }, technical: revived ? 'order.revived' : 'order.paid' }),
   );
   emit({ name: revived ? 'order.revived' : 'order.paid', plain: revived ? { en: 'Late payment: the items were still there, so the order is back', pl: 'Spóźniona płatność: produkty były na stanie, więc zamówienie wróciło' } : { en: 'Order is paid', pl: 'Zamówienie opłacone' }, source: 'swarog', destination: 'shop', path: ['swarog', 'shop'], payload: { order_id: orderId, state: 'paid', amount: order.totals.amount_due }, proposed: false });
   if (order.checkout_id) {

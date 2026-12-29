@@ -47,7 +47,7 @@ export function CodesPanel() {
   const [cardBad, setCardBad] = useState(false);
   const promo = cart.promo?.toUpperCase();
   const q = quote(cart.items, cart.promo, 0, b2b, cart.giftCard);
-  const used = -(q.adjustments.find((a) => a.code === 'gift_card')?.amount ?? 0);
+  const used = q.gift_card;
   const balance = cart.giftCard ? (giftCardBalances[cart.giftCard.toUpperCase()] ?? 0) : 0;
   return (
     <div className="flex flex-col gap-4">

@@ -7,6 +7,7 @@ import type { Order } from '../../api/contract/orders';
 import { findVariantSync } from '../../api/catalog';
 import { useSettings } from '../../state/settings';
 import { useT, useText } from '../../i18n';
+import { cartMoreText } from '../../i18n/cartMore';
 import { ordersText } from '../../i18n/orders';
 
 function Row({ label, value, strong = false }: { label: string; value: ReactNode; strong?: boolean }) {
@@ -54,7 +55,9 @@ export function OrderTotals({ order }: { order: Order }) {
   const tx = useText(ordersText);
   const { money, date } = useT();
   const hood = useSettings((s) => s.hood);
+  const more = useText(cartMoreText);
   const t = order.totals;
+  const byCard = t.gift_card === t.amount_due;
   const p = order.payment;
   return (
     <div className="flex flex-col gap-6">
@@ -64,6 +67,7 @@ export function OrderTotals({ order }: { order: Order }) {
           {t.discount > 0 ? <Row label={tx.discount} value={`−${money(t.discount)}`} /> : null}
           <Row label={tx.deliveryCost} value={t.delivery === 0 ? tx.free : money(t.delivery)} />
           <Row label={tx.due} value={money(t.amount_due)} strong />
+          {t.gift_card ? <Row label={more.fromGiftCard} value={money(t.gift_card)} /> : null}
           <Row label={tx.paid} value={money(t.amount_paid)} />
           {t.amount_refunded > 0 ? <Row label={tx.refunded} value={money(t.amount_refunded)} /> : null}
         </dl>
@@ -71,11 +75,11 @@ export function OrderTotals({ order }: { order: Order }) {
       <HoodMarker on={hood} label="stripe.payment_intent">
         <Panel title={tx.payment} level={2}>
           <div className="flex flex-col gap-2">
-            <p className="type-title">{tx.method[p.method]}</p>
+            <p className="type-title">{byCard ? more.paidByGiftCard : tx.method[p.method]}</p>
             <p className={p.failure ? 'type-small text-danger' : 'type-small text-muted'}>
               {p.failure ? tx.paymentDeclined : p.confirmed_at ? tx.paymentConfirmed(date(p.confirmed_at)) : tx.paymentWaiting}
             </p>
-            {p.provider_ref ? (
+            {p.provider_ref && !byCard ? (
               <p className="type-small text-muted">
                 {tx.paymentRef}: <span className="type-mono">{p.provider_ref}</span>
               </p>

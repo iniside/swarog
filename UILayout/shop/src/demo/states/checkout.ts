@@ -1,4 +1,4 @@
-import { clearSoldOut, useSessionStore } from '../../api/checkout';
+import { clearSoldOut, patchSession, useSessionStore } from '../../api/checkout';
 import type { Text } from '../../api/contract/catalog';
 import type { ParcelTurn } from '../../api/contract/orders';
 import type { CheckoutSession, PaymentOutcome } from '../../api/contract/checkout';
@@ -63,6 +63,10 @@ function checkoutTo(step: Step, setup: Setup = {}): CheckoutSession {
   if (address) setAddress(address);
   setPaymentMethod('blik');
   return session;
+}
+
+function withGiftCard(gift_card: string, items?: CartItem[]) {
+  patchSession(checkoutTo('address', items && { items }).id, { gift_card });
 }
 
 function pay(outcome: PaymentOutcome) {
@@ -147,6 +151,8 @@ export const checkoutStates: DemoState[] = [
   s('checkout-payment', 'Payment step', 'Krok płatności', '/checkout/payment', () => {
     checkoutTo('address');
   }),
+  s('checkout-payment-card-part', 'Payment step, a gift card pays a part', 'Krok płatności, karta podarunkowa opłaca część', '/checkout/payment', () => withGiftCard('KOVAN-GIFT-50')),
+  s('checkout-payment-card-all', 'Payment step, a gift card pays all of it', 'Krok płatności, karta podarunkowa opłaca całość', '/checkout/payment', () => withGiftCard('KOVAN-GIFT-200', [{ product_id: 'care-oil-50', quantity: 1 }])),
   s('checkout-reservation-ending', 'Reservation about to run out', 'Rezerwacja zaraz wygaśnie', '/checkout/payment', () => {
     checkoutTo('address');
     clock.advance(RESERVATION_MS - 4 * 60 * 1000);

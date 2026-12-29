@@ -1,4 +1,6 @@
-use storeapi::{LocalText, Order, OrderCode, OrderDelivery, OrderLine, OrderSet, OrderState, ProductKind};
+use storeapi::{
+    LocalText, Order, OrderCard, OrderCardState, OrderCode, OrderDelivery, OrderLine, OrderSet, OrderState, ProductKind,
+};
 use url::Url;
 
 use crate::order_mail::MailKind;
@@ -139,6 +141,39 @@ fn each_kind_is_written_in_polish_and_in_english() {
                 (en.subject.as_str(), en.body),
                 (en_subject, format!("{en_body}{EN_END}"))
             );
+        }
+    }
+}
+
+#[test]
+fn a_whole_refund_says_what_goes_back_to_the_gift_card() {
+    for (amount, polish, english, bank) in [
+        (
+            10_000,
+            "Z tej kwoty 100,00 PLN wraca na Twoją kartę podarunkową, a 173,50 PLN na użytą metodę płatności.\n",
+            "Of it, 100.00 PLN goes back to your gift card and 173.50 PLN to the payment method you used.\n",
+            true,
+        ),
+        (
+            27_350,
+            "Cała ta kwota wraca na Twoją kartę podarunkową.\n",
+            "All of it goes back to your gift card.\n",
+            false,
+        ),
+    ] {
+        let mut order = paid_order("o-1", "u-1");
+        order.card = Some(OrderCard {
+            card_id: "c".into(),
+            number: Some("GC-1".into()),
+            state: OrderCardState::On,
+            amount: Some(amount),
+            left_to_pay: order.total - amount,
+            refunded_in_parts: None,
+        });
+        for (language, split, slow) in [("pl", polish, "Bank może"), ("en", english, "Your bank")] {
+            let body = order_mail(MailKind::Refunded, &shop(), Some(language), &order, "").body;
+            assert!(body.contains(split), "{body}");
+            assert_eq!(body.contains(slow), bank, "{body}");
         }
     }
 }

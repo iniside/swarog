@@ -89,7 +89,7 @@ const nextId = (prefix: string) => `${prefix}-${++seq}`;
 const code = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 6).toUpperCase()}${(++seq).toString(36).toUpperCase()}`;
 
 export function giftCardBalance(card: GiftCard): number {
-  if (card.state === 'spent') return 0;
+  if (card.state === 'spent' || card.state === 'closed') return 0;
   return giftCardBalances[card.code] ?? card.history.reduce((sum, e) => sum + e.amount, 0);
 }
 
