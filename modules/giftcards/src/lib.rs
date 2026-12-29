@@ -1,52 +1,92 @@
 //! `giftcards` — gift cards: a means of payment in the shop that belongs to an account. `store` will ask it to pay with a
 //! card; it does not know `store`.
 //!
-//! `Cards` tells a person what cards they have; no card can be made yet, so the answer is always "switched off".
-//! `user.deleted` marks the account (`purge`). The tables, and the rules each writer of them keeps, are described in
-//! `schema`.
+//! `Cards` tells a person what cards they have and what came and went on each (`reading`), and adds one by its code
+//! (`adding`, `code`), after `accounts` said that the caller is no guest. All of it says "switched off" until the setting is
+//! on. Cards are made by `making`, which no call reaches yet. `user.deleted` marks the account and closes its cards
+//! (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
 
+mod adding;
+mod code;
+#[doc(hidden)]
+pub mod conformance;
+#[doc(hidden)]
+pub mod making;
 mod purge;
+mod reading;
 mod schema;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use accountsapi::Contacts;
 use async_trait::async_trait;
-use giftcardsapi::{Cards, HistoryPage, MyCards};
+use giftcardsapi::{AddedCard, Cards, HistoryPage, MyCards};
 use lifecycle::{Context, Module};
 use opsapi::{Error, Identity};
+use sqlx::PgPool;
 
-struct Service;
+type ContactsSlot = Arc<OnceLock<Arc<dyn Contacts>>>;
+
+struct Service {
+    pool: PgPool,
+    contacts: ContactsSlot,
+}
+
+fn caller(identity: &Identity) -> Result<&str, Error> {
+    identity
+        .user_id()
+        .ok_or_else(|| Error::invalid("gift cards need the caller's identity"))
+}
 
 #[async_trait]
 impl Cards for Service {
-    async fn my_cards(&self, _identity: Identity) -> Result<MyCards, Error> {
-        Ok(MyCards::default())
+    async fn my_cards(&self, identity: Identity) -> Result<MyCards, Error> {
+        reading::my_cards(&self.pool, caller(&identity)?).await
+    }
+
+    async fn add_card(&self, identity: Identity, code: String) -> Result<AddedCard, Error> {
+        let user = caller(&identity)?;
+        adding::check_size(&code)?;
+        let contacts = self
+            .contacts
+            .get()
+            .ok_or_else(|| Error::internal("giftcards: the contacts of accounts are not wired"))?;
+        adding::refuse_guest(contacts.as_ref(), user).await?;
+        adding::add_card(&self.pool, user, &code).await
     }
 
     async fn card_history(
         &self,
-        _identity: Identity,
-        _card_id: String,
+        identity: Identity,
+        card_id: String,
         cursor: String,
         limit: i64,
     ) -> Result<HistoryPage, Error> {
-        // No page gives a cursor yet.
-        if !cursor.is_empty() {
-            return Err(Error::invalid("malformed cursor"));
-        }
-        if limit < 0 {
-            return Err(Error::invalid("limit must not be negative"));
-        }
-        Ok(HistoryPage::default())
+        let user = caller(&identity)?;
+        let before = reading::decode_cursor(&cursor)?;
+        let limit = reading::page_limit(limit)?;
+        reading::card_history(&self.pool, user, &card_id, before, limit).await
     }
 }
 
 #[derive(Default)]
-pub struct GiftcardsModule;
+pub struct GiftcardsModule {
+    contacts: ContactsSlot,
+}
 
 impl GiftcardsModule {
     pub fn new() -> GiftcardsModule {
-        GiftcardsModule
+        GiftcardsModule::default()
+    }
+
+    fn service(&self, ctx: &Context) -> anyhow::Result<Arc<Service>> {
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("giftcards requires a DB pool"))?;
+        Ok(Arc::new(Service {
+            pool: pool.clone(),
+            contacts: self.contacts.clone(),
+        }))
     }
 }
 
@@ -57,12 +97,12 @@ impl Module for GiftcardsModule {
     }
 
     fn requires(&self) -> Vec<String> {
-        vec![]
+        vec!["accounts".into()]
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         ctx.registry()
-            .provide::<dyn Cards>(giftcardsapi::cards_rpc::REGISTRY_KEY, Arc::new(Service));
+            .provide::<dyn Cards>(giftcardsapi::cards_rpc::REGISTRY_KEY, self.service(ctx)?);
         Ok(())
     }
 
@@ -74,6 +114,10 @@ impl Module for GiftcardsModule {
     }
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        let _ = self.contacts.set(
+            ctx.registry()
+                .require::<dyn Contacts>(accountsapi::contacts_rpc::REGISTRY_KEY),
+        );
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
@@ -84,7 +128,17 @@ impl Module for GiftcardsModule {
                 })
             },
         );
-        let svc = Arc::new(Service);
+        ctx.bus().on_tx(
+            purge::USER_DELETED_CARDS_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    purge::close_cards(conn, &e.user_id).await
+                })
+            },
+        );
+        let svc = self.service(ctx)?;
         for op in giftcardsapi::cards_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
@@ -100,4 +154,4 @@ impl Module for GiftcardsModule {
 }
 
 #[cfg(test)]
-mod tests;
+mod test_support;

@@ -4,7 +4,7 @@ use serde_json::json;
 use crate::*;
 
 #[test]
-fn every_call_is_a_replayed_read_of_the_signed_in_caller() {
+fn every_call_is_of_the_signed_in_caller_and_only_reads_are_replayed() {
     let ops = cards_rpc::describe().ops;
     let mut shown: Vec<_> = ops
         .iter()
@@ -12,6 +12,7 @@ fn every_call_is_a_replayed_read_of_the_signed_in_caller() {
         .collect();
     shown.sort_by_key(|op| op.0);
     let expected = [
+        ("giftcards.addCard", "POST", "/giftcards/mine", AuthReq::User),
         (
             "giftcards.cardHistory",
             "POST",
@@ -22,7 +23,11 @@ fn every_call_is_a_replayed_read_of_the_signed_in_caller() {
     ];
     assert_eq!(shown, expected);
     for op in cards_rpc::wire_ops() {
-        assert_eq!(op.retry_mode, RetryMode::OnceAfterReconnect, "{}", op.method);
+        let want = match op.method {
+            "giftcards.addCard" => RetryMode::Never,
+            _ => RetryMode::OnceAfterReconnect,
+        };
+        assert_eq!(op.retry_mode, want, "{}", op.method);
     }
 }
 
@@ -37,6 +42,7 @@ fn switched_off_is_null_and_a_card_has_these_names() {
             id: "1".into(),
             number: "1024".into(),
             currency: "PLN".into(),
+            value: 15_000,
             balance: 7_000,
             held: 3_000,
             state: CardState::Active,
@@ -47,6 +53,7 @@ fn switched_off_is_null_and_a_card_has_these_names() {
         "id": "1",
         "number": "1024",
         "currency": "PLN",
+        "value": 15000,
         "balance": 7000,
         "held": 3000,
         "state": "active",
@@ -60,13 +67,11 @@ fn switched_off_is_null_and_a_card_has_these_names() {
 #[test]
 fn a_card_and_a_movement_of_a_newer_process_are_still_read() {
     let newer = json!({
-        "id": "1", "number": "1024", "currency": "PLN", "balance": 5, "held": 0, "state": "asleep",
+        "id": "1", "number": "1024", "currency": "PLN", "value": 5, "balance": 5, "held": 0, "state": "asleep",
         "since": "2027-01-01T00:00:00Z", "more": 1,
     });
     assert_eq!(serde_json::from_value::<Card>(newer).unwrap().state, CardState::Other);
     let newer = json!({"id": "1", "at": "2027-01-01T00:00:00Z", "kind": "birthday", "amount": 5, "more": 1});
-    assert_eq!(
-        serde_json::from_value::<Movement>(newer).unwrap().kind,
-        MovementKind::Other
-    );
+    let read = serde_json::from_value::<Movement>(newer).unwrap();
+    assert_eq!((read.kind, read.order_id), (MovementKind::Other, None));
 }

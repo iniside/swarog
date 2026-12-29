@@ -1,21 +1,40 @@
-//! The real giftcards-svc binary against an empty database of its own, started twice: it migrates, gets ready, answers
-//! over its own edge, as gateway-svc calls it, and takes the deletion of an account from the log, one from before its
-//! first start too.
+//! The real giftcards-svc binary against an empty database of its own, started twice, without its `accounts` and with
+//! it: it migrates, gets ready, answers over its own edge, as gateway-svc calls it, adds a card once `accounts` says who
+//! asks, and takes the deletion of an account from the log, one from before its first start too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use accountsapi::{Contacts, UserContact};
+use async_trait::async_trait;
 use bus::AnyTx;
-use giftcardsapi::{Cards, HistoryPage, MyCards};
+use giftcards::making::{make_card, Making, NewCard, Origin};
+use giftcardsapi::{Cards, HistoryPage, MyCards, GUEST_ACCOUNT};
 use lifecycle::Context;
-use opsapi::{Caller, Identity, Status};
+use opsapi::{Caller, Error, Identity, Status};
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const GUEST: &str = "00000000-0000-4000-8000-00000000000d";
 const CARD: &str = "00000000-0000-4000-8000-000000000001";
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// The `accounts` giftcards-svc dials: everybody but one is registered.
+struct Accounts;
+
+#[async_trait]
+impl Contacts for Accounts {
+    async fn contact_of(&self, user_id: String) -> Result<UserContact, Error> {
+        Ok(UserContact::Address {
+            email: "bob@mail.example".into(),
+            verified: true,
+            language: "pl".into(),
+            guest: Some(user_id == GUEST),
+        })
+    }
+}
 
 struct SvcProcess {
     child: Child,
@@ -45,7 +64,7 @@ fn free_udp_port() -> u16 {
     probe.local_addr().expect("udp local addr").port()
 }
 
-fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str) -> SvcProcess {
+fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, accounts: &str, dsn: &str) -> SvcProcess {
     let log = dir.join("giftcards.log");
     let out = std::fs::File::create(&log).expect("create log");
     let err = out.try_clone().expect("clone log handle");
@@ -55,6 +74,7 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str) -> SvcProces
         .env("EDGE_ADDR", format!("127.0.0.1:{edge_port}"))
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
+        .env("ACCOUNTS_EDGE_ADDR", accounts)
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -90,7 +110,7 @@ async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn giftcards_svc_boots_alone_with_gift_cards_switched_off_and_marks_a_deleted_account() {
+async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_closes_it_with_the_account() {
     let Some(shared) = testdb::test_pool().await else {
         return;
     };
@@ -125,9 +145,16 @@ async fn giftcards_svc_boots_alone_with_gift_cards_switched_off_and_marks_a_dele
     plane.migrate().await.unwrap();
     delete_account(&pool, ANN).await;
 
-    for gone in [vec![ANN], vec![ANN, BOB]] {
+    let mut accounts = edge::Server::new();
+    accountsrpc::contacts_rpc::register_server(&mut accounts, Arc::new(Accounts));
+    let accounts = accounts.listen("127.0.0.1:0".parse().unwrap(), &ca).expect("listen");
+    let nobody = format!("127.0.0.1:{}", free_udp_port());
+    for (gone, accounts, there) in [
+        (vec![ANN], nobody, false),
+        (vec![ANN, BOB], accounts.local_addr().to_string(), true),
+    ] {
         let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
-        let mut svc = spawn_svc(&dir, http_port, edge_port, &dsn);
+        let mut svc = spawn_svc(&dir, http_port, edge_port, &accounts, &dsn);
         wait_ready(&mut svc, http_port).await;
         let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
         let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
@@ -149,8 +176,19 @@ async fn giftcards_svc_boots_alone_with_gift_cards_switched_off_and_marks_a_dele
         };
         assert_eq!(history(0).await.unwrap(), HistoryPage::default());
         assert_eq!(history(-1).await.unwrap_err().status, Status::Invalid);
-        if gone.contains(&BOB) {
+        let add = async |user: &str, code: &str| cards.add_card(Identity::user(user), code.into()).await;
+        if there {
+            let code = card_with_a_code(&pool).await;
+            let refused = add(GUEST, &code).await.unwrap_err();
+            assert!(refused.msg.starts_with(GUEST_ACCOUNT), "{refused:?}");
+            let added = add(BOB, &code).await;
+            let card = added.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text())).card;
+            let mine = cards.my_cards(Identity::user(BOB)).await.unwrap();
+            assert_eq!(mine.cards, Some(vec![card.clone()]));
             delete_account(&pool, BOB).await;
+            wait_closed(&pool, &card.id, &svc).await;
+        } else {
+            assert_eq!(add(BOB, "a code").await.unwrap_err().status, Status::Unavailable);
         }
         wait_marked(&pool, &gone, &svc).await;
     }
@@ -158,6 +196,46 @@ async fn giftcards_svc_boots_alone_with_gift_cards_switched_off_and_marks_a_dele
     pool.close().await;
     drop_database(&shared, &database).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Switches gift cards on and makes a card for whoever has the code.
+async fn card_with_a_code(pool: &sqlx::PgPool) -> String {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO giftcards.settings (name, value, updated_by) VALUES ('cards', '{\"enabled\": true}', 'test')",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let card = NewCard {
+        key: "test/1",
+        user_id: None,
+        origin: Origin::Issued,
+        currency: "PLN",
+        value: 5_000,
+        reason: None,
+        made_by: None,
+    };
+    let Making::Made { code: Some(code), .. } = make_card(&mut tx, &card).await.unwrap() else {
+        panic!("the card is new");
+    };
+    tx.commit().await.unwrap();
+    code.text()
+}
+
+async fn wait_closed(pool: &sqlx::PgPool, card: &str, svc: &SvcProcess) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    let closed = async || -> bool {
+        sqlx::query_scalar("SELECT closed_at IS NOT NULL AND balance = 0 FROM giftcards.cards WHERE id = $1")
+            .bind(card)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    while !closed().await {
+        assert!(Instant::now() < deadline, "not closed; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// Logs the deletion of an account, as accounts does.

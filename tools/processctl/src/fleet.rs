@@ -991,7 +991,9 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut subscriptions.env, "SHIPPING", 9023);
     peer(&mut subscriptions.env, "ACCOUNTS", 9003);
     let loyalty = service("loyalty-svc", 8114, Some(9031), vec![]);
-    let giftcards = service("giftcards-svc", 8115, Some(9032), vec![]);
+    let mut giftcards = service("giftcards-svc", 8115, Some(9032), vec![]);
+    // An optional stub: only adding a card by its code asks accounts-svc.
+    peer(&mut giftcards.env, "ACCOUNTS", 9003);
     let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
     peer(&mut erp.env, "STORE", 9022);
     peer(&mut erp.env, "SHIPPING", 9023);

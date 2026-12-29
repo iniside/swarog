@@ -112,6 +112,10 @@ impl giftcardsapi::Cards for NoCards {
         unreachable!("the store asks for no cards")
     }
 
+    async fn add_card(&self, _: Identity, _: String) -> Result<giftcardsapi::AddedCard, Error> {
+        unreachable!("the store adds no card")
+    }
+
     async fn card_history(
         &self,
         _: Identity,

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use giftcardsapi::{Cards, HistoryPage, MyCards};
+use giftcardsapi::{AddedCard, Cards, HistoryPage, MyCards};
 use lifecycle::{Context, ProcessWiring};
 use opsapi::{Error, Identity, Status};
 use storeapi::Storefront;
@@ -14,6 +14,10 @@ struct NoCards;
 impl Cards for NoCards {
     async fn my_cards(&self, _: Identity) -> Result<MyCards, Error> {
         Ok(MyCards { cards: Some(vec![]) })
+    }
+
+    async fn add_card(&self, _: Identity, _: String) -> Result<AddedCard, Error> {
+        unreachable!("the store adds no card")
     }
 
     async fn card_history(&self, _: Identity, _: String, _: String, _: i64) -> Result<HistoryPage, Error> {

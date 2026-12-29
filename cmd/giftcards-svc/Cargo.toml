@@ -15,12 +15,16 @@ edge = { workspace = true }
 lifecycle = { workspace = true }
 metrics = { workspace = true }
 giftcards = { workspace = true }
+remote = { workspace = true }
+accountsrpc = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
+accountsapi = { workspace = true }
+async-trait = { workspace = true }
 accountsevents = { workspace = true }
 asyncevents = { workspace = true }
 bus = { workspace = true }

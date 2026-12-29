@@ -68,6 +68,8 @@ companies = { workspace = true }
 payments = { workspace = true }
 subscriptions = { workspace = true }
 subscriptionsapi = { workspace = true }
+giftcards = { workspace = true }
+giftcardsapi = { workspace = true }
 loyalty = { workspace = true }
 loyaltyapi = { workspace = true }
 companiesapi = { workspace = true }

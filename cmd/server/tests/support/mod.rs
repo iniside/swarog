@@ -125,6 +125,8 @@ pub struct Monolith {
 
 impl Monolith {
     /// Boots it on a new database named after `tag`; `None` without a local Postgres.
+    // Each test compiles this file for itself, and one may only need `boot_with`.
+    #[allow(dead_code)]
     pub async fn boot(tag: &str) -> Option<Monolith> {
         Monolith::boot_with(tag, &[]).await
     }

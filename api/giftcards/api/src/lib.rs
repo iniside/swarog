@@ -12,6 +12,28 @@ pub const MAX_CURSOR_BYTES: usize = 256;
 pub const MAX_PAGE_LIMIT: i64 = 100;
 /// The page size of a paged read when `limit == 0`.
 pub const DEFAULT_PAGE_LIMIT: i64 = 50;
+/// Byte cap on a code as a person typed it; a longer text is `Status::Invalid` and no try.
+pub const MAX_CODE_BYTES: usize = 256;
+/// How many wrong codes an account may try in an hour, counted from the first of them.
+pub const WRONG_CODES_PER_HOUR: i32 = 10;
+/// How many cards with something left on them an account may have when it adds one more.
+pub const MAX_CARDS_PER_ACCOUNT: i64 = 100;
+
+// The stable markers a refusal of `Cards::add_card` starts with; a colon and a text for people follow.
+
+/// The code opens no card, whatever the reason: it never did, it was replaced or used, or its card is stopped. The status
+/// is `Status::Invalid`.
+pub const NO_SUCH_CODE: &str = "no_such_code";
+/// The caller tried `WRONG_CODES_PER_HOUR` wrong codes; until the hour is over no code is looked at, right or wrong. The
+/// status is `Status::Conflict`.
+pub const TOO_MANY_WRONG_CODES: &str = "too_many_wrong_codes";
+/// The caller has `MAX_CARDS_PER_ACCOUNT` cards with something left on them. The code stays good. The status is
+/// `Status::Conflict`.
+pub const TOO_MANY_CARDS: &str = "too_many_cards";
+/// The caller is a guest, or the account has no email address, as after its deletion. The status is `Status::Forbidden`.
+pub const GUEST_ACCOUNT: &str = "guest_account";
+/// The operator has gift cards switched off. The status is `Status::Conflict`.
+pub const SWITCHED_OFF: &str = "gift_cards_off";
 
 /// What can be done with a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +57,8 @@ pub struct Card {
     /// What people call the card by. It is not the code, and nothing can be opened or paid with it.
     pub number: String,
     pub currency: String,
+    /// The value the card was made with. A correction of the operator can bring `balance` above it.
+    pub value: i64,
     /// What is left to pay with now, without `held`. Never below zero.
     pub balance: i64,
     /// What orders that are not paid yet hold. It comes back when such an order is not paid after all.
@@ -49,6 +73,14 @@ pub struct Card {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MyCards {
     pub cards: Option<Vec<Card>>,
+}
+
+/// The answer of `Cards::add_card`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddedCard {
+    pub card: Card,
+    /// `false` when the caller had added this card before.
+    pub added: bool,
 }
 
 /// Why the balance of a card changed.
@@ -81,6 +113,9 @@ pub struct Movement {
     pub kind: MovementKind,
     /// In minor units of the card's currency; below zero when the balance went down.
     pub amount: i64,
+    /// The order of the shop it belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
 }
 
 /// One page of the history. `next_cursor` is opaque and empty on the last page.
@@ -101,6 +136,12 @@ pub trait Cards: Send + Sync {
     #[http(verb = "GET", path = "/giftcards/mine", auth = "user", success = 200)]
     #[retry_safe]
     async fn my_cards(&self, identity: Identity) -> Result<MyCards, Error>;
+
+    /// Gives the card that `code` opens to the caller, for good: after that the code opens it for nobody else, and for the
+    /// caller it is a repeated call. Case, spaces and dashes of the code do not matter. The refusals are the constants
+    /// above. A wrong code is counted at every call, so a lost answer is not asked for again by itself.
+    #[http(verb = "POST", path = "/giftcards/mine", auth = "user", success = 200)]
+    async fn add_card(&self, identity: Identity, code: String) -> Result<AddedCard, Error>;
 
     /// What came to one card of the caller and went from it, one page, newest first; empty while gift cards are switched
     /// off, and for an unknown card or one of somebody else. A read starts at an empty `cursor`; `limit == 0` means

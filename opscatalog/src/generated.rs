@@ -47,6 +47,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "friends.pending", verb: "POST", path: "/friends/requests/list", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "friends.remove", verb: "DELETE", path: "/friends/{id}", auth: "user", success: 204, path_args: &[("edge_id", "id")] },
     OpInfo { method: "friends.request", verb: "POST", path: "/friends/requests", auth: "user", success: 201, path_args: &[] },
+    OpInfo { method: "giftcards.addCard", verb: "POST", path: "/giftcards/mine", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "giftcards.cardHistory", verb: "POST", path: "/giftcards/{id}/history", auth: "user", success: 200, path_args: &[("card_id", "id")] },
     OpInfo { method: "giftcards.myCards", verb: "GET", path: "/giftcards/mine", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "groups.create", verb: "POST", path: "/groups", auth: "user", success: 201, path_args: &[] },

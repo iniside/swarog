@@ -136,6 +136,11 @@ fn store_reaches_its_optional_peers_without_waiting_for_them() {
             assert_eq!(store.env.get(address), Some(&format!("127.0.0.1:{port}")), "{flavor:?}");
         }
         assert!(store.dependencies.is_empty(), "{flavor:?}");
+        let giftcards = fleet.service("giftcards-svc").unwrap();
+        let accounts = fleet.service("accounts-svc").unwrap().edge_port.unwrap();
+        let address = giftcards.env.get("ACCOUNTS_EDGE_ADDR");
+        assert_eq!(address, Some(&format!("127.0.0.1:{accounts}")), "{flavor:?}");
+        assert!(giftcards.dependencies.is_empty(), "{flavor:?}");
     }
 }
 

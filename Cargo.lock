@@ -1477,6 +1477,8 @@ dependencies = [
  "friends",
  "friendsapi",
  "gateway",
+ "giftcards",
+ "giftcardsapi",
  "groups",
  "groupsapi",
  "inventory",
@@ -2628,6 +2630,7 @@ dependencies = [
 name = "giftcards"
 version = "0.1.0"
 dependencies = [
+ "accountsapi",
  "accountsevents",
  "anyhow",
  "async-trait",
@@ -2637,18 +2640,25 @@ dependencies = [
  "giftcardsrpc",
  "lifecycle",
  "opsapi",
+ "rand 0.8.6",
+ "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "testdb",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
 name = "giftcards-svc"
 version = "0.1.0"
 dependencies = [
+ "accountsapi",
  "accountsevents",
+ "accountsrpc",
  "anyhow",
  "app",
+ "async-trait",
  "asyncevents",
  "bus",
  "edge",
@@ -2658,6 +2668,7 @@ dependencies = [
  "lifecycle",
  "metrics",
  "opsapi",
+ "remote",
  "reqwest",
  "sqlx",
  "testdb",

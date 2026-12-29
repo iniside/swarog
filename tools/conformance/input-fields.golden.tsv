@@ -199,6 +199,7 @@ friends.list	cursor	external
 friends.pending	cursor	external
 friends.remove	edge_id	external
 friends.request	target_handle	external
+giftcards.addCard	code	external
 giftcards.cardHistory	card_id	external
 giftcards.cardHistory	cursor	external
 groups.create	join_policy	external

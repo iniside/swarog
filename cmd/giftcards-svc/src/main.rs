@@ -2,10 +2,18 @@ use std::sync::{Arc, Mutex};
 
 use lifecycle::ProcessWiring;
 
+fn env_addr(env_key: &str, default: &str) -> String {
+    std::env::var(env_key)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().init();
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
-    let mods = giftcards_svc::modules(&ProcessWiring::new());
+    let wiring = ProcessWiring::new().with_peer("accounts", env_addr("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"));
+    let mods = giftcards_svc::modules(&wiring);
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }
