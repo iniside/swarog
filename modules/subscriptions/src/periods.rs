@@ -36,7 +36,6 @@ const DAY: f64 = 24.0 * HOUR;
 const OUT_OF_STOCK: &str = "out_of_stock";
 const NOT_CHARGEABLE: &str = "not_chargeable";
 const CHARGE_DECLINED: &str = "charge_declined";
-const CUSTOMER_NEEDED: &str = "customer_needed";
 
 /// The words `subscriptions.keep_order` gives an order up with.
 const STOPPED: &str = "stopped";
@@ -52,10 +51,12 @@ const TELL_SQL: &str =
 const BEGIN_SQL: &str = "SELECT subscriptions.begin_charging($1, $2, $3::timestamptz, $4)";
 const MAY_CHARGE_SQL: &str = "SELECT subscriptions.may_be_charged($1, $2, $3::timestamptz)";
 const WAIT_SQL: &str =
-    "SELECT subscriptions.wait_for_order($1, $2, $3::timestamptz, make_interval(secs => $4), $5, $6)";
+    "SELECT subscriptions.wait_for_order($1, $2, $3::timestamptz, make_interval(secs => $4), NULL, $5)";
+const WAIT_FOR_CUSTOMER_SQL: &str =
+    "SELECT subscriptions.wait_for_customer($1, $2, $3::timestamptz, make_interval(secs => $4))";
 const KEEP_ORDER_SQL: &str = "SELECT subscriptions.keep_order($1, $2, $3::timestamptz, $4, $5, $6, $7)::text";
 const END_SQL: &str =
-    "SELECT subscriptions.end_attempt($1, $2, $3::timestamptz, $4, $5, make_interval(secs => $6), $7, $8)";
+    "SELECT subscriptions.end_try($1, $2, $3::timestamptz, $4, $5, make_interval(secs => $6), $7, $8)";
 
 /// `payments` told a period of a schedule of ours.
 pub(crate) async fn on_period_due(conn: &mut PgConnection, due: &paymentsevents::PeriodDue) -> Result<(), bus::Error> {
@@ -143,7 +144,7 @@ impl Turn {
 struct Ending {
     outcome: String,
     obstacle: Option<&'static str>,
-    /// In how many seconds the period is due again; without it only a change of the person makes it due.
+    /// In how many seconds the period is due again. `None` after a failed try: how many there were decides (`end_try`).
     after: Option<f64>,
     tell_anew: bool,
 }
@@ -239,15 +240,26 @@ impl Service {
             .map_err(internal)
     }
 
-    /// `store` waits for the charge if it `stands`, or for the customer.
-    async fn wait_for_order(&self, turn: &Turn, after: f64, obstacle: Option<&str>, stands: bool) -> Result<(), Error> {
+    /// `store` waits for the charge if it `stands`, or for a checkout of the customer.
+    async fn wait_for_order(&self, turn: &Turn, after: f64, stands: bool) -> Result<(), Error> {
         sqlx::query(WAIT_SQL)
             .bind(&turn.subscription_id)
             .bind(turn.number)
             .bind(&turn.lease)
             .bind(after)
-            .bind(obstacle)
             .bind(stands)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(internal)
+    }
+
+    async fn wait_for_customer(&self, turn: &Turn) -> Result<(), Error> {
+        sqlx::query(WAIT_FOR_CUSTOMER_SQL)
+            .bind(&turn.subscription_id)
+            .bind(turn.number)
+            .bind(&turn.lease)
+            .bind(10.0 * MINUTE)
             .execute(&self.pool)
             .await
             .map(|_| ())
@@ -431,13 +443,9 @@ impl Service {
         };
         let ending = match answer("store", CHARGE_TIMEOUT, asked).await? {
             RecurringCharge::Paid => return self.end_attempt(&turn, Ending::again("paid", 0.0)).await,
-            RecurringCharge::Charging => return self.wait_for_order(&turn, order.ask_in(), None, true).await,
-            RecurringCharge::CheckoutOpen => return self.wait_for_order(&turn, order.ask_in(), None, false).await,
-            RecurringCharge::ByHand => {
-                return self
-                    .wait_for_order(&turn, 10.0 * MINUTE, Some(CUSTOMER_NEEDED), false)
-                    .await
-            }
+            RecurringCharge::Charging => return self.wait_for_order(&turn, order.ask_in(), true).await,
+            RecurringCharge::CheckoutOpen => return self.wait_for_order(&turn, order.ask_in(), false).await,
+            RecurringCharge::ByHand => return self.wait_for_customer(&turn).await,
             RecurringCharge::GivenUp { declined: Some(reason) } => Ending::declined(reason),
             RecurringCharge::GivenUp { declined: None } => Ending::again("unpaid", HOUR),
             RecurringCharge::Refused(ChargeRefusal::NoSuchMethod | ChargeRefusal::MethodExpired) => {

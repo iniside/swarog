@@ -12,14 +12,17 @@
 //!   the period is chargeable as it was read and the card is still the one that was checked.
 //! - `charging` ends in `paid`, or the period is `open` again with the next attempt, once `store` says that no charge or
 //!   checkout can pay the order of the last one any more. When the subscription is no longer active the period is closed instead.
-//! - `outcome` of an order is `paid` or why it was not: `declined_` and the reason of the bank, an obstacle, `stopped`,
-//!   `told_anew`, `unpaid`.
+//! - `outcome` of an order is `paid` or why it was not: `declined_` and the reason of the bank, `unpaid_by_hand`, an
+//!   obstacle, `stopped`, `told_anew`, `unpaid`.
+//! - The first two are failed tries (`failed_tries`), and leave the obstacle `charge_declined`. The next try is 3 days after
+//!   the first one and 4 after the second, or as soon as the person takes another card. The third one of a period pauses the
+//!   subscription for `charge_failed` and closes the period, whichever cards were tried.
 //! - `obstacle_since` stays through the tries that end with the same obstacle, so it tells how long that has been in the way.
 //! - A delivery that was late, and the next one, are at least half a rhythm apart: a nearer day is passed over and told
-//!   (`keep_apart`). One the person chose nearer stays.
-//! - With the obstacle `customer_needed` the order waits to be paid by hand. One that runs out is a failed try, as a declined
-//!   charge is; to do: it ends as `unpaid`, which does not say so, and another order is tried after an hour.
-//! - After a declined charge `next_at` is `infinity`: nothing is tried until the person changes something.
+//!   (`keep_apart`). A day the person moved it to is measured from the planned day of the late one, so it stays after a
+//!   delivery in time, and can be passed over after one that came late.
+//! - With the obstacle `customer_needed` the order waits to be paid by hand, and the period is `charging`. No other try has it:
+//!   `end_try` tells by it an order that ran out so from one that was never charged.
 //! - A worker takes a period by `leased_until` and names that moment in all it writes, so one whose lease was taken over writes
 //!   nothing. It sets `next_at` only while that is still the end of its lease: a change of the person makes the period due
 //!   meanwhile.
@@ -27,6 +30,9 @@
 //!   the kind `coming` holds while its period is `open`, its `telling` is the last one and `told_at` is there. It makes the
 //!   period chargeable only when it was handed over (`mail_handed_over`). `skipped` tells of a day that is passed over: of a
 //!   period that came due while an earlier one was open, or of one too near after the period it names.
+//! - Of a try the `telling` is its attempt. `charge_failed` names the `next_try` and holds while the period is `open` with the
+//!   next attempt. `customer_needed` names the order to be paid and holds while the period is `charging` with that attempt and
+//!   that obstacle. `paused` after the third try holds while the subscription is paused for its `reason`.
 
 use lifecycle::Ddl;
 
@@ -342,15 +348,43 @@ CREATE OR REPLACE FUNCTION subscriptions.wait_for_order(
 	SELECT subscriptions.put_off_period(p_id, p_number, p_lease, p_after, p_obstacle, NULL)
 $$;
 
+-- Ends a turn after which store waits for the customer to pay by hand, who is told once.
+CREATE OR REPLACE FUNCTION subscriptions.wait_for_customer(
+	p_id text, p_number bigint, p_lease timestamptz, p_after interval
+) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+	PERFORM subscriptions.lock_user(user_id) FROM subscriptions.subscriptions WHERE id = p_id;
+	INSERT INTO subscriptions.mails (subscription_id, kind, period, telling, facts)
+	SELECT p_id, 'customer_needed', p_number, p.attempt, jsonb_build_object('day', p.day, 'order_id', o.order_id,
+		'total', o.total, 'currency', o.currency)
+	  FROM subscriptions.periods p
+	  JOIN subscriptions.orders o ON (o.subscription_id, o.number, o.attempt) = (p.subscription_id, p.number, p.attempt)
+	  JOIN subscriptions.subscriptions s ON s.id = p.subscription_id
+	 WHERE (p.subscription_id, p.number) = (p_id, p_number) AND p.leased_until = p_lease AND p.state = 'charging'
+	   AND s.state = 'active'
+	ON CONFLICT ON CONSTRAINT mails_once_key DO NOTHING;
+	PERFORM subscriptions.wait_for_order(p_id, p_number, p_lease, p_after, 'customer_needed', false);
+END
+$$;
+
+-- How many tries of the period the bank declined or the customer left unpaid.
+CREATE OR REPLACE FUNCTION subscriptions.failed_tries(p_id text, p_number bigint) RETURNS bigint LANGUAGE sql STABLE AS $$
+	SELECT count(*) FROM subscriptions.orders
+	 WHERE (subscription_id, number) = (p_id, p_number) AND (outcome LIKE 'declined_%' OR outcome = 'unpaid_by_hand')
+$$;
+
 -- The attempt is over: paid, or its order is there no more and cannot be paid. A period that is open again is due after
--- p_after, never without it; p_tell_anew has it told and wait for its mail first.
-CREATE OR REPLACE FUNCTION subscriptions.end_attempt(
+-- p_after, or after a failed try when the next one is; p_tell_anew has it told and wait for its mail first.
+CREATE OR REPLACE FUNCTION subscriptions.end_try(
 	p_id text, p_number bigint, p_lease timestamptz, p_outcome text, p_obstacle text, p_after interval, p_tell_anew boolean,
 	p_days_ahead integer
 ) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
-	s subscriptions.subscriptions;
-	p subscriptions.periods;
+	s        subscriptions.subscriptions;
+	p        subscriptions.periods;
+	o        subscriptions.orders;
+	v_failed boolean;
+	v_pause  boolean := false;
 BEGIN
 	PERFORM subscriptions.lock_user(user_id) FROM subscriptions.subscriptions WHERE id = p_id;
 	SELECT * INTO s FROM subscriptions.subscriptions WHERE id = p_id FOR UPDATE;
@@ -359,8 +393,13 @@ BEGIN
 	IF NOT FOUND THEN
 		RETURN;
 	END IF;
+	IF p_outcome = 'unpaid' AND p.obstacle = 'customer_needed' THEN
+		p_outcome := 'unpaid_by_hand';
+		p_obstacle := 'charge_declined';
+	END IF;
+	v_failed := p_outcome LIKE 'declined_%' OR p_outcome = 'unpaid_by_hand';
 	UPDATE subscriptions.orders SET outcome = p_outcome, ended_at = now()
-	 WHERE (subscription_id, number, attempt) = (p_id, p_number, p.attempt);
+	 WHERE (subscription_id, number, attempt) = (p_id, p_number, p.attempt) RETURNING * INTO o;
 	p.leased_until := NULL;
 	p.last_error := NULL;
 	p.obstacle_since := CASE WHEN p_outcome <> 'paid' AND p_obstacle IS NOT NULL THEN
@@ -378,10 +417,20 @@ BEGIN
 		p.state_reason := s.state_reason;
 		p.closed_at := now();
 		UPDATE subscriptions.subscriptions SET next_delivery = p.day, skip_period = NULL, version = version + 1 WHERE id = p_id;
+	ELSIF v_failed AND subscriptions.failed_tries(p_id, p_number) >= 3 THEN
+		p.state := 'open';
+		v_pause := true;
 	ELSE
 		p.state := 'open';
 		p.attempt := p.attempt + 1;
-		p.next_at := coalesce(now() + p_after, 'infinity');
+		p.next_at := now() + CASE WHEN NOT v_failed THEN p_after
+		                          WHEN subscriptions.failed_tries(p_id, p_number) = 1 THEN interval '3 days'
+		                          ELSE interval '4 days' END;
+		IF v_failed THEN
+			INSERT INTO subscriptions.mails (subscription_id, kind, period, telling, facts)
+			VALUES (p_id, 'charge_failed', p_number, o.attempt, jsonb_build_object('day', p.day, 'total', o.total,
+				'currency', o.currency, 'outcome', p_outcome, 'next_try', subscriptions.shown_moment(p.next_at)));
+		END IF;
 		IF p_tell_anew THEN
 			p.told_at := NULL;
 			p.charge_from := NULL;
@@ -392,16 +441,23 @@ BEGIN
 	       told_at = p.told_at, charge_from = p.charge_from, obstacle = p.obstacle, obstacle_since = p.obstacle_since,
 	       last_error = p.last_error, leased_until = p.leased_until
 	 WHERE (subscription_id, number) = (p_id, p_number);
+	IF v_pause THEN
+		PERFORM subscriptions.stop_subscription(p_id, 'paused', 'charge_failed');
+		INSERT INTO subscriptions.mails (subscription_id, kind, period, telling, facts)
+		VALUES (p_id, 'paused', p_number, o.attempt, jsonb_build_object('day', p.day, 'reason', 'charge_failed',
+			'outcome', p_outcome));
+	END IF;
 END
 $$;
 "#;
 
+pub(crate) fn with_orders(ddl: Ddl) -> Ddl {
+    ddl.sql(TABLES_DDL).index(
+        "subscriptions.mails_due_idx",
+        "CREATE INDEX mails_due_idx ON subscriptions.mails (next_at) WHERE sent_at IS NULL AND dropped_at IS NULL",
+    )
+}
+
 pub(crate) fn with_periods(ddl: Ddl) -> Ddl {
-    ddl.sql(TABLES_DDL)
-        .index(
-            "subscriptions.mails_due_idx",
-            "CREATE INDEX mails_due_idx ON subscriptions.mails (next_at) WHERE sent_at IS NULL AND dropped_at IS NULL",
-        )
-        .sql(OPENING_DDL)
-        .sql(WORKING_DDL)
+    ddl.sql(OPENING_DDL).sql(WORKING_DDL)
 }

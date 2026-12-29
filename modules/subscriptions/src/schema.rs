@@ -53,5 +53,6 @@ $$;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     let ddl = Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL);
-    periods_schema::with_periods(keeping_schema::with_keeping(subscriptions_schema::with_tables(ddl)))
+    let tables = periods_schema::with_orders(subscriptions_schema::with_tables(ddl));
+    periods_schema::with_periods(keeping_schema::with_keeping(tables))
 }

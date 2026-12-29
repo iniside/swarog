@@ -3,7 +3,7 @@ use std::time::Duration;
 use opsapi::Identity;
 use paymentsevents::PeriodDue;
 use shippingapi::BookAddressAnswer;
-use storeapi::{ChargeDecline, ChargeRefusal, RecurringCharge, RecurringPriceAnswer, RecurringRefusal};
+use storeapi::{ChargeRefusal, RecurringCharge, RecurringPriceAnswer, RecurringRefusal};
 use subscriptionsapi::*;
 
 use super::on_period_due;
@@ -11,6 +11,9 @@ use crate::fake_orders::Trouble;
 use crate::fake_person::price;
 use crate::starting::tests::{Shop, ANN};
 use crate::tests::on_own_database;
+
+#[path = "periods_failing_tests.rs"]
+mod failing;
 
 const TODAY: &str = "(now() AT TIME ZONE 'Europe/Warsaw')::date";
 
@@ -471,70 +474,6 @@ async fn a_pause_during_the_charging_stops_what_was_not_asked_for() {
 }
 
 #[tokio::test]
-async fn a_declined_charge_is_not_tried_again_until_the_person_changes_the_card() {
-    on_own_database(async |pool| {
-        let shop = Shop::new(pool, true).await;
-        shop.told_period().await;
-        shop.charge_day().await;
-        shop.charges_become(RecurringCharge::Charging);
-        shop.work().await;
-        shop.charges_become(RecurringCharge::GivenUp {
-            declined: Some(ChargeDecline::NoFunds),
-        });
-        *shop.orders.closing.lock().unwrap() = 1;
-        shop.time_passes().await;
-        shop.work().await;
-        assert_eq!(
-            shop.periods().await,
-            "1 paid 1 t, 2 charging 1 f",
-            "the order can still be paid"
-        );
-        shop.charges_become(RecurringCharge::Paid);
-        for _ in 0..3 {
-            shop.time_passes().await;
-            shop.work().await;
-        }
-        assert_eq!(shop.periods().await, "1 paid 1 t, 2 open 2 f");
-        assert_eq!(shop.orders(), ["3300 cancelled charged"]);
-
-        // The next one that comes due meanwhile is passed over and told.
-        shop.run(format!(
-            "UPDATE subscriptions.subscriptions SET next_delivery = {TODAY} + 3"
-        ))
-        .await;
-        shop.strike().await;
-        assert_eq!(shop.periods().await, "1 paid 1 t, 2 open 2 f, 3 skipped 1 t");
-        let told = "(SELECT count(*) FROM subscriptions.mails WHERE (kind, period) = ('skipped', 3))";
-        assert_eq!(shop.read(told).await, "1");
-
-        shop.payments
-            .method
-            .lock()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .id = "new".into();
-        let seen = shop.list().await.remove(0);
-        assert_eq!((seen.obstacle.as_deref(), seen.skipped), (Some("charge_declined"), 1));
-        let card = SubscriptionChange {
-            method_id: Some("new".into()),
-            ..Default::default()
-        };
-        shop.change(&seen, card).await.unwrap();
-        shop.work().await;
-        assert_eq!(shop.orders(), ["3300 cancelled charged", "3300 paid charged"]);
-        assert_eq!(shop.orders.made.lock().unwrap()[1].charged.as_deref(), Some("new"));
-        let kept =
-            "(SELECT string_agg(concat_ws(' ', attempt, outcome), ', ' ORDER BY attempt) FROM subscriptions.orders)";
-        assert_eq!(shop.read(kept).await, "1 declined_no_funds, 2 paid");
-        assert_eq!(shop.list().await[0].obstacle, None);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn months_are_counted_from_the_wished_day_also_after_a_day_that_was_put_off() {
     on_own_database(async |pool| {
         let shop = Shop::new(pool, true).await;
@@ -765,6 +704,17 @@ async fn the_delivery_after_a_late_one_is_not_a_few_days_away_unless_the_person_
         shop.work().await;
         assert_eq!(shop.periods().await, "1 paid 1 t, 2 paid 1 t");
         assert_eq!(shop.read(apart).await, "f 1 2", "chosen");
+
+        // The same day after a delivery that was paid a week late.
+        shop.run(format!(
+            "UPDATE subscriptions.periods SET state = 'open', closed_at = NULL, day = {TODAY} - 7 WHERE number = 2"
+        ))
+        .await;
+        shop.run("DELETE FROM subscriptions.orders").await;
+        shop.orders.made.lock().unwrap().clear();
+        shop.time_passes().await;
+        shop.work().await;
+        assert_eq!(shop.read(apart).await, "t 2 3", "chosen, and too near after the late one");
     })
     .await;
 }

@@ -131,7 +131,12 @@ CREATE OR REPLACE FUNCTION subscriptions.kept_subscription(
 		'state_since', subscriptions.shown_moment(s.state_since), 'state_reason', s.state_reason,
 		'take_up_until', subscriptions.shown_moment(subscriptions.take_up_until(s, p_take_up)),
 		'open', (SELECT jsonb_build_object('number', p.number, 'day', p.day, 'skipped', p.state = 'skipped',
-				'charging', p.state NOT IN ('open', 'skipped'), 'told', p.charge_from IS NOT NULL)
+				'charging', p.state NOT IN ('open', 'skipped'), 'told', p.charge_from IS NOT NULL,
+				'next_try', CASE WHEN (p.state, p.obstacle) = ('open', 'charge_declined')
+				                 THEN subscriptions.shown_moment(p.next_at) END,
+				'order_to_pay', (SELECT o.order_id FROM subscriptions.orders o
+				                  WHERE (o.subscription_id, o.number, o.attempt) = (p.subscription_id, p.number, p.attempt)
+				                    AND (p.state, p.obstacle) = ('charging', 'customer_needed')))
 			FROM subscriptions.periods p WHERE p.subscription_id = s.id AND p.closed_at IS NULL),
 		'next_number', n.number, 'next_skipped', s.skip_period IS NOT DISTINCT FROM n.number,
 		'obstacle', coalesce(s.obstacle, (SELECT p.obstacle FROM subscriptions.periods p

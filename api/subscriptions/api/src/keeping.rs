@@ -46,6 +46,14 @@ pub struct OpenDelivery {
     pub charging: bool,
     /// The person was told its day and total as they are now. Nothing is charged before.
     pub told: bool,
+    /// After a failed try, the obstacle `charge_declined`: when the next one is, as `2027-01-31T10:00:00Z`. Another payment
+    /// method is tried at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_try: Option<String>,
+    /// With the obstacle `customer_needed`: the order in `store` the person has to pay as any other, until its
+    /// `payable_until`. Unpaid it counts as a failed try.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_to_pay: Option<String>,
 }
 
 /// The day the next delivery would have in another rhythm.
@@ -65,7 +73,8 @@ pub struct KeptSubscription {
     /// When it was started and when its state began, as `2027-01-31T10:00:00Z`.
     pub created_at: String,
     pub state_since: String,
-    /// Why it has its state: `customer` when the person chose it. A reader shows a word it does not know as no reason.
+    /// Why it has its state: `customer` when the person chose it, `charge_failed` when it was paused after three failed tries
+    /// to charge a delivery. A reader shows a word it does not know as no reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_reason: Option<String>,
     /// Until when an ended one can be taken up again; absent when it cannot be.

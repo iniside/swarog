@@ -101,8 +101,17 @@ A call whose answer was lost, a stop of the process or a second worker end in th
 the attempt, and a new attempt begins only after `store` said that nothing can pay the order of the last one any more.
 
 What is in the way of an order is the `obstacle` of the period, which is looked at again after a day: `method_unusable`,
-`no_address`, `no_delivery`, `email_not_verified`, `not_offered`, `total_too_small`, `out_of_stock`, `not_chargeable`. After
-`charge_declined` nothing is tried until the person changes something. With `customer_needed` the order waits to be paid by hand.
+`no_address`, `no_delivery`, `email_not_verified`, `not_offered`, `total_too_small`, `out_of_stock`, `not_chargeable`.
+
+When the charge fails:
+
+- **Declined** (`charge_declined`): the order is given up and another one is tried 3 days later, and 4 days after that. Taking
+  another card tries at once. After the third failed try of a period, whichever cards were used, the subscription is paused with
+  the reason `charge_failed`, and the person resumes it. `open.next_try` tells when the next try is.
+- **The customer is needed** (`customer_needed`): the order stays open for three days to be paid as any other, and
+  `open.order_to_pay` names it. Paid there the period is done, unpaid it is a failed try. Meanwhile the delivery is on its way
+  and nothing but a pause or an end is taken; those give the order up, unless it is paid first.
+- Each is told by a row in `mails`: `charge_failed`, `customer_needed`, `paused`.
 
 ## Other modules
 
