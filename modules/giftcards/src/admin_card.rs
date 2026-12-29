@@ -57,7 +57,7 @@ pub(super) fn kind() -> EntityKindDecl {
     }
 }
 
-pub(super) fn contributions() -> [ContributionDecl; 5] {
+pub(super) fn contributions() -> [ContributionDecl; 6] {
     let tab = |id: &str, order: i32, title: &str| {
         let point = Point::EntityTab {
             kind: KIND.to_owned(),
@@ -72,6 +72,7 @@ pub(super) fn contributions() -> [ContributionDecl; 5] {
         contribution(HEADER, Point::EntityHeader(KIND.to_owned()), 0, "Gift card"),
         tab(STATE, 0, "State"),
         tab(FACTS, 10, "About the card"),
+        tab(sale::SALE, 15, "The sale"),
         tab(LEDGER, 20, "What came and went"),
         tab(CHANGES, 30, "Blocked and unblocked"),
     ]
@@ -125,7 +126,7 @@ pub(super) fn actions() -> [ActionDecl; 3] {
     ]
 }
 
-fn plain_row(cells: Vec<Cell>) -> Row {
+pub(super) fn plain_row(cells: Vec<Cell>) -> Row {
     Row {
         entity: None,
         cells,
@@ -135,7 +136,7 @@ fn plain_row(cells: Vec<Cell>) -> Row {
     }
 }
 
-fn table(columns: Vec<Column>, rows: Vec<Row>, page: PageInfo, noun: Noun) -> PanelBody {
+pub(super) fn table(columns: Vec<Column>, rows: Vec<Row>, page: PageInfo, noun: Noun) -> PanelBody {
     PanelBody::new(Primitive::DataTable(DataTable {
         columns,
         rows,
@@ -149,14 +150,14 @@ fn table(columns: Vec<Column>, rows: Vec<Row>, page: PageInfo, noun: Noun) -> Pa
     }))
 }
 
-fn wide(key: &str, label: &str) -> Column {
+pub(super) fn wide(key: &str, label: &str) -> Column {
     Column {
         wrap: true,
         ..column(key, label, CellKind::Text)
     }
 }
 
-fn or_dash(kind: CellKind, value: Option<String>) -> Cell {
+pub(super) fn or_dash(kind: CellKind, value: Option<String>) -> Cell {
     value.map_or_else(|| text(CellKind::Muted, "—"), |v| text(kind, v))
 }
 
@@ -167,7 +168,7 @@ fn movement_words(kind: &str) -> &str {
         "released" => "not used by the order",
         "returned" => "refunded",
         "correction" => "correction",
-        "removed" => "removed, the card is closed",
+        "removed" => "removed, the card is closed or taken back",
         other => other,
     }
 }
@@ -209,6 +210,7 @@ impl GiftcardsAdmin {
             HEADER => self.header(req).await,
             STATE => self.state(req).await,
             FACTS => self.facts(req).await,
+            sale::SALE => self.sale(&self.shown(req).await?.id).await,
             LEDGER => self.ledger(req).await,
             CHANGES => self.changes(req).await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),

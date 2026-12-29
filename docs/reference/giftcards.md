@@ -11,17 +11,18 @@ are switched on. They are off at the start; an operator switches them on and giv
 
 | Call, signed in | What it answers | Wire method |
 |---|---|---|
-| `GET /giftcards/mine` | `cards`: the caller's cards with what is left on each, `null` while gift cards are switched off | `giftcards.myCards` |
+| `GET /giftcards/mine` | `cards`: the caller's cards with what is left on each, `null` while gift cards are switched off; `money_on_cards`: whether any has money on it or held by an order, also while switched off, so that the page can warn before the account is deleted (left out by an older process) | `giftcards.myCards` |
 | `POST /giftcards/mine`, with `code` | The card the code gave to the caller, and whether it was new to them | `giftcards.addCard` |
 | `POST /giftcards/{id}/history`, with `cursor` and `limit` | A page of what came to a card and went from it, newest first; empty while switched off, and for a card that is not the caller's | `giftcards.cardHistory` |
 | `GET /giftcards/selling`, without signing in too | `offer`: the amounts, the limits of a free one and the days, `null` while nothing is sold | `giftcards.selling` |
 | `POST /giftcards/purchases`, with `idempotency_key` and `purchase` | The purchase, with the `url` to pay at | `giftcards.buyCard` |
 | `GET /giftcards/purchases/{id}` | `purchase`: how it stands, by the provider while it is unpaid; `null` for one that is not the caller's | `giftcards.purchase` |
+| `POST /giftcards/purchases/{id}/send`, with `recipient_email` and `sends_left` | `purchase` after a new code was mailed (**Sending again**) | `giftcards.sendAgain` |
 | `POST /giftcards/purchases/list`, with `cursor` and `limit` | The caller's purchases, newest first, without those never paid | `giftcards.myPurchases` |
 
 The fields and the words refusals start with are described in `api/giftcards/api/src/lib.rs` and `sales.rs`; amounts are in minor units of the card's
 currency. An error, a 404 of an older process included, is no answer and never "switched off" or "no cards"; a page then leaves the
-cards out. The dev role `dev-storefront` holds all three, which the shop's checkout and the account's page `#/account/gift-cards` ask.
+cards out. The dev role `dev-storefront` holds the first three, which the shop's checkout and the account's page `#/account/gift-cards` ask.
 
 ## Codes
 
@@ -51,10 +52,31 @@ today to a year ahead (`modules/giftcards/src/selling.rs`, `sending.rs`; the tab
   name has at most 60 characters: letters of any language, spaces, hyphens, apostrophes and the full stops of initials. The message has no
   link and no web or email address, by the rule for reviews (`shared/text-links`). It stands last in the mail, after the code and how
   to use it, with a heading, `> ` before each line and a line that says it ends.
-- The buyer sees a purchase as unpaid, waiting, sent or added, never the code or what is left on the card.
+- **Sending again.** While nobody has added a sent card, the buyer has it mailed again, also to a corrected address, three times
+  (`sends_left` of the purchase). Each mail has a new code and the old one opens nothing. The caller names the `sends_left` it read, so a repeat after
+  a lost answer sends nothing more. It is done in one transaction with the mail's request or refused: `not_sent_yet`, `card_added`, `card_stopped`,
+  `no_sends_left`, `sent_meanwhile`.
+- The buyer sees a purchase as unpaid, waiting, sent, added or taken back, never the code or what is left on the card.
 - **A deleted buyer.** The recipients are forgotten. A card that was sent works on. One that was paid and not sent is `stranded`, also when the
-  payment comes after the deletion: it is never sent, the log has an error with the purchase's id, the panel Selling counts them, and the
-  money has to go back. Nothing gives it back by itself yet.
+  payment comes after the deletion: it is never sent, and the job takes the sale back (below).
+
+### Taking a sale back
+
+`modules/giftcards/src/returning.rs`, with the tables and functions in `returns_schema.rs`.
+
+- **By the operator**, with a reason, on the page of the card (**The sale**, `admin_sale.rs`), before the code is sent or after it, also when
+  somebody added the card. Not once an order holds or used money of it, even if that came back, nor after a correction of its balance. **By itself** for a
+  `stranded` purchase.
+- One transaction blocks the card, takes its value off in the ledger and writes the return down (`sale_returns`). Then the job asks
+  `payments.refundCharge` under a key of the attempt until it lands, so a lost answer gives nothing back twice. An event of `payments` only makes
+  the job ask at once: what `payments` answers is what holds, also when a refund fails after it was made.
+- **Money that went back another way** is not given back again: `payments` says how little is left. While a dispute is open the return waits; after a
+  lost one, or a whole refund at the provider, it is done; after a part went back only the rest is given. The return keeps the price that is owed and
+  is made only while all of it is back: when a part comes again (a refund fails, a dispute is won), the job asks for that part under the next key.
+- **A refund that failed** is shown in the panel **Money to give back** of the page Gift cards, where the operator tries it again under a new key.
+- **A dispute** of a sale's payment, and a refund somebody made at the provider, block the card (`payments.charge_reversed`, kept in `sale_reversals`), each time
+  one takes the money. A hold that stands is still spent. The page of the card shows the dispute and what orders used, the shop's loss when it is lost.
+  After a won one the operator unblocks the card.
 
 ## The admin
 
@@ -99,12 +121,12 @@ The fleets of `tools/processctl` run `giftcards-svc` with HTTP on 8115 and its e
 `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`). For store-svc it is an optional peer: without it the process stays ready
 and sells. giftcards-svc dials accounts-svc at
 `ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`), an optional peer too: without it only adding a card, buying one and issuing one to an account are refused. payments-svc at
-`PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) is one as well: without it no card is bought. `GIFTCARDS_SHOP_BASE_URL` is the shop's public address for the link in the mails; a
+`PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) is one as well: without it no card is bought, and the money of a sale taken back waits. `GIFTCARDS_SHOP_BASE_URL` is the shop's public address for the link in the mails; a
 value that is no http or https address fails the start.
 
 ## Data
 
 Schema `giftcards` (`modules/giftcards/src/schema.rs`): `settings` (a JSON value per name; `cards` holds `enabled`, `selling` what is sold), `purchases`, `cards` (made once
-per key, with the balance), `movements` (the ledger, only added to; its lines always add up to the balance), `operator_changes` (who blocked or unblocked a card, and why),
+per key, with the balance), `movements` (the ledger, only added to; its lines always add up to the balance), `sale_returns`, `sale_reversals` (sales taken back and money that went back by itself), `operator_changes` (who blocked or unblocked a card, or took its sale back, and why),
 `wrong_codes` and `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes that lock and
 checks the mark first. `giftcards.add_movement` changes a balance and its ledger together, and a balance below zero is an error.

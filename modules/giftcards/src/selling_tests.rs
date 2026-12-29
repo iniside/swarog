@@ -265,7 +265,7 @@ async fn a_purchase_paid_after_its_page_was_closed_still_gets_its_card() {
         shop.paid(&ids[0]).await;
         assert_eq!(shop.one(ANN, &ids[0]).await.unwrap().state, PurchaseState::Waiting);
         shop.due(&ids[0]).await;
-        shop.svc.send_due(&shop.bus).await.unwrap();
+        shop.svc.send_due().await.unwrap();
         assert_eq!(mails(&pool).await.len(), 1);
     })
     .await;
@@ -277,7 +277,7 @@ async fn a_deleted_buyer_leaves_no_recipient_and_a_sent_card_works_on() {
         let shop = shop(&pool).await;
         let sent = shop.bought(ANN, 1, 0).await;
         shop.due(&sent).await;
-        shop.svc.send_due(&shop.bus).await.unwrap();
+        shop.svc.send_due().await.unwrap();
         let waiting = shop.bought(ANN, 2, 3).await;
         let unpaid = shop.buy(ANN, 3, &for_eva(&pool, 0).await).await.unwrap().id;
         let bobs = shop.bought(BOB, 1, 3).await;
@@ -289,7 +289,7 @@ async fn a_deleted_buyer_leaves_no_recipient_and_a_sent_card_works_on() {
         for id in [&waiting, &unpaid] {
             shop.due(id).await;
         }
-        shop.svc.send_due(&shop.bus).await.unwrap();
+        shop.svc.send_due().await.unwrap();
         let after = mails(&pool).await;
         assert_eq!(after.len(), 1);
         type Kept = (String, bool);

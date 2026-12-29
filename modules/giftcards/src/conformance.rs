@@ -23,6 +23,8 @@ fn dead_service() -> Service {
         pool,
         contacts: Default::default(),
         pages: Default::default(),
+        charges: Default::default(),
+        bus: Arc::new(bus::Bus::new()),
         shop: None,
     }
 }
@@ -129,6 +131,17 @@ pub fn conformance_purchase_text_rejected(field: &str, len: usize) -> bool {
     let key = "00000000-0000-4000-8000-000000000001".to_owned();
     let refused = refusal(async |svc: Service| svc.buy_card(Identity::user("a-person"), key, purchase).await);
     refused.is_some_and(|e| e.status == Status::Invalid && e.msg.starts_with(&format!("{field} exceeds")))
+}
+
+/// Whether `send_again` refuses an address of `len` bytes for its length, as `conformance_purchase_text_rejected`.
+#[doc(hidden)]
+pub fn conformance_send_again_email_rejected(len: usize) -> bool {
+    let id = "00000000-0000-4000-8000-000000000001".to_owned();
+    let asked = async |svc: Service| {
+        let me = Identity::user("a-person");
+        Sales::send_again(&svc, me, id, "a".repeat(len), 1).await
+    };
+    refusal(asked).is_some_and(|e| e.status == Status::Invalid && e.msg.starts_with("recipient_email exceeds"))
 }
 
 /// Whether `my_purchases` refuses a cursor of `len` bytes for its length, as `conformance_cursor_rejected`.

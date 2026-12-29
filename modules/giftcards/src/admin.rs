@@ -1,4 +1,4 @@
-//! The provider of the admin, and its page Gift cards of the Shop section: whether cards are on, what is sold (`admin_selling`), the list of the cards and
+//! The provider of the admin, and its page Gift cards of the Shop section: whether cards are on, what is sold (`admin_selling`), the sales taken back (`admin_sale`), the list of the cards and
 //! the form that gives one away. The page of one card is in `admin_card`. No panel is cached, so the portal keeps nothing
 //! of a deleted account.
 
@@ -27,6 +27,8 @@ use crate::ContactsSlot;
 
 #[path = "admin_card.rs"]
 mod card;
+#[path = "admin_sale.rs"]
+mod sale;
 #[path = "admin_selling.rs"]
 mod selling;
 
@@ -712,6 +714,7 @@ fn manifest() -> Manifest {
     let mut contributions = vec![
         contribution(SETTINGS, on_page(), 0, "Settings"),
         contribution(selling::SELLING, on_page(), 5, "Selling"),
+        contribution(sale::RETURNS, on_page(), 7, "Money to give back"),
         contribution(CARDS, on_page(), 10, "Cards"),
     ];
     contributions.extend(card::contributions());
@@ -731,6 +734,7 @@ fn manifest() -> Manifest {
     ];
     actions.push(selling::action());
     actions.extend(card::actions());
+    actions.extend(sale::actions());
     Manifest {
         module: MODULE.to_owned(),
         sections: vec![NavSection {
@@ -753,7 +757,11 @@ fn manifest() -> Manifest {
             subtitle: "Cards customers pay with: what is on them, whose they are, and giving one away.".to_owned(),
             head_actions: Vec::new(),
             tiles: Vec::new(),
-            layout: Layout::Stack(vec![SETTINGS.to_owned(), selling::SELLING.to_owned(), CARDS.to_owned()]),
+            layout: Layout::Stack(
+                [SETTINGS, selling::SELLING, sale::RETURNS, CARDS]
+                    .map(str::to_owned)
+                    .into(),
+            ),
             params: Vec::new(),
         }],
         entity_kinds: vec![card::kind()],
@@ -774,6 +782,7 @@ impl Provider for GiftcardsAdmin {
         match req.contribution.as_str() {
             SETTINGS => self.settings().await,
             selling::SELLING => self.selling().await,
+            sale::RETURNS => self.returns().await,
             CARDS => self.cards(&req).await,
             _ => self.card_panel(&req).await,
         }
@@ -794,6 +803,8 @@ impl Provider for GiftcardsAdmin {
             CHANGE => self.save(&req).await,
             selling::CHANGE_SELLING => self.save_selling(&req).await,
             ISSUE => self.issue(&req).await,
+            sale::TAKE_BACK => self.take_sale_back(&req).await,
+            sale::REPEAT => self.repeat_refund(&req).await,
             _ => self.change_card(&req).await,
         }
     }
@@ -806,7 +817,10 @@ impl Provider for GiftcardsAdmin {
             }
             selling::CHANGE_SELLING => self.selling_form().await.map(Then::Form),
             ISSUE => Ok(Then::Form(issue_form())),
-            _ => self.card_form(&req).await.map(Then::Form),
+            _ => match self.sale_form(&req).await? {
+                Some(form) => Ok(Then::Form(form)),
+                None => self.card_form(&req).await.map(Then::Form),
+            },
         }
     }
 }

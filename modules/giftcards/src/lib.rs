@@ -5,7 +5,7 @@
 //! (`adding`, `code`), after `accounts` said that the caller is no guest. All of it says "switched off" until the setting is
 //! on. Cards are made by `making`: the operator gives one away (`issuing`) on the admin's pages (`admin`), where the setting
 //! is too. A person buys one for somebody (`selling`, with a name and a message as `buyers_words` allows them) on a page of `payments`, and the job of `sending` mails its code on the chosen
-//! day. `user.deleted` marks the account, closes its cards (`purge`) and forgets whom it bought cards for. The tables, and the rules each writer of them
+//! day. A sale is taken back and its money given back in `returning`. `user.deleted` marks the account, closes its cards (`purge`) and forgets whom it bought cards for. The tables, and the rules each writer of them
 //! keeps, are described in `schema` and `sales_schema`.
 
 mod adding;
@@ -21,6 +21,8 @@ mod issuing;
 pub mod making;
 mod purge;
 mod reading;
+mod returning;
+mod returns_schema;
 mod sales_schema;
 mod schema;
 mod selling;
@@ -31,12 +33,13 @@ use std::time::Duration;
 
 use accountsapi::Contacts;
 use async_trait::async_trait;
+use bus::Bus;
 use giftcardsapi::{
     AddedCard, Cards, FoundPurchase, HistoryPage, Holds, MyCards, NewPurchase, Purchase, PurchasesPage, Sales, Selling,
 };
 use lifecycle::{Context, Module};
 use opsapi::{Error, Identity};
-use paymentsapi::Pages;
+use paymentsapi::{Charges, Pages};
 use sqlx::PgPool;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -44,6 +47,7 @@ use url::Url;
 
 type ContactsSlot = Arc<OnceLock<Arc<dyn Contacts>>>;
 type PagesSlot = Arc<OnceLock<Arc<dyn Pages>>>;
+type ChargesSlot = Arc<OnceLock<Arc<dyn Charges>>>;
 
 /// Under the 5 s `core/app` leaves a module to stop, so the abort still comes.
 const STOP_GRACE: Duration = Duration::from_secs(3);
@@ -53,6 +57,9 @@ struct Service {
     contacts: ContactsSlot,
     /// Where a bought card is paid.
     pages: PagesSlot,
+    /// Where its money is given back.
+    charges: ChargesSlot,
+    bus: Arc<Bus>,
     /// The shop the mails link to; without it no card is mailed.
     shop: Option<Url>,
 }
@@ -116,6 +123,17 @@ impl Sales for Service {
         self.bought(caller(&identity)?, &purchase_id).await
     }
 
+    async fn send_again(
+        &self,
+        identity: Identity,
+        purchase_id: String,
+        recipient_email: String,
+        sends_left: i32,
+    ) -> Result<FoundPurchase, Error> {
+        let user = caller(&identity)?;
+        self.mail_again(user, &purchase_id, &recipient_email, sends_left).await
+    }
+
     async fn my_purchases(&self, identity: Identity, cursor: String, limit: i64) -> Result<PurchasesPage, Error> {
         let user = caller(&identity)?;
         let before = reading::decode_cursor(&cursor)?;
@@ -129,6 +147,7 @@ type Job = (watch::Sender<bool>, JoinHandle<()>);
 pub struct GiftcardsModule {
     contacts: ContactsSlot,
     pages: PagesSlot,
+    charges: ChargesSlot,
     job: Mutex<Option<Job>>,
 }
 
@@ -145,6 +164,8 @@ impl GiftcardsModule {
             pool: pool.clone(),
             contacts: self.contacts.clone(),
             pages: self.pages.clone(),
+            charges: self.charges.clone(),
+            bus: ctx.bus().clone(),
             shop: shopaddress::from_env(issuing::SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?,
         }))
     }
@@ -187,6 +208,10 @@ impl Module for GiftcardsModule {
             ctx.registry()
                 .require::<dyn Pages>(paymentsapi::pages_rpc::REGISTRY_KEY),
         );
+        let _ = self.charges.set(
+            ctx.registry()
+                .require::<dyn Charges>(paymentsapi::charges_rpc::REGISTRY_KEY),
+        );
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
@@ -224,6 +249,16 @@ impl Module for GiftcardsModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     selling::charge_changed(conn, &e).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            returning::CHARGE_REVERSED_SUB,
+            &paymentsevents::CHARGE_REVERSED,
+            |mut delivery, e: paymentsevents::ChargeReversed| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    returning::charge_reversed(conn, &e).await
                 })
             },
         );
@@ -267,7 +302,7 @@ impl Module for GiftcardsModule {
 
     async fn start(&self, ctx: &Context) -> anyhow::Result<()> {
         let (stop, stopped) = watch::channel(false);
-        let job = tokio::spawn(sending::run(self.service(ctx)?, ctx.bus().clone(), stopped));
+        let job = tokio::spawn(sending::run(self.service(ctx)?, stopped));
         *self.job.lock().unwrap() = Some((stop, job));
         Ok(())
     }
@@ -286,6 +321,8 @@ impl Module for GiftcardsModule {
     }
 }
 
+#[cfg(test)]
+mod fake_charges;
 #[cfg(test)]
 mod fake_pages;
 #[cfg(test)]

@@ -301,6 +301,7 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("giftcards.buyCard", NO_PAGE_YET),
     ("giftcards.purchase", NO_PAGE_YET),
     ("giftcards.myPurchases", NO_PAGE_YET),
+    ("giftcards.sendAgain", NO_PAGE_YET),
     ("loyalty.myPoints", STOREFRONT_ONLY),
     ("loyalty.myHistory", STOREFRONT_ONLY),
     ("loyalty.orderPoints", STOREFRONT_ONLY),

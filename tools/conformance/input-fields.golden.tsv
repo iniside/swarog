@@ -220,6 +220,8 @@ giftcards.hold	hold.user_id	wire
 giftcards.myPurchases	cursor	external
 giftcards.purchase	purchase_id	external
 giftcards.release	key	wire
+giftcards.sendAgain	purchase_id	external
+giftcards.sendAgain	recipient_email	external
 giftcards.spend	key	wire
 groups.create	join_policy	external
 groups.create	name	external

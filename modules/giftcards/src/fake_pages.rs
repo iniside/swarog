@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 
 use accountsapi::UserContact;
 use async_trait::async_trait;
-use bus::Bus;
 use giftcardsapi::{NewPurchase, Purchase, Sales as _};
 use opsapi::{Error, Identity};
-use paymentsapi::{ClosePageAnswer, NewPage, Page, PageAnswer, PageState, Pages};
-use paymentsevents::{ChargeChange, ChargeChanged};
+use paymentsapi::{Charges, ClosePageAnswer, NewPage, Page, PageAnswer, PageState, Pages};
+use paymentsevents::{ChargeChange, ChargeChanged, ChargeReversed};
 use sqlx::PgPool;
 
+use crate::fake_charges::FakeCharges;
 use crate::issuing::tests::{take_mails, with_log};
 use crate::test_support::service_of;
 use crate::Service;
@@ -88,7 +88,7 @@ impl Pages for FakePages {
 pub(crate) struct Shop {
     pub(crate) svc: Service,
     pub(crate) pages: Arc<FakePages>,
-    pub(crate) bus: Bus,
+    pub(crate) charges: Arc<FakeCharges>,
 }
 
 pub(crate) fn buyer(verified: bool) -> UserContact {
@@ -113,15 +113,17 @@ pub(crate) async fn shop(pool: &PgPool) -> Shop {
     .unwrap();
     let pages = Arc::new(FakePages::default());
     let wired: Arc<dyn Pages> = pages.clone();
-    let transport = asyncevents::testing::transport(pool.clone());
+    let charges = Arc::new(FakeCharges::default());
+    let refunding: Arc<dyn Charges> = charges.clone();
     Shop {
         svc: Service {
             pages: Arc::new(wired.into()),
+            charges: Arc::new(refunding.into()),
             shop: Some("https://shop.example/kovan".parse().unwrap()),
             ..service_of(pool, Ok(buyer(true)))
         },
         pages,
-        bus: Bus::with_transport(transport.handle()),
+        charges,
     }
 }
 
@@ -176,6 +178,38 @@ impl Shop {
         let mut tx = self.svc.pool.begin().await.unwrap();
         crate::selling::forget_purchases(&mut tx, user).await.unwrap();
         tx.commit().await.unwrap();
+    }
+
+    pub(crate) async fn money_told(&self, change: &ChargeReversed) {
+        let mut tx = self.svc.pool.begin().await.unwrap();
+        crate::returning::charge_reversed(&mut tx, change).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Bought, paid and sent; the id.
+    pub(crate) async fn sent(&self, user: &str, n: u8) -> String {
+        let id = self.bought(user, n, 0).await;
+        self.due(&id).await;
+        self.svc.send_due().await.unwrap();
+        id
+    }
+
+    pub(crate) async fn card_of(&self, id: &str) -> String {
+        let card = sqlx::query_scalar("SELECT card_id FROM giftcards.purchases WHERE id = $1").bind(id);
+        card.fetch_one(&self.svc.pool).await.unwrap()
+    }
+
+    /// The job asks `payments` about the money of every sale that was taken back.
+    pub(crate) async fn returns_pass(&self) -> Result<(), Error> {
+        let sql = "UPDATE giftcards.sale_returns SET due_at = now() WHERE state = 'waiting' AND $1 <> ''";
+        crate::test_support::run(&self.svc.pool, sql, "all").await;
+        self.svc.give_money_back().await
+    }
+
+    /// The state and the last error of the return of a sale.
+    pub(crate) async fn money(&self, id: &str) -> (String, Option<String>) {
+        let sql = "SELECT state, last_error FROM giftcards.sale_returns WHERE purchase_id = $1";
+        sqlx::query_as(sql).bind(id).fetch_one(&self.svc.pool).await.unwrap()
     }
 
     /// Bought and paid for a day so far ahead; the id.

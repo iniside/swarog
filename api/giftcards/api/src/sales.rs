@@ -21,6 +21,8 @@ pub const MAX_MESSAGE_BYTES: usize = 4 * MAX_MESSAGE_CHARS;
 pub const MAX_DAYS_AHEAD: i32 = 365;
 /// How many purchases an account may start in an hour, paid or not.
 pub const MAX_PURCHASES_PER_HOUR: i64 = 10;
+/// How many times the buyer can have the mail of a card sent again.
+pub const MAX_SENDS_AGAIN: i32 = 3;
 
 // The stable markers a refusal of `Sales::buy_card` starts with, beside `GUEST_ACCOUNT`; a colon and a text for people
 // follow.
@@ -45,6 +47,20 @@ pub const DAY_REFUSED: &str = "day_refused";
 pub const TOO_MANY_PURCHASES: &str = "too_many_purchases";
 /// The key names another purchase of the caller. The status is `Status::Conflict`.
 pub const OTHER_PURCHASE: &str = "other_purchase";
+
+// The stable markers a refusal of `Sales::send_again` starts with, beside `RECIPIENT_REFUSED` and `SWITCHED_OFF`. The status is
+// `Status::Conflict`.
+
+/// The first mail is not out yet, or the purchase was never paid.
+pub const NOT_SENT_YET: &str = "not_sent_yet";
+/// Somebody added the card to an account.
+pub const CARD_ADDED: &str = "card_added";
+/// The card is blocked or was taken back.
+pub const CARD_STOPPED: &str = "card_stopped";
+/// It was sent again `MAX_SENDS_AGAIN` times.
+pub const NO_SENDS_LEFT: &str = "no_sends_left";
+/// It was sent again since the caller read `Purchase::sends_left`; read the purchase again.
+pub const SENT_MEANWHILE: &str = "sent_meanwhile";
 
 /// What is sold now. Amounts are in minor units of `currency`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +131,8 @@ pub enum PurchaseState {
     Sent,
     /// Somebody added the card to an account.
     Added,
+    /// The shop took the card back; the money goes back the way it was paid.
+    TakenBack,
     /// A state this process does not know.
     #[serde(other)]
     Other,
@@ -136,6 +154,10 @@ pub struct Purchase {
     /// When the last mail with the code went out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<String>,
+    /// How many times `Sales::send_again` can still send it, 0 after the last. There only while the card is `Sent` and not blocked, and not in
+    /// the answer of `Sales::buy_card`; an older process leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sends_left: Option<i32>,
     /// Where to pay, to be opened as it is: absolute, or a path on the origin of this answer. Only `Sales::buy_card` and
     /// `Sales::purchase` give it, while the purchase is `Unpaid` and its page can be paid on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -201,6 +223,26 @@ pub trait Sales: Send + Sync {
     )]
     #[retry_safe]
     async fn purchase(&self, identity: Identity, purchase_id: String) -> Result<FoundPurchase, Error>;
+
+    /// Mails a new code of a card that is `Sent`, to `recipient_email`, which replaces the one before; the old code opens nothing any
+    /// more. `sends_left` is what the caller read in the purchase: by it a repeat of this call is known, which answers the purchase as
+    /// it stands and sends nothing. `null` when the caller has no such purchase. The refusals are the constants above, and
+    /// `Status::Unavailable` can be tried again.
+    #[http(
+        verb = "POST",
+        path = "/giftcards/purchases/{id}/send",
+        auth = "user",
+        success = 200,
+        path_args(purchase_id = "id")
+    )]
+    #[retry_safe]
+    async fn send_again(
+        &self,
+        identity: Identity,
+        purchase_id: String,
+        recipient_email: String,
+        sends_left: i32,
+    ) -> Result<FoundPurchase, Error>;
 
     /// The purchases of the caller without those that are `NotPaid`, one page, newest first, also while no card is sold.
     /// `cursor` and `limit` are those of `Cards::card_history`.

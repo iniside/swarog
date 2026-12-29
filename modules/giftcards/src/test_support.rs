@@ -80,10 +80,13 @@ pub(crate) fn contact(guest: Option<bool>) -> UserContact {
 
 pub(crate) fn service_of(pool: &PgPool, answer: Result<UserContact, Error>) -> Service {
     let contacts: Arc<dyn Contacts> = Arc::new(Everybody(answer));
+    let transport = asyncevents::testing::transport(pool.clone());
     Service {
         pool: pool.clone(),
         contacts: Arc::new(contacts.into()),
         pages: Default::default(),
+        charges: Default::default(),
+        bus: Arc::new(bus::Bus::with_transport(transport.handle())),
         shop: None,
     }
 }
@@ -177,11 +180,11 @@ pub(crate) async fn balance(pool: &PgPool, card: &str) -> i64 {
 }
 
 pub(crate) fn admin_of(pool: &PgPool, answer: Result<UserContact, Error>, shop: Option<&str>) -> GiftcardsAdmin {
-    let transport = asyncevents::testing::transport(pool.clone());
+    let svc = service_of(pool, answer);
     GiftcardsAdmin {
-        pool: pool.clone(),
-        contacts: service_of(pool, answer).contacts,
-        bus: Arc::new(bus::Bus::with_transport(transport.handle())),
+        pool: svc.pool,
+        contacts: svc.contacts,
+        bus: svc.bus,
         shop: shop.map(|shop| shop.parse().unwrap()),
     }
 }

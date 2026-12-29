@@ -9,15 +9,15 @@ use std::time::Duration;
 use giftcardsapi::{
     FoundPurchase, NewPurchase, Offer, Purchase, PurchaseState, PurchasesPage, Selling, AMOUNT_NOT_SOLD, DAY_REFUSED,
     EMAIL_NOT_VERIFIED, MAX_DAYS_AHEAD, MAX_MESSAGE_BYTES, MAX_MESSAGE_CHARS, MAX_PURCHASES_PER_HOUR,
-    MAX_RECIPIENT_EMAIL_BYTES, MAX_RECIPIENT_NAME_BYTES, MAX_RECIPIENT_NAME_CHARS, MESSAGE_REFUSED, NOT_SOLD,
-    OTHER_PURCHASE, RECIPIENT_NAME_REFUSED, RECIPIENT_REFUSED, TOO_MANY_PURCHASES,
+    MAX_RECIPIENT_EMAIL_BYTES, MAX_RECIPIENT_NAME_BYTES, MAX_RECIPIENT_NAME_CHARS, MAX_SENDS_AGAIN, MESSAGE_REFUSED,
+    NOT_SOLD, OTHER_PURCHASE, RECIPIENT_NAME_REFUSED, RECIPIENT_REFUSED, TOO_MANY_PURCHASES,
 };
 use mailtext::money;
 use opsapi::{Error, Status};
 use paymentsapi::{NewPage, Page, PageAnswer, PageState, Pages, MAX_RETURN_URL_BYTES, NO_PROVIDER, PAGE_HOURS};
 use paymentsevents::{ChargeChange, ChargeChanged};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use crate::adding::{no_account, registered};
 use crate::buyers_words;
@@ -31,7 +31,7 @@ pub(crate) const CURRENCY: &str = "PLN";
 /// What Stripe charges at least in that currency; a card costs more.
 pub(crate) const SMALLEST_CHARGE: i64 = 200;
 /// Together with the deadline of `accounts` under the 30 s a request has.
-const PAYMENTS_DEADLINE: Duration = Duration::from_secs(20);
+pub(crate) const PAYMENTS_DEADLINE: Duration = Duration::from_secs(20);
 
 pub(crate) const CHARGE_CHANGED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "giftcards.payments-charge-changed.v1",
@@ -50,15 +50,18 @@ SELECT giftcards.switched_on(), asyncevents.has_subscriber($1, $2), \
        to_char(t.day, 'YYYY-MM-DD'), to_char(t.day + $3, 'YYYY-MM-DD') \
   FROM (SELECT (now() AT TIME ZONE 'Europe/Warsaw')::date AS day) t";
 
+/// Sending again changes the address, so a repeat of such a purchase is not compared by it.
 const BEGIN_SQL: &str = "\
-SELECT outcome, purchase FROM giftcards.begin_purchase($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
+SELECT outcome, purchase FROM giftcards.begin_purchase($1, $2, $3, $4, \
+         COALESCE((SELECT p.recipient_email FROM giftcards.purchases p \
+                    WHERE p.user_id = $1 AND p.request_id = $2 AND p.sendings > 1), $5), $6, $7, $8, $9, $10, $11, $12, \
                                                        make_interval(hours => $13))";
 
 const ONE_SQL: &str = "\
-SELECT giftcards.purchase_shown(p)::text FROM giftcards.purchases p WHERE p.id = $1 AND p.user_id = $2";
+SELECT giftcards.purchase_told(p, $3)::text FROM giftcards.purchases p WHERE p.id = $1 AND p.user_id = $2";
 
 const MINE_SQL: &str = "\
-SELECT p.n, giftcards.purchase_shown(p)::text FROM giftcards.purchases p \
+SELECT p.n, giftcards.purchase_told(p, $4)::text FROM giftcards.purchases p \
  WHERE p.user_id = $1 AND p.state <> 'not_paid' AND p.n < $2 ORDER BY p.n DESC LIMIT $3";
 
 const NOT_PAID_SQL: &str = "\
@@ -83,7 +86,7 @@ fn sells(offer: &Offer, amount: i64, currency: &str) -> bool {
         && (offer.amounts.contains(&amount) || free.is_some_and(|(from, to)| (from..=to).contains(&amount)))
 }
 
-fn refused(status: Status, word: &str, why: &str) -> Error {
+pub(crate) fn refused(status: Status, word: &str, why: &str) -> Error {
     Error::new(status, format!("{word}: {why}"))
 }
 
@@ -98,9 +101,20 @@ fn too_long(what: &str, text: &str, cap: usize) -> Result<(), Error> {
     Ok(())
 }
 
+/// The address a code goes to, as it is stored.
+pub(crate) fn recipient(typed: &str) -> Result<String, Error> {
+    too_long("recipient_email", typed, MAX_RECIPIENT_EMAIL_BYTES)?;
+    let email = emailaddress::normalize(typed);
+    if !emailaddress::is_email(&email) {
+        let why = "the recipient needs one email address";
+        return Err(refused(Status::Invalid, RECIPIENT_REFUSED, why));
+    }
+    Ok(email)
+}
+
 /// The purchase as it is stored. No refusal repeats what tells who the recipient is.
 pub(crate) fn checked(key: &str, asked: NewPurchase) -> Result<NewPurchase, Error> {
-    too_long("recipient_email", &asked.recipient_email, MAX_RECIPIENT_EMAIL_BYTES)?;
+    let recipient_email = recipient(&asked.recipient_email)?;
     too_long("recipient_name", &asked.recipient_name, MAX_RECIPIENT_NAME_BYTES)?;
     too_long("message", &asked.message, MAX_MESSAGE_BYTES)?;
     too_long("return_url", &asked.return_url, MAX_RETURN_URL_BYTES)?;
@@ -109,11 +123,6 @@ pub(crate) fn checked(key: &str, asked: NewPurchase) -> Result<NewPurchase, Erro
     }
     if !matches!(asked.language.as_str(), "pl" | "en") {
         return Err(Error::invalid("language must be pl or en"));
-    }
-    let recipient_email = emailaddress::normalize(&asked.recipient_email);
-    if !emailaddress::is_email(&recipient_email) {
-        let why = "the recipient needs one email address";
-        return Err(refused(Status::Invalid, RECIPIENT_REFUSED, why));
     }
     let Some(recipient_name) = buyers_words::name(&asked.recipient_name) else {
         let why = format!(
@@ -168,6 +177,18 @@ pub(crate) fn has_ended(page: Option<&Page>) -> bool {
 pub(crate) async fn not_paid(pool: &PgPool, purchase: &str) -> Result<(), sqlx::Error> {
     sqlx::query(NOT_PAID_SQL).bind(purchase).execute(pool).await?;
     Ok(())
+}
+
+/// The purchase of the person as it is kept.
+pub(crate) async fn one(db: impl PgExecutor<'_>, user: &str, id: &str) -> Result<Option<Purchase>, Error> {
+    let stored: Option<String> = sqlx::query_scalar(ONE_SQL)
+        .bind(id)
+        .bind(user)
+        .bind(MAX_SENDS_AGAIN)
+        .fetch_optional(db)
+        .await
+        .map_err(unavailable)?;
+    stored.map(|stored| purchase_of(Some(stored))).transpose()
 }
 
 impl Service {
@@ -317,16 +338,9 @@ impl Service {
         if !can_be_a_card(id) {
             return Ok(FoundPurchase::default());
         }
-        let stored: Option<String> = sqlx::query_scalar(ONE_SQL)
-            .bind(id)
-            .bind(user)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(unavailable)?;
-        let Some(stored) = stored else {
+        let Some(purchase) = one(&self.pool, user, id).await? else {
             return Ok(FoundPurchase::default());
         };
-        let purchase = purchase_of(Some(stored))?;
         if purchase.state != PurchaseState::Unpaid {
             return Ok(FoundPurchase {
                 purchase: Some(purchase),
@@ -351,6 +365,7 @@ impl Service {
             .bind(user)
             .bind(before.unwrap_or(i64::MAX))
             .bind(limit + 1)
+            .bind(MAX_SENDS_AGAIN)
             .fetch_all(&self.pool)
             .await
             .map_err(unavailable)?;
@@ -392,9 +407,9 @@ pub(crate) async fn charge_changed(conn: &mut PgConnection, e: &ChargeChanged) -
 }
 
 fn stranded(purchase: &str) {
-    tracing::error!(
+    tracing::warn!(
         purchase,
-        "giftcards: a paid gift card cannot be sent, as its buyer's account was deleted; its money has to go back"
+        "giftcards: a paid gift card cannot be sent, as its buyer's account was deleted; its money is given back"
     );
 }
 

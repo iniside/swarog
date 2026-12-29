@@ -18,7 +18,10 @@ use giftcardsapi::{
 };
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
-use paymentsapi::{ClosePageAnswer, NewPage, Page, PageAnswer, PageState, Pages};
+use paymentsapi::{
+    CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, ClosePageAnswer, NewCharge, NewPage, Page, PageAnswer,
+    PageState, Pages, Refund, RefundAnswer, RefundState,
+};
 use paymentsevents::{ChargeChange, ChargeChanged};
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
@@ -65,6 +68,46 @@ impl Pages for Payments {
 
     async fn close_page(&self, _: String, _: String) -> Result<ClosePageAnswer, Error> {
         Ok(ClosePageAnswer::NoSuchPage)
+    }
+}
+
+#[async_trait]
+impl Charges for Payments {
+    async fn charge(&self, _: NewCharge) -> Result<ChargeAnswer, Error> {
+        Ok(ChargeAnswer::NoSuchMethod)
+    }
+
+    /// A card of 50 PLN whose whole price is back.
+    async fn charge_by_key(&self, _: String, key: String) -> Result<Option<Charge>, Error> {
+        Ok(Some(Charge {
+            id: format!("charge of {key}"),
+            state: ChargeState::Succeeded,
+            decline_reason: None,
+            method_id: String::new(),
+            amount: 5_000,
+            currency: "PLN".into(),
+            provider: "fake".into(),
+            payment_ref: None,
+            paid_late: false,
+            returned: Some(5_000),
+            refunds: Some(Vec::new()),
+            disputes: Some(Vec::new()),
+        }))
+    }
+
+    async fn cancel_charge(&self, _: String, _: String) -> Result<CancelAnswer, Error> {
+        Ok(CancelAnswer::NoSuchCharge)
+    }
+
+    async fn refund_charge(&self, _: String, _: String, key: String, amount: i64) -> Result<RefundAnswer, Error> {
+        Ok(RefundAnswer::Refund(Refund {
+            id: "a-refund".into(),
+            key: Some(key),
+            state: RefundState::Made,
+            amount,
+            currency: "PLN".into(),
+            refund_ref: None,
+        }))
     }
 }
 
@@ -182,6 +225,7 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
     let mut accounts = edge::Server::new();
     accountsrpc::contacts_rpc::register_server(&mut accounts, Arc::new(Accounts));
     paymentsrpc::pages_rpc::register_server(&mut accounts, Arc::new(Payments));
+    paymentsrpc::charges_rpc::register_server(&mut accounts, Arc::new(Payments));
     let accounts = accounts.listen("127.0.0.1:0".parse().unwrap(), &ca).expect("listen");
     let nobody = format!("127.0.0.1:{}", free_udp_port());
     for (gone, accounts, there) in [
@@ -207,7 +251,11 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
             .expect("remote_factories provides the holds");
         let mine = cards.my_cards(Identity::user(BOB)).await;
         let mine = mine.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
-        assert_eq!(mine, MyCards { cards: None });
+        let nothing = MyCards {
+            cards: None,
+            money_on_cards: Some(false),
+        };
+        assert_eq!(mine, nothing);
         let history = async |limit| {
             cards
                 .card_history(Identity::user(BOB), CARD.into(), String::new(), limit)
@@ -313,7 +361,8 @@ async fn wait_closed(pool: &sqlx::PgPool, card: &str, svc: &SvcProcess) {
     }
 }
 
-/// BOB buys a card for today over the edge, the log tells the payment as payments-svc does, and the code goes out.
+/// BOB buys a card for today over the edge, the log tells the payment as payments-svc does, and the code goes out, twice. Then the
+/// operator takes the sale back, and payments gives the money back.
 async fn buy_and_get_the_mail(pool: &sqlx::PgPool, ctx: &Context, caller: Arc<dyn Caller>, svc: &SvcProcess) {
     sqlx::query(
         "INSERT INTO asyncevents.subscriptions \
@@ -339,7 +388,7 @@ async fn buy_and_get_the_mail(pool: &sqlx::PgPool, ctx: &Context, caller: Arc<dy
         request_id: None,
     };
     let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
-    let sold = portal.invoke(sell).await;
+    let sold = portal.invoke(sell.clone()).await;
     assert!(matches!(sold, Ok(InvokeOutcome::Ok { .. })), "{sold:?}");
     let sales = ctx
         .registry()
@@ -394,6 +443,31 @@ async fn buy_and_get_the_mail(pool: &sqlx::PgPool, ctx: &Context, caller: Arc<dy
         "a mail for Eva"
     );
     assert!(!svc.log_text().contains("eva@mail.example"), "the address is logged");
+
+    let again = sales
+        .send_again(Identity::user(BOB), bought.id.clone(), "ewa@mail.example".into(), 3)
+        .await;
+    assert_eq!(again.unwrap().purchase.expect("the purchase").sends_left, Some(2));
+    let take_back = InvokeCall {
+        action: "take-back-gift-card-sale".into(),
+        input: Default::default(),
+        reason: Some("a complaint".into()),
+        item: Some(bought.id.clone()),
+        ..sell
+    };
+    let taken = portal.invoke(take_back).await;
+    assert!(matches!(taken, Ok(InvokeOutcome::Ok { .. })), "{taken:?}");
+    assert_eq!(state().await, PurchaseState::TakenBack);
+    let given_back = async || -> bool {
+        sqlx::query_scalar("SELECT state = 'made' FROM giftcards.sale_returns")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    while !given_back().await {
+        assert!(Instant::now() < deadline, "not given back; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 async fn wait_forgotten(pool: &sqlx::PgPool, svc: &SvcProcess) {

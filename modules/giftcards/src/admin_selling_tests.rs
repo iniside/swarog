@@ -2,7 +2,7 @@ use giftcardsapi::Sales as _;
 
 use super::*;
 use crate::fake_pages::shop;
-use crate::test_support::{admin, on_own_database, open, panel, run, submit, wrong, ANN};
+use crate::test_support::{admin, on_own_database, open, panel, run, submit, wrong};
 
 fn sell(revision: u64, amounts: &str, smallest: &str, largest: &str) -> InvokeCall {
     let input = [
@@ -47,11 +47,7 @@ async fn an_operator_sets_what_is_sold_above_the_smallest_charge() {
         assert_eq!((offer.smallest, offer.largest), (Some(201), Some(30_000)));
         let form = open(&a, CHANGE_SELLING, None).await;
         assert_eq!(form.fields[1].default.as_deref(), Some("50.00, 100.00"));
-
-        assert_eq!(panel(&a, SELLING, None, None).await.banner, None);
-        shop.bought(ANN, 1, 3).await;
-        shop.deleted(ANN).await;
-        assert!(panel(&a, SELLING, None, None).await.banner.is_some());
+        panel(&a, SELLING, None, None).await;
     })
     .await;
 }

@@ -30,6 +30,7 @@
 //! - `wrong_codes`: how many wrong codes an account tried in the hour that began with the first of them, written under
 //!   the account's lock. It goes with the account.
 //! - `purchases`: the cards people bought for somebody (`sales_schema`).
+//! - `sale_returns` and `sale_reversals`: sales taken back, and money of a sale that went back by itself (`returns_schema`).
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`giftcards.lock_user`).
 //!   A writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
@@ -282,6 +283,13 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
         .sql(crate::sales_schema::TABLES_DDL)
         .sql(crate::sales_schema::FUNCTIONS_DDL)
         .index(crate::sales_schema::DUE_INDEX, crate::sales_schema::DUE_INDEX_DDL)
+        .sql(crate::returns_schema::TABLES_DDL)
+        .sql(crate::returns_schema::FUNCTIONS_DDL)
+        .index(crate::returns_schema::DUE_INDEX, crate::returns_schema::DUE_INDEX_DDL)
+        .index(
+            crate::returns_schema::STRANDED_INDEX,
+            crate::returns_schema::STRANDED_INDEX_DDL,
+        )
         .index(
             "giftcards.cards_created_at",
             "CREATE INDEX cards_created_at ON giftcards.cards (created_at DESC, id DESC)",

@@ -1,7 +1,7 @@
 use giftcardsapi::{Cards, HistoryPage, MovementKind, MyCards, MAX_PAGE_LIMIT};
 use opsapi::{Identity, Status};
 
-use crate::test_support::{balance, coded, mine, movement, on_own_database, owned, service, switch, ANN, BOB};
+use crate::test_support::{balance, coded, mine, movement, on_own_database, owned, run, service, switch, ANN, BOB};
 
 #[tokio::test]
 async fn the_history_is_read_in_pages_and_adds_up_to_the_balance() {
@@ -47,7 +47,10 @@ async fn the_history_is_read_in_pages_and_adds_up_to_the_balance() {
         assert_eq!(page(ANN, &id, "", 0).await.unwrap(), nothing);
         assert_eq!(
             svc.my_cards(Identity::user(ANN)).await.unwrap(),
-            MyCards { cards: None }
+            MyCards {
+                cards: None,
+                money_on_cards: Some(true)
+            }
         );
     })
     .await;
@@ -61,7 +64,23 @@ async fn a_person_sees_their_own_cards_the_newest_first() {
         let new = owned(&pool, "b", ANN, 200).await;
         owned(&pool, "c", BOB, 300).await;
         let ids: Vec<String> = mine(&pool, ANN).await.into_iter().map(|card| card.id).collect();
-        assert_eq!(ids, [new, old]);
+        assert_eq!(ids, [new.clone(), old.clone()]);
+
+        // Money held by an order is still money of the person, and a deleted account loses it.
+        let told = async || {
+            service(&pool)
+                .my_cards(Identity::user(ANN))
+                .await
+                .unwrap()
+                .money_on_cards
+        };
+        assert_eq!(told().await, Some(true));
+        assert!(movement(&pool, &old, "o1", -100, None).await && movement(&pool, &new, "o2", -200, None).await);
+        assert_eq!(told().await, Some(false));
+        let held = "INSERT INTO giftcards.holds (key, card_id, state, amount) VALUES ('o2', $1, 'held', 200)";
+        run(&pool, held, &new).await;
+        switch(&pool, false).await;
+        assert_eq!(told().await, Some(true));
     })
     .await;
 }

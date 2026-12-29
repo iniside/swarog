@@ -54,6 +54,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "giftcards.myPurchases", verb: "POST", path: "/giftcards/purchases/list", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "giftcards.purchase", verb: "GET", path: "/giftcards/purchases/{id}", auth: "user", success: 200, path_args: &[("purchase_id", "id")] },
     OpInfo { method: "giftcards.selling", verb: "GET", path: "/giftcards/selling", auth: "none", success: 200, path_args: &[] },
+    OpInfo { method: "giftcards.sendAgain", verb: "POST", path: "/giftcards/purchases/{id}/send", auth: "user", success: 200, path_args: &[("purchase_id", "id")] },
     OpInfo { method: "groups.create", verb: "POST", path: "/groups", auth: "user", success: 201, path_args: &[] },
     OpInfo { method: "groups.decide", verb: "POST", path: "/groups/{id}/decide", auth: "user", success: 204, path_args: &[("group_id", "id")] },
     OpInfo { method: "groups.invite", verb: "POST", path: "/groups/{id}/invites", auth: "user", success: 201, path_args: &[("group_id", "id")] },

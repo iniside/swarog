@@ -11,7 +11,9 @@ const CARD_ID_BYTES: usize = 36;
 const MINE_SQL: &str = "\
 SELECT giftcards.switched_on(), \
        (SELECT COALESCE(json_agg(giftcards.card_with_holds(c) ORDER BY c.owned_since DESC, c.number)::text, '[]') \
-          FROM giftcards.cards c WHERE c.user_id = $1)";
+          FROM giftcards.cards c WHERE c.user_id = $1), \
+       EXISTS (SELECT 1 FROM giftcards.cards c WHERE c.user_id = $1 AND (c.balance > 0 \
+                  OR EXISTS (SELECT 1 FROM giftcards.holds h WHERE h.card_id = c.id AND h.state = 'held')))";
 
 /// The movements of a card of the person before one of them, the newest first.
 const HISTORY_SQL: &str = "\
@@ -24,16 +26,15 @@ SELECT giftcards.switched_on(), \
                  WHERE c.id = $2 AND c.user_id = $1 AND m.id < $3 ORDER BY m.id DESC LIMIT $4) p)";
 
 pub(crate) async fn my_cards(pool: &PgPool, user: &str) -> Result<MyCards, Error> {
-    let (on, cards): (bool, String) = sqlx::query_as(MINE_SQL)
+    let (on, cards, money): (bool, String, bool) = sqlx::query_as(MINE_SQL)
         .bind(user)
         .fetch_one(pool)
         .await
         .map_err(unavailable)?;
-    if !on {
-        return Ok(MyCards::default());
-    }
+    let cards = on.then(|| serde_json::from_str(&cards).map_err(broken));
     Ok(MyCards {
-        cards: Some(serde_json::from_str(&cards).map_err(broken)?),
+        cards: cards.transpose()?,
+        money_on_cards: Some(money),
     })
 }
 

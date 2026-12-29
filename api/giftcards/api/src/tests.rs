@@ -48,6 +48,7 @@ fn switched_off_is_null_and_a_card_has_these_names() {
             state: CardState::Active,
             since: "2027-01-01T00:00:00Z".into(),
         }]),
+        money_on_cards: None,
     };
     let shown = json!({"cards": [{
         "id": "1",

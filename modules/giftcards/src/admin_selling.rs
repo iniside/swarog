@@ -18,8 +18,7 @@ const WHAT_SELLING_DOES: &str = "Customers with a verified email address buy a c
 
 const SELLING_SQL: &str = "\
 SELECT s.value::text, COALESCE(s.version, 0), s.updated_by, \
-       to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
-       (SELECT count(*) FROM giftcards.purchases p WHERE p.state = 'stranded') \
+       to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') \
   FROM (SELECT 1) one LEFT JOIN giftcards.settings s ON s.name = 'selling'";
 
 const FIRST_SELLING_SQL: &str = "\
@@ -35,7 +34,6 @@ struct Stored {
     version: i64,
     by: Option<String>,
     at: Option<String>,
-    stranded: i64,
 }
 
 /// An amount as the form takes it, such as `50.00`.
@@ -150,8 +148,8 @@ fn asked(req: &InvokeCall) -> Result<Sold, FieldsWrong> {
 
 impl GiftcardsAdmin {
     async fn sold(&self) -> Result<Stored, Error> {
-        type Row = (Option<String>, i64, Option<String>, Option<String>, i64);
-        let (sold, version, by, at, stranded): Row = sqlx::query_as(SELLING_SQL)
+        type Row = (Option<String>, i64, Option<String>, Option<String>);
+        let (sold, version, by, at): Row = sqlx::query_as(SELLING_SQL)
             .fetch_one(&self.pool)
             .await
             .map_err(unavailable)?;
@@ -161,7 +159,6 @@ impl GiftcardsAdmin {
             version,
             by,
             at,
-            stranded,
         })
     }
 
@@ -171,9 +168,7 @@ impl GiftcardsAdmin {
     }
 
     pub(super) async fn selling(&self) -> Result<PanelBody, Error> {
-        let Stored {
-            sold, by, at, stranded, ..
-        } = self.sold().await?;
+        let Stored { sold, by, at, .. } = self.sold().await?;
         let shown = |amount: i64| money(amount.into(), CURRENCY, false);
         let amounts: Vec<String> = sold.amounts.iter().copied().map(shown).collect();
         let free = sold.smallest.zip(sold.largest);
@@ -198,12 +193,6 @@ impl GiftcardsAdmin {
             ),
             ("Changed (UTC)", changed),
         ]);
-        body.banner = (stranded > 0).then(|| Banner {
-            tone: Tone::Warn,
-            text: format!(
-                "{stranded} paid and never sent, as the buyer's account was deleted before the day. That money has to go back."
-            ),
-        });
         body.foot = Some(WHAT_SELLING_DOES.to_owned());
         Ok(body)
     }

@@ -4,12 +4,13 @@
 //!   charge at `payments`, and with `sale/` before it the key of the card.
 //! - `state`, an open list: `unpaid`; `not_paid`, when its page ended, which a payment still changes; `paid`, with a card
 //!   without a code that waits for its day; `sent`; `stranded`, paid by an account that was deleted before the mail went
-//!   out, so nobody knows whom the card is for. The money of a `stranded` one is to go back.
+//!   out, so nobody knows whom the card is for; the job takes it back; `taken_back`, with a row in `sale_returns` (`returns_schema`).
 //! - `due_at` is when the job looks at the row next: at the page of an `unpaid` one, or to send a `paid` one. `last_error` is why
 //!   a paid one was not sent when it was due.
 //! - `asking` counts the calls that asked `payments` for the page and were not refused; when the last of them is, no page was opened and
 //!   the row of an `unpaid` one goes.
-//! - `sendings` counts the mails; each has a code of its own, and names its mail.
+//! - `sendings` counts the mails, the first and those the buyer had sent again; each has a code of its own, and names its mail.
+//!   `recipient_email` is where the last one went.
 //! - A deleted account leaves the row without `user_id` and all that tells who the recipient is.
 //!
 //! The row of a purchase is locked before that of its card.

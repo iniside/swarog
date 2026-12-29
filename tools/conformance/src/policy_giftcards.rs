@@ -16,14 +16,17 @@ const GIVE_BACK_CALL: &str = "giftcards.giveBack";
 const BUY_CALL: &str = "giftcards.buyCard";
 const PURCHASE_CALL: &str = "giftcards.purchase";
 const PURCHASES_CALL: &str = "giftcards.myPurchases";
+const SEND_AGAIN_CALL: &str = "giftcards.sendAgain";
 
 const PURCHASE_BASIS: &str = "giftcards::selling::checked refuses a recipient_email, recipient_name, message or return_url over its cap as the first checks of Sales::buy_card, before accounts, payments and the database; the address must then be one email address, the name only letters, spaces, hyphens, apostrophes and the full stops of initials, and the message without links, addresses and control or invisible characters (giftcards::buyers_words), and both are only bound parameters and plain text of one mail. The \"giftcards purchase\" CapCases drive Sales::buy_card itself";
 
 const PURCHASES_CURSOR_BASIS: &str = "giftcards::reading::decode_cursor, as for giftcards.cardHistory: Sales::my_purchases calls it before the limit and any statement. The \"giftcards purchases cursor\" CapCase drives Sales::my_purchases itself";
 
+const SEND_AGAIN_BASIS: &str = "giftcards::selling::recipient, as for giftcards.buyCard: Sales::send_again calls it before any statement, and what is left must be one email address; it is a bound parameter and the address of one mail, never logged. The \"giftcards send again recipient_email\" CapCase drives Sales::send_again itself";
+
 const KEY_RATIONALE: &str = "an opaque uuid: giftcards::selling::checked admits only 36 bytes of hex digits and hyphens and answers Invalid for anything else before any statement; the value is a bound parameter kept with the purchase and compared with the keys of the caller's own";
 
-const PURCHASE_ID_RATIONALE: &str = "an opaque uuid: Sales::purchase answers any id giftcards::reading::can_be_a_card does not admit as an unknown purchase before any statement; the value is only compared with the ids of the caller's purchases, never stored or echoed";
+const PURCHASE_ID_RATIONALE: &str = "an opaque uuid: Sales::purchase and Sales::send_again answer any id giftcards::reading::can_be_a_card does not admit as an unknown purchase before any statement; the value is only compared with the ids of the caller's purchases, never stored or echoed";
 
 const PURCHASE_CURRENCY_RATIONALE: &str = "a closed set: giftcards::selling::sells admits only the currency of the offer, and begin_purchase stores no new purchase of another one; the value is a bound parameter and never echoed";
 
@@ -116,6 +119,15 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         ),
         row(PURCHASES_CALL, "cursor", purchases_cursor),
         row(PURCHASE_CALL, "purchase_id", opaque(PURCHASE_ID_RATIONALE)),
+        row(SEND_AGAIN_CALL, "purchase_id", opaque(PURCHASE_ID_RATIONALE)),
+        row(
+            SEND_AGAIN_CALL,
+            "recipient_email",
+            InputPolicy::Validated {
+                cap: giftcardsapi::MAX_RECIPIENT_EMAIL_BYTES,
+                basis: SEND_AGAIN_BASIS,
+            },
+        ),
         row(ADD_CALL, "code", code),
         row(HISTORY_CALL, "card_id", card),
         row(HISTORY_CALL, "cursor", cursor),
@@ -205,6 +217,15 @@ pub(crate) fn entry() -> Entry {
                         paymentsapi::MAX_RETURN_URL_BYTES,
                         &[(BUY_CALL, "purchase.return_url")],
                     ),
+                    CapCase {
+                        name: "giftcards send again recipient_email",
+                        cap: giftcardsapi::MAX_RECIPIENT_EMAIL_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[(SEND_AGAIN_CALL, "recipient_email")],
+                        probe: Arc::new(giftcards::conformance::conformance_send_again_email_rejected),
+                    },
                     CapCase {
                         name: "giftcards purchases cursor",
                         cap: giftcardsapi::MAX_CURSOR_BYTES,

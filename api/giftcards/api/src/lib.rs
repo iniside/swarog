@@ -78,6 +78,10 @@ pub struct Card {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MyCards {
     pub cards: Option<Vec<Card>>,
+    /// Whether cards of the caller have money on them or held by orders, also while gift cards are switched off: an account that is
+    /// deleted loses it. An older process leaves it out, which never means "no".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub money_on_cards: Option<bool>,
 }
 
 /// The answer of `Cards::add_card`.
