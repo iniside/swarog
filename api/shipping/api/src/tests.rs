@@ -97,10 +97,11 @@ fn an_order_shipment_leaves_out_the_times_it_has_not_reached() {
         address: Address::default(),
         locker: None,
         parcel: None,
+        present: None,
     };
     let wire = serde_json::to_value(&shipment).unwrap();
     assert!(wire.get("delivered_at").is_none() && wire.get("cancelled_at").is_none());
-    assert!(wire.get("locker").is_none() && wire.get("parcel").is_none());
+    assert!(wire.get("locker").is_none() && wire.get("parcel").is_none() && wire.get("present").is_none());
     assert_eq!(serde_json::from_value::<OrderShipment>(wire).unwrap(), shipment);
     let to_locker = OrderShipment {
         locker: Some(OrderLocker {
@@ -207,6 +208,7 @@ fn wire_types_round_trip() {
         order_id: "o1".into(),
         status: ShipmentStatus::Shipped,
         tracking: "T-1".into(),
+        present: None,
     };
     let page = ShipmentPage {
         items: vec![shipment.clone()],
@@ -226,21 +228,24 @@ fn wire_types_round_trip() {
 }
 
 #[test]
-fn an_address_set_without_an_email_a_language_or_a_locker_still_decodes() {
+fn an_address_set_without_an_email_a_language_a_locker_or_a_present_still_decodes() {
     let mut wire = json!({"address": Address::default()});
     let old: delivery_rpc::SetAddressRequest = serde_json::from_value(wire.clone()).unwrap();
     assert_eq!((old.email, old.language, old.locker_code), (None, None, None));
+    assert_eq!(old.present, None);
     wire["email"] = json!("ann@x.io");
     wire["language"] = json!("pl");
     wire["locker_code"] = json!("WAW01TEST");
+    wire["present"] = json!({});
     let new: delivery_rpc::SetAddressRequest = serde_json::from_value(wire).unwrap();
     assert_eq!(new.email.as_deref(), Some("ann@x.io"));
     assert_eq!(new.language.as_deref(), Some("pl"));
     assert_eq!(new.locker_code.as_deref(), Some("WAW01TEST"));
+    assert!(new.present.unwrap().is_empty());
 }
 
 #[test]
-fn the_wire_answer_decodes_on_a_peer_that_knows_no_email_and_from_one() {
+fn the_wire_answer_decodes_on_a_peer_that_knows_no_email_and_no_present_and_from_one() {
     let address = Address {
         recipient: "Ann".into(),
         city: "Warsaw".into(),
@@ -250,13 +255,19 @@ fn the_wire_answer_decodes_on_a_peer_that_knows_no_email_and_from_one() {
     let mut answer = OrderAddress {
         address: address.clone(),
         email: None,
+        present: None,
     };
     assert_eq!(serde_json::to_value(&answer).unwrap(), old_answer);
     assert_eq!(serde_json::from_value::<OrderAddress>(old_answer).unwrap(), answer);
 
     answer.email = Some("ann@x.io".into());
+    answer.present = Some(Present {
+        message: "Best wishes".into(),
+        ..Present::default()
+    });
     let wire = serde_json::to_value(&answer).unwrap();
     assert_eq!(wire["email"], "ann@x.io");
+    assert_eq!(wire["present"], json!({"message": "Best wishes", "hide_prices": false}));
     assert_eq!(serde_json::from_value::<Address>(wire.clone()).unwrap(), address);
     assert_eq!(serde_json::from_value::<OrderAddress>(wire).unwrap(), answer);
 }
@@ -437,6 +448,24 @@ fn the_words_of_an_error_about_lockers() {
             "unknown_locker",
             "locker_phone_needed",
             "locker_fixed",
+        ]
+    );
+}
+
+#[test]
+fn the_words_of_a_refused_present() {
+    assert_eq!(
+        [
+            PRESENT_FIXED,
+            PRESENT_NOT_ALLOWED,
+            PRESENT_MESSAGE_REFUSED,
+            PRESENT_DAY_REFUSED
+        ],
+        [
+            "present_fixed",
+            "present_not_allowed",
+            "present_message_refused",
+            "present_day_refused"
         ]
     );
 }

@@ -357,7 +357,8 @@ SELECT s.order_id, s.user_id, s.status, s.tracking, \
        EXISTS (SELECT 1 FROM shipping.purged_users p WHERE p.user_id = s.user_id), \
        a.recipient, a.city, a.country, \
        to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), l.name || ' (' || l.code || ')', \
-       EXISTS (SELECT 1 FROM shipping.parcels p WHERE p.order_id = s.order_id AND p.replaced_at IS NULL) \
+       EXISTS (SELECT 1 FROM shipping.parcels p WHERE p.order_id = s.order_id AND p.replaced_at IS NULL), \
+       EXISTS (SELECT 1 FROM shipping.order_presents g WHERE g.order_id = s.order_id) \
   FROM shipping.shipments s LEFT JOIN shipping.addresses a ON a.order_id = s.order_id \
   LEFT JOIN shipping.order_lockers l ON l.order_id = s.order_id \
  WHERE s.status = $1 \
@@ -379,6 +380,7 @@ type ShipmentRow = (
     Option<String>,
     String,
     Option<String>,
+    bool,
     bool,
 );
 
@@ -431,8 +433,10 @@ fn ship_to(
 }
 
 fn shipment_item(r: ShipmentRow, carrier_set: bool) -> QueueItem {
-    let (order_id, user_id, status, tracking, purged, recipient, city, country, updated, locker, has_parcel) = r;
-    let page = (carrier_set || has_parcel).then(|| Link::Entity(shipment_ref(&order_id)));
+    let (order_id, user_id, status, tracking, purged, recipient, city, country, updated, locker, has_parcel, present) =
+        r;
+    let present = present && !purged;
+    let page = (carrier_set || has_parcel || present).then(|| Link::Entity(shipment_ref(&order_id)));
     let actions = match status.as_str() {
         "awaiting" if !purged => vec![MARK_SHIPPED.to_string()],
         "shipped" if !purged => vec![MARK_DELIVERED.to_string(), CORRECT_NUMBER.to_string()],
@@ -460,6 +464,10 @@ fn shipment_item(r: ShipmentRow, carrier_set: bool) -> QueueItem {
             },
             Cell {
                 link: page,
+                more: present
+                    .then(|| toned(CellKind::Badge, "present", Some(Tone::Info)))
+                    .into_iter()
+                    .collect(),
                 ..toned(CellKind::Badge, status.clone(), status_tone(&status))
             },
             if tracking.is_empty() || purged {
@@ -748,4 +756,4 @@ impl Provider for ShippingAdmin {
 
 #[cfg(test)]
 #[path = "admin_tests.rs"]
-mod tests;
+pub(crate) mod tests;

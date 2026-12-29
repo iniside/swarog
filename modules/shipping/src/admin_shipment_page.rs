@@ -6,7 +6,9 @@ use super::parcel_actions::{MARK_SEEN, SHIPMENT_ACTIONS};
 use super::return_page::whole_table;
 use super::returns::{user_cell, words};
 use super::*;
+use crate::present::present_of;
 use crate::service::is_uuid_text;
+use shippingapi::Present;
 
 pub(crate) const SHIPMENT_KIND: &str = "shipment";
 pub(crate) const SHIPMENT_HEADER: &str = "shipment.header";
@@ -59,7 +61,8 @@ pub(super) const SEEN_SQL: &str = concat!(
 const SHIPMENT_SQL: &str = concat!(
     "SELECT s.order_id, s.user_id, s.status, s.tracking, \
             EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = s.user_id) AS user_gone, \
-            a.recipient, a.city, a.country, l.name || ' (' || l.code || ')' AS locker, ",
+            a.recipient, a.city, a.country, l.name || ' (' || l.code || ')' AS locker, \
+            g.message, to_char(g.wished_on, 'YYYY-MM-DD') AS wished_day, g.hide_prices, ",
     utc!("f.paid_at"),
     " AS paid, ",
     utc!("f.refunded_at"),
@@ -69,6 +72,7 @@ const SHIPMENT_SQL: &str = concat!(
        FROM shipping.shipments s \
        LEFT JOIN shipping.addresses a ON a.order_id = s.order_id \
        LEFT JOIN shipping.order_lockers l ON l.order_id = s.order_id \
+       LEFT JOIN shipping.order_presents g ON g.order_id = s.order_id \
        LEFT JOIN shipping.order_facts f ON f.order_id = s.order_id \
       WHERE s.order_id = $1"
 );
@@ -151,6 +155,9 @@ pub(super) struct ShipmentFacts {
     city: Option<String>,
     country: Option<String>,
     locker: Option<String>,
+    message: Option<String>,
+    wished_day: Option<String>,
+    hide_prices: Option<bool>,
     paid: Option<String>,
     refunded: Option<String>,
     updated: String,
@@ -228,6 +235,20 @@ fn properties(items: Vec<(&str, Cell)>) -> PanelBody {
         item: None,
         code: None,
     }))
+}
+
+/// What whoever packs a present has to know.
+fn present_items(present: Present) -> [(&'static str, Cell); 3] {
+    let prices = if present.hide_prices {
+        toned(CellKind::Badge, "no prices in the parcel", Some(Tone::Warn))
+    } else {
+        text(CellKind::Text, "as in any order")
+    };
+    [
+        ("Message of the present", or_dash(CellKind::Text, Some(present.message))),
+        ("Wished day, not a promise", or_dash(CellKind::Text, present.wished_day)),
+        ("Prices of the present", prices),
+    ]
 }
 
 /// A table of the newest rows of `total`.
@@ -349,7 +370,8 @@ impl ShippingAdmin {
 
     pub(super) async fn shipment_facts(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let s = self.shown_shipment(req).await?;
-        Ok(properties(vec![
+        let present = present_of(s.message, s.wished_day, s.hide_prices).filter(|_| !s.user_gone);
+        let mut items = vec![
             ("Order", text(CellKind::Mono, s.order_id)),
             ("Buyer", user_cell(&s.user_id, s.user_gone)),
             (
@@ -362,7 +384,9 @@ impl ShippingAdmin {
             ),
             ("Paid", or_dash(CellKind::Time, s.paid)),
             ("Whole payment given back", or_dash(CellKind::Time, s.refunded)),
-        ]))
+        ];
+        items.extend(present.into_iter().flat_map(present_items));
+        Ok(properties(items))
     }
 
     /// Why an order has no parcel now.

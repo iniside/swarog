@@ -431,6 +431,7 @@ impl Kit {
         let to = OrderAddress {
             address: address(),
             email: email.map(str::to_owned),
+            present: None,
         };
         self.shipments.addresses.lock().unwrap().insert(order_id.into(), to);
     }

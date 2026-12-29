@@ -15,12 +15,14 @@ mod book_address;
 mod lockers;
 mod order_problems;
 mod parcels;
+mod present;
 mod returns;
 
 pub use book_address::*;
 pub use lockers::*;
 pub use order_problems::*;
 pub use parcels::*;
+pub use present::*;
 pub use returns::*;
 
 /// Where a shipment is. On the wire as `"awaiting"`, `"shipped"`, `"delivered"` or
@@ -97,13 +99,16 @@ pub struct Address {
 
 /// Where the fulfilling side sends an order and whom it writes to. `Shipments` answers it, no
 /// operation of `Delivery` does. On the wire the email stands beside the fields of `Address` and is
-/// left out when there is none, so a peer that knows only one of the two shapes decodes the other.
+/// left out when there is none, so a peer that knows only one of the two shapes decodes the other. So does the
+/// `present`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderAddress {
     #[serde(flatten)]
     pub address: Address,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub present: Option<Present>,
 }
 
 /// What a user saves in the address book, all of it at once: a body that leaves a field out is
@@ -128,12 +133,16 @@ pub struct SavedAddress {
     pub is_default: bool,
 }
 
-/// One order's shipment. `tracking` is empty until a tracking number is recorded.
+/// One order's shipment. `tracking` is empty until a tracking number is recorded. `present` is what the order has after
+/// `Delivery::set_address`: a caller that sent one and reads none asked a shipping too old to keep it. A page of
+/// shipments never tells it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shipment {
     pub order_id: String,
     pub status: ShipmentStatus,
     pub tracking: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub present: Option<Present>,
 }
 
 /// One page of the caller's shipments. `next_cursor` is opaque and empty on the last page: a
@@ -168,6 +177,9 @@ pub struct OrderShipment {
     /// somebody else's parcel under that number, and in the answer of an older server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parcel: Option<OrderParcel>,
+    /// Absent for an order that is no present, and in the answer of an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub present: Option<Present>,
 }
 
 /// What the fulfilling side (`erp`, the admin page) tells shipping and reads back.
@@ -198,9 +210,10 @@ pub trait Shipments: Send + Sync {
         idempotency_key: String,
     ) -> Result<(), Error>;
 
-    /// The delivery address of the order with the email given for it; `Ok(None)` when no address is
-    /// set (or it was purged). For an order to a parcel locker it is the locker's, with the code first in
-    /// `line2`, and from this call on `Delivery::set_address` refuses another locker.
+    /// The delivery address of the order with the email given for it and its present, all as of one moment;
+    /// `Ok(None)` when no address is set (or it was purged). From this call on `Delivery::set_address` refuses
+    /// another present. For an order to a parcel locker it is the locker's, with the code first in
+    /// `line2`, and another locker is refused too.
     #[retry_safe]
     async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error>;
 
@@ -250,6 +263,12 @@ pub trait Delivery: Send + Sync {
     /// about lockers starts with a `LOCKER_*` word, and none of them changes the order. `Status::Unavailable` without
     /// one is a store that cannot be asked or a kind of delivery this server does not know.
     ///
+    /// `present` says that the order is one. Without it the order keeps the present it has, and an empty one takes it
+    /// away. The first one with the first address and the same one again are always taken; any other, one more or one
+    /// less included, is refused once the order is paid or its address was read by `Shipments::address_for`. The
+    /// `wished_day` the order already has is taken also when it has come. An order of a company takes none. Each
+    /// refusal about a present starts with a `PRESENT_*` word.
+    ///
     /// Retry-safe because each call replaces the address, the email and the language together: without an
     /// `email`, or with a blank one, the order keeps no email, and without a `language` no language.
     #[http(
@@ -260,6 +279,7 @@ pub trait Delivery: Send + Sync {
         path_args(order_id = "id")
     )]
     #[retry_safe]
+    #[allow(clippy::too_many_arguments)]
     async fn set_address(
         &self,
         identity: Identity,
@@ -268,6 +288,7 @@ pub trait Delivery: Send + Sync {
         email: Option<String>,
         language: Option<String>,
         locker_code: Option<String>,
+        present: Option<Present>,
     ) -> Result<Shipment, Error>;
 
     /// The shipment of one of the caller's orders, paid or not. An order without an address,

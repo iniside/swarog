@@ -20,6 +20,7 @@ async fn set(k: &Kit, who: &Identity, order_id: &str, email: Option<&str>) -> Re
             email.map(str::to_owned),
             None,
             None,
+            None,
         )
         .await
         .map(|_| ())
@@ -143,6 +144,7 @@ async fn no_answer_to_the_customer_and_no_event_carries_the_email() {
             Some(EMAIL.into()),
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -185,7 +187,7 @@ async fn the_purge_deletes_the_email_and_a_late_write_leaves_none() {
         let (delivery, who, order_id) = (k.delivery.clone(), gone.clone(), late.clone());
         tokio::spawn(async move {
             delivery
-                .set_address(who, order_id, address("Jan"), Some(EMAIL.into()), None, None)
+                .set_address(who, order_id, address("Jan"), Some(EMAIL.into()), None, None, None)
                 .await
         })
     };

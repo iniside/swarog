@@ -373,7 +373,7 @@ the buyer sends, follows and orders requests, and managers decide on the page of
   delivery then have their net amounts.
 - `erp` keeps the `company_id` of `store.order_paid` in `erp.order_job_companies` and asks `find_order` for the rest when it makes the
   sales order. An error, an unknown order and an order without that very company all make the job wait and ask again, so the order is
-  never sold as a private one (`company_of` in `modules/erp/src/worker.rs`). A private order asks nothing.
+  never sold as a private one (`told_by_store` in `modules/erp/src/worker.rs`). A private order asks nothing.
 - The fake ERP keeps the company in `erp.fake_sales_order_companies` and shows it in "Fake ERP: sales orders". The Odoo adapter cannot
   write a company yet: the job parks, says so, and Odoo gets nothing.
 - The admin's Orders page shows the company under the buyer, and the net amount and the VAT of every order whose rates are known under
@@ -1087,7 +1087,7 @@ up itself and keeps the locker's own address, with the code first in the second 
 | 503 with no word | The store cannot be asked, or the order has a kind of delivery this version does not know |
 
 - **None of these changes the order**, which was made before. A repeat of the same call is safe.
-- **Until when it changes.** Until the payment, as an address does. `shipping.hand_out_address`, which answers the ERP's read, also marks the order
+- **Until when it changes.** Until the payment, as an address does. `shipping.hand_out_order`, which answers the ERP's read, also marks the order
   in `shipping.handed_lockers` under the lock that a change takes, so the ERP is never given a locker the customer then replaces. After either,
   the same locker is still taken with another name, phone or email, which reach only `shipping`; its address stays as it was. A paid order without
   a locker can still take its first.
@@ -1095,6 +1095,31 @@ up itself and keeps the locker's own address, with the code first in the second 
   the code under **Ship to**. The orders page of the store shows none, and the mails have no address. It is kept in `shipping.order_lockers`, deleted with the address.
 - **Upgrade.** No page may send `locker_code` before every gateway and shipping process runs this version: an older one drops it. An older shipping
   process also reads the address for the ERP without the mark. `shipping.setAddress` reads `Orders::find_order`; with a store too old for it the answer is 503.
+
+### An order that is a present
+
+`PUT /shipping/orders/{id}/address` takes an optional `present` beside `address`: `{"message": "...", "wished_day": "2027-01-15", "hide_prices": true}`
+(`modules/shipping/src/present.rs`). A field left out is empty.
+
+- **Told, kept, taken away.** Without `present` the order keeps the one it has; one with every field empty takes it away. The answer of the call and
+  `shipping.getMyShipment` repeat what the order has. A page that sent one and reads none asked an older process, which dropped it, and has to say so.
+- **The message** has at most 300 characters, trimmed; newlines are allowed, control and invisible characters are not.
+- **The wished day** is a wish and no promise: from tomorrow to 60 days ahead, by the days of Warsaw. The day the order already has is taken also when it has come,
+  so a repeat the next morning passes.
+- **Until when it changes.** Until the order is paid or `shipping.hand_out_order` gave its address to the ERP, which marks every order in `shipping.handed_orders`
+  under the lock a change takes. After either only the same present is taken; the one that comes with the first address always is.
+- **Who sees it.** `Shipments::address_for` answers it with the address and the email as of one moment. Shop → Shipping marks the order as a present, and the page of the shipment,
+  which such an order always has, shows the three fields. No event, log, refusal or mail carries the message, and no mail goes to the recipient. It is kept
+  in `shipping.order_presents` and deleted with the address.
+
+| Answer | Means |
+|---|---|
+| 409 `present_fixed` | The order is paid, or the ERP was given its address: its present stays as it is |
+| 400 `present_not_allowed` | An order of a company takes no present |
+| 400 `present_message_refused` | The message is too long or has characters it may not have |
+| 400 `present_day_refused` | The wished day is not a day from tomorrow to 60 days ahead |
+
+The words are `PRESENT_*` of `api/shipping/api/src/present.rs`. None of these changes the order or its address.
 
 ### The carrier of a parcel
 
@@ -1118,7 +1143,7 @@ order gets one.
   number that was corrected are not shown, and nothing of the parcel, the number included, once the account is deleted. "Parcels needing attention" on Shop → Shipping lists
   the parcels that went back, were given up or are not believed; one leaves it when the order is delivered or wholly refunded, the number is
   corrected, an operator marks it as seen or the account is deleted. While no carrier is set there is no list, and only an order that has a parcel from before
-  opens its page.
+  or is a present opens its page.
 - **The operator's actions** (`modules/shipping/src/admin_parcel_actions.rs`). "Correct the number" on a shipped order, in its row and on its page,
   with or without a carrier: it records `shipped` with the new number, and is refused when the shipment's number is no longer the one the form showed. "Mark as
   seen" on a row of the list and on the page, with a carrier. With the pretended carrier the page also has its clicks.

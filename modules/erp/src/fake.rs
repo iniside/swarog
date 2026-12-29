@@ -297,6 +297,7 @@ impl ErpAdapter for FakeErp {
         let customer = OrderAddress {
             address: order.address.clone(),
             email: order.email.clone(),
+            present: None,
         };
         sqlx::query_scalar(
             "WITH made AS ( \

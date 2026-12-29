@@ -267,7 +267,7 @@ async fn an_order_keeps_its_address_when_the_book_changes() {
     let saved = add(&k, &me, "home", false).await;
     let id = order(&k, &me);
     k.delivery
-        .set_address(me.clone(), id.clone(), saved.address.clone(), None, None, None)
+        .set_address(me.clone(), id.clone(), saved.address.clone(), None, None, None, None)
         .await
         .unwrap();
 

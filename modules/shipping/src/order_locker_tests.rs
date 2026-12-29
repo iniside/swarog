@@ -19,8 +19,8 @@ use crate::projection;
 use crate::tests::*;
 use crate::Service;
 
-const WAW: &str = "WAW01TEST";
-const KRA: &str = "KRA02TEST";
+pub(crate) const WAW: &str = "WAW01TEST";
+pub(crate) const KRA: &str = "KRA02TEST";
 
 /// The invented lockers with every street renamed by `street`, counting the lookups.
 #[derive(Default)]
@@ -58,11 +58,11 @@ fn service(k: &Kit, provider: Option<Arc<dyn PointsProvider>>) -> Arc<Service> {
     Arc::new(svc)
 }
 
-fn with_lockers(k: &Kit) -> Arc<Service> {
+pub(crate) fn with_lockers(k: &Kit) -> Arc<Service> {
     service(k, Some(Arc::new(Lockers::default())))
 }
 
-fn change(k: &Kit, id: &str, f: impl FnOnce(&mut Order)) {
+pub(crate) fn change(k: &Kit, id: &str, f: impl FnOnce(&mut Order)) {
     f(k.orders.found.lock().unwrap().get_mut(id).unwrap().as_mut().unwrap());
 }
 
@@ -79,18 +79,18 @@ fn delivered_by(k: &Kit, id: &str, kind: Option<&str>) {
     });
 }
 
-fn paid_in_store(k: &Kit, id: &str) {
+pub(crate) fn paid_in_store(k: &Kit, id: &str) {
     change(k, id, |o| o.paid_at = Some("2026-12-24T10:00:00Z".into()));
 }
 
-fn locker_order(k: &Kit, owner: &Identity) -> String {
+pub(crate) fn locker_order(k: &Kit, owner: &Identity) -> String {
     let id = order(k, owner);
     delivered_by(k, &id, Some(DELIVERY_KIND_LOCKER));
     id
 }
 
 /// What a caller sends with a code: a person and no place.
-fn person(name: &str) -> Address {
+pub(crate) fn person(name: &str) -> Address {
     Address {
         recipient: name.into(),
         phone: "+48100200300".into(),
@@ -99,11 +99,11 @@ fn person(name: &str) -> Address {
 }
 
 async fn put(svc: &Service, who: &Identity, id: &str, a: Address, code: Option<&str>) -> Result<Shipment, Error> {
-    svc.set_address(who.clone(), id.into(), a, None, None, code.map(str::to_owned))
+    svc.set_address(who.clone(), id.into(), a, None, None, code.map(str::to_owned), None)
         .await
 }
 
-fn refused<T: std::fmt::Debug>(said: Result<T, Error>, status: Status, word: &str) {
+pub(crate) fn refused<T: std::fmt::Debug>(said: Result<T, Error>, status: Status, word: &str) {
     let e = said.unwrap_err();
     assert_eq!(e.status, status, "{}", e.msg);
     assert!(e.msg.starts_with(&format!("{word}: ")), "{word}: {}", e.msg);
@@ -144,7 +144,7 @@ async fn rows(pool: &PgPool, id: &str) -> (i64, i64) {
 }
 
 /// Waits until a session waits for a lock that `holder` has, and answers its pid.
-async fn blocked_by(pool: &PgPool, holder: i32) -> i32 {
+pub(crate) async fn blocked_by(pool: &PgPool, holder: i32) -> i32 {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let waiting: Option<i32> = sqlx::query_scalar(
@@ -163,7 +163,7 @@ async fn blocked_by(pool: &PgPool, holder: i32) -> i32 {
     }
 }
 
-async fn pid(conn: &mut sqlx::PgConnection) -> i32 {
+pub(crate) async fn pid(conn: &mut sqlx::PgConnection) -> i32 {
     sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(conn)
         .await
@@ -320,7 +320,7 @@ async fn the_erp_is_given_the_lockers_own_lines_and_not_the_callers() {
     cleanup(&pool, &id).await;
 }
 
-/// One question to store and none to the source of lockers, and no lock when the ERP reads the address.
+/// One question to store and none to the source of lockers. The ERP's read waits for a change of the order.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_order_by_courier_is_as_before() {
     let Some(pool) = test_pool().await else { return };
@@ -344,12 +344,12 @@ async fn an_order_by_courier_is_as_before() {
         .execute(&mut *held)
         .await
         .unwrap();
-    let read = tokio::time::timeout(Duration::from_secs(10), svc.address_for(id.clone())).await;
-    assert_eq!(
-        read.expect("a courier's address takes no lock").unwrap(),
-        Some(to(address("Anna")))
-    );
+    let holder = pid(&mut held).await;
+    let (reading, order_id) = (svc.clone(), id.clone());
+    let reading = tokio::spawn(async move { reading.address_for(order_id).await });
+    blocked_by(&pool, holder).await;
     held.rollback().await.unwrap();
+    assert_eq!(reading.await.unwrap().unwrap(), Some(to(address("Anna"))));
     assert_eq!(rows(&pool, &id).await, (0, 0));
 
     let bad = put(&svc, &owner, &id, person("Jan"), None).await.unwrap_err();
@@ -459,7 +459,7 @@ async fn a_change_that_waits_for_the_erps_read_is_refused() {
 
     let mut reading = pool.begin().await.unwrap();
     let reader = pid(&mut reading).await;
-    sqlx::query("SELECT * FROM shipping.hand_out_address($1)")
+    sqlx::query("SELECT * FROM shipping.hand_out_order($1)")
         .bind(&id)
         .execute(&mut *reading)
         .await
@@ -595,6 +595,7 @@ async fn an_order_takes_its_locker_over_the_edge() {
             None,
             None,
             code.map(str::to_owned),
+            None,
         )
     };
 

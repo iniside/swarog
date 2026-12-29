@@ -1,5 +1,5 @@
 //! The parcel locker of an order: which one it may take, the address it brings and until when it can change. The
-//! provider is asked before a transaction opens. `set_address` and `hand_out_address` lock the order's row in
+//! provider is asked before a transaction opens. `set_address` and `hand_out_order` lock the order's row in
 //! `shipments` before either reads the locker or its mark, so the ERP is given the locker the order keeps.
 
 use opsapi::{Error, Status};
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS shipping.handed_lockers (
 	handed_at timestamptz NOT NULL DEFAULT now()
 );
 
--- The address of an order for the ERP. VOLATILE, so that each statement sees what was committed while the one
+-- What a process that knows no presents calls for `shipping.hand_out_order`. VOLATILE, so that each statement sees what was committed while the one
 -- before it waited: a locker is read after the lock that a change of it holds. An order by courier takes no lock.
 CREATE OR REPLACE FUNCTION shipping.hand_out_address(p_order text) RETURNS TABLE (
 	recipient text, line1 text, line2 text, postal_code text, city text, country text, phone text, email text
@@ -59,7 +59,7 @@ SELECT l.carrier, l.code, l.name, h.order_id IS NOT NULL, a.line1, a.line2, a.po
 
 type KeptLocker = (String, String, String, bool, String, String, String, String, String);
 
-fn refusal(status: Status, word: &str, text: &str) -> Error {
+pub(crate) fn refusal(status: Status, word: &str, text: &str) -> Error {
     Error::new(status, format!("{word}: {text}"))
 }
 

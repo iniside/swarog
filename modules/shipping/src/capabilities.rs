@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use shippingapi::{
     Address, AddressEntry, BookAddressAnswer, Delivery, Locker, OrderAddress, OrderReturn, OrderReturns, OrderShipment,
-    ProblemChoice, ReturnRequest, SavedAddress, Shipment, ShipmentPage, ShipmentStatus, Shipments,
+    Present, ProblemChoice, ReturnRequest, SavedAddress, Shipment, ShipmentPage, ShipmentStatus, Shipments,
 };
 
 use crate::service::Service;
@@ -46,8 +46,9 @@ impl Delivery for Service {
         email: Option<String>,
         language: Option<String>,
         locker_code: Option<String>,
+        present: Option<Present>,
     ) -> Result<Shipment, Error> {
-        Service::set_address(self, identity, order_id, address, email, language, locker_code).await
+        Service::set_address(self, identity, order_id, address, email, language, locker_code, present).await
     }
 
     async fn get_my_shipment(&self, identity: Identity, order_id: String) -> Result<OrderShipment, Error> {

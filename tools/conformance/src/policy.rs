@@ -35,6 +35,8 @@ mod policy_roadmaps;
 mod policy_saved_views;
 #[path = "policy_shipping_lockers.rs"]
 mod policy_shipping_lockers;
+#[path = "policy_shipping_present.rs"]
+mod policy_shipping_present;
 #[path = "policy_shipping_returns.rs"]
 mod policy_shipping_returns;
 #[path = "policy_store_company.rs"]
@@ -974,6 +976,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_lorehub_merges::input_policies());
     rows.extend(policy_opinions::input_policies());
     rows.extend(policy_shipping_lockers::input_policies());
+    rows.extend(policy_shipping_present::input_policies());
     rows.extend(policy_shipping_returns::input_policies());
     rows.extend(policy_review_drafts::input_policies());
     rows.extend(policy_review_merging::input_policies());
@@ -5154,6 +5157,7 @@ fn shipping() -> Entry {
                     policy_shipping_returns::note_case(),
                     policy_shipping_lockers::query_case(),
                     policy_shipping_lockers::code_case(),
+                    policy_shipping_present::message_case(),
                     CapCase {
                         name: "shipping set address recipient",
                         cap: shippingapi::MAX_RECIPIENT_BYTES,

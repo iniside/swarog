@@ -310,7 +310,7 @@ render: () => {
   const t = panel({ c: pg("shipping", "DataTable"), flush: true, title: "Shipments", meta: String(sh.length),
     body: table({ searchPlaceholder: "Order id, user or tracking", filters: [{ k: "Status", v: "any" }],
       cols: [{ label: "Order" }, { label: "Buyer" }, { label: "Status" }, { label: "Tracking" }, { label: "Ship to" }, { label: "Updated" }, { label: "" }],
-      rows: sh.map(x => [mono(x.order), UI.userCell(x.user), badge(x.status, shipTone[x.status]), x.tracking ? mono(x.tracking) : dash,
+      rows: sh.map(x => [mono(x.order), UI.userCell(x.user), badge(x.status, shipTone[x.status]) + (x.present ? ` ${badge("present", "info")}` : ""), x.tracking ? mono(x.tracking) : dash,
         x.purged ? badge("address purged", "err") : `${esc(x.recipient)}<div class="muted" style="font-size:11.5px">${esc(x.city)}, ${esc(x.country)}</div>`, dim(x.at), `<span class="row" style="justify-content:flex-end">${acts(x)}</span>`]),
       total: `${sh.length} shipments`, page: "1 / 1" }) });
   const jobs = panel({ c: pg("shipping", "DataTable"), flush: true, title: "Fulfilment jobs needing attention", meta: String(S.fulfilJobs.length),

@@ -101,6 +101,7 @@ impl Delivery for FakePerson {
         _email: Option<String>,
         _language: Option<String>,
         _locker_code: Option<String>,
+        _present: Option<shippingapi::Present>,
     ) -> Result<Shipment, Error> {
         unreachable!("no start asks this")
     }

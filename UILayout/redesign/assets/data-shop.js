@@ -86,7 +86,7 @@ DATA.shop = (() => {
   periods: [[1, "2026-08-14", "paid", "4900", "", 1, ""]], orders: [[1, 1, "o-7c08", 4900, "paid", "2026-08-14 10:31"]], mails: [], changes: [["2026-11-02 09:20", "ola", "resumed", ""]] },
   ];
   const shipments = [
-{ order: "o-7c08", user: "MiraVoss", status: "awaiting", tracking: "", recipient: "Mira Voss", city: "Wroclaw", country: "PL", paid: true, at: "2026-12-20 17:41" },
+{ order: "o-7c08", user: "MiraVoss", status: "awaiting", tracking: "", recipient: "Mira Voss", city: "Wroclaw", country: "PL", paid: true, present: true, at: "2026-12-20 17:41" },
 { order: "o-7b52", user: "kestrel", status: "shipped", tracking: "DPD-0049913320", recipient: "K. Estrel", city: "Gdansk", country: "PL", paid: true, at: "2026-12-19 15:20" },
 { order: "o-7a31", user: "Volkhv", status: "delivered", tracking: "DPD-0049901177", recipient: "V. Olkhv", city: "Poznan", country: "PL", paid: true, at: "2026-12-17 09:02" },
 { order: "o-7955", user: "NightOwl_77", status: "cancelled", tracking: "", recipient: "Night Owl", city: "Krakow", country: "PL", paid: true, at: "2026-12-17 10:40" },

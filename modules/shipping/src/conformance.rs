@@ -97,7 +97,7 @@ fn address() -> Address {
 
 fn address_rejected(a: Address) -> bool {
     rejected(|svc| async move {
-        svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), a, None, None, None)
+        svc.set_address(Identity::user(PROBE_USER), PROBE_ID.into(), a, None, None, None, None)
             .await
     })
 }
@@ -175,6 +175,7 @@ pub fn conformance_address_email_rejected(len: usize) -> bool {
             Some(email),
             None,
             None,
+            None,
         )
         .await
     });
@@ -202,6 +203,28 @@ pub fn conformance_address_locker_code_rejected(len: usize) -> bool {
             None,
             None,
             Some(text(len)),
+            None,
+        )
+        .await
+    })
+}
+
+/// Without a store an order with a message within the cap is `Internal`, so only the cap answers `Invalid`.
+#[doc(hidden)]
+pub fn conformance_present_message_rejected(len: usize) -> bool {
+    let present = shippingapi::Present {
+        message: text(len),
+        ..Default::default()
+    };
+    rejected(|svc| async move {
+        svc.set_address(
+            Identity::user(PROBE_USER),
+            PROBE_ID.into(),
+            address(),
+            None,
+            None,
+            None,
+            Some(present),
         )
         .await
     })
@@ -316,7 +339,15 @@ fn without_orders() -> Service {
 #[doc(hidden)]
 pub async fn conformance_orders_outage() -> Result<(), Error> {
     without_orders()
-        .set_address(Identity::user(PROBE_USER), PROBE_ID.into(), address(), None, None, None)
+        .set_address(
+            Identity::user(PROBE_USER),
+            PROBE_ID.into(),
+            address(),
+            None,
+            None,
+            None,
+            None,
+        )
         .await
         .map(|_| ())
 }

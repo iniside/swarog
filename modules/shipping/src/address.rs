@@ -1,13 +1,14 @@
-use opsapi::{Error, Identity};
+use opsapi::{Error, Identity, Status};
 use shippingapi::{
     Address, OrderAddress, Shipment, ShipmentPage, ShipmentStatus, COUNTRY_CODE_BYTES, DEFAULT_PAGE_LIMIT,
     MAX_ADDRESS_LINE_BYTES, MAX_CITY_BYTES, MAX_CURSOR_BYTES, MAX_EMAIL_BYTES, MAX_PAGE_LIMIT, MAX_PHONE_BYTES,
-    MAX_POSTAL_CODE_BYTES, MAX_RECIPIENT_BYTES, ORDER_LANGUAGES,
+    MAX_POSTAL_CODE_BYTES, MAX_RECIPIENT_BYTES, ORDER_LANGUAGES, PRESENT_NOT_ALLOWED,
 };
 
-use crate::order_locker::{checked_code, keep_locker, locker_address};
+use crate::order_locker::{checked_code, keep_locker, locker_address, refusal};
+use crate::present::{checked_present, keep_present, present_of};
 use crate::service::{caller, emit_status, internal, is_uuid_text, lock_live_user, parse_status, Service};
-use shippingapi::Locker;
+use shippingapi::{Locker, Present};
 use sqlx::PgConnection;
 
 const LOCK_FACTS_SQL: &str = "\
@@ -38,6 +39,13 @@ DELETE FROM shipping.order_languages WHERE order_id = $1 AND $10::text IS NULL \
 INSERT INTO shipping.order_lockers (order_id, carrier, code, name) \
 SELECT order_id, $11, $12, $13 FROM kept WHERE $12::text IS NOT NULL \
 ON CONFLICT (order_id) DO UPDATE SET carrier = EXCLUDED.carrier, code = EXCLUDED.code, name = EXCLUDED.name \
+), gifted AS ( \
+INSERT INTO shipping.order_presents (order_id, message, wished_on, hide_prices) \
+SELECT order_id, $15, $16::text::date, $17 FROM kept WHERE $14 AND $15::text IS NOT NULL \
+ON CONFLICT (order_id) DO UPDATE SET message = EXCLUDED.message, wished_on = EXCLUDED.wished_on, \
+       hide_prices = EXCLUDED.hide_prices \
+), ungifted AS ( \
+DELETE FROM shipping.order_presents WHERE order_id = $1 AND $14 AND $15::text IS NULL \
 ) \
 INSERT INTO shipping.order_emails (order_id, email) SELECT order_id, $9 FROM kept WHERE $9::text IS NOT NULL \
 ON CONFLICT (order_id) DO UPDATE SET email = EXCLUDED.email";
@@ -144,8 +152,8 @@ pub(crate) fn resolve_limit(limit: i64) -> Result<i64, Error> {
 
 /// Where the address an order is given comes from.
 pub(crate) enum AddressSource<'a> {
-    /// Checked by the caller; with a locker it is the locker's.
-    Given(Address, Option<Box<Locker>>),
+    /// Checked by the caller; with a locker it is the locker's. The present is the one the call names.
+    Given(Address, Option<Box<Locker>>, Option<Box<Present>>),
     /// The entry of this id in the owner's book, read under the user's lock.
     Book(&'a str),
 }
@@ -154,6 +162,7 @@ pub(crate) enum AddressSource<'a> {
 pub(crate) enum Written {
     Stored {
         tracking: String,
+        present: Option<Present>,
     },
     AccountDeleted,
     Refunded,
@@ -189,6 +198,7 @@ async fn book_entry(conn: &mut PgConnection, user: &str, address_id: &str) -> Re
 }
 
 impl Service {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_address(
         &self,
         identity: Identity,
@@ -197,6 +207,7 @@ impl Service {
         email: Option<String>,
         language: Option<String>,
         locker_code: Option<String>,
+        present: Option<Present>,
     ) -> Result<Shipment, Error> {
         let user = caller(&identity, "set a delivery address")?;
         let code = checked_code(locker_code.as_deref())?;
@@ -207,25 +218,34 @@ impl Service {
         }
         let email = checked_email(email)?;
         check_language(language.as_deref())?;
+        let present = present.map(checked_present).transpose()?;
         if !is_uuid_text(&order_id) {
             return Err(Error::not_found("no such order"));
         }
         let order = self.order_to_address(&user, &order_id).await?;
+        if order.company.is_some() && present.as_ref().is_some_and(|p| !p.is_empty()) {
+            return Err(refusal(
+                Status::Invalid,
+                PRESENT_NOT_ALLOWED,
+                "an order of a company cannot be a present",
+            ));
+        }
         let locker = self.locker_for(&order, code.as_deref(), &address.phone).await?;
         let address = match &locker {
             Some(locker) => locker_address(address, locker)?,
             None => address,
         };
-        let source = AddressSource::Given(address, locker.map(Box::new));
+        let source = AddressSource::Given(address, locker.map(Box::new), present.map(Box::new));
         let paid = order.paid_at.is_some();
         match self
             .write_order_address(&user, &order_id, paid, source, email, language)
             .await?
         {
-            Written::Stored { tracking } => Ok(Shipment {
+            Written::Stored { tracking, present } => Ok(Shipment {
                 order_id,
                 status: ShipmentStatus::Awaiting,
                 tracking,
+                present,
             }),
             Written::AccountDeleted => Err(Error::not_found("no such order")),
             Written::Refunded => Err(Error::conflict("a refunded order is not shipped")),
@@ -234,7 +254,7 @@ impl Service {
         }
     }
 
-    /// The one write of an order's address, email and language, and of the shipment the first one creates. The
+    /// The one write of an order's address, email, language and present, and of the shipment the first one creates. The
     /// caller has checked that the order is `user`'s; `paid` is what store said then. Locks the user, then the
     /// order's rows.
     pub(crate) async fn write_order_address(
@@ -250,11 +270,11 @@ impl Service {
         if !lock_live_user(&mut tx, user).await.map_err(internal)? {
             return Ok(Written::AccountDeleted);
         }
-        let (mut address, mut locker) = match source {
-            AddressSource::Given(address, locker) => (address, locker),
+        let (mut address, mut locker, wanted) = match source {
+            AddressSource::Given(address, locker, present) => (address, locker, present),
             AddressSource::Book(address_id) => match book_entry(&mut tx, user, address_id).await? {
                 Some(address) if check_address(&address).is_err() => return Ok(Written::AddressUnusable),
-                Some(address) => (address, None),
+                Some(address) => (address, None, None),
                 None => return Ok(Written::AddressGone),
             },
         };
@@ -273,6 +293,7 @@ impl Service {
                 .await
                 .map_err(internal)?
         };
+        let first = created.is_some();
         let tracking = match created {
             Some(tracking) => {
                 emit_status(&self.bus, &mut tx, order_id, user, ShipmentStatus::Awaiting, &tracking)
@@ -299,6 +320,8 @@ impl Service {
                 }
             }
         };
+        let kept = keep_present(&mut tx, order_id, first, paid || paid_told, wanted.map(|p| *p)).await?;
+        let present = kept.now.as_ref();
         sqlx::query(UPSERT_ADDRESS_SQL)
             .bind(order_id)
             .bind(&address.recipient)
@@ -313,32 +336,54 @@ impl Service {
             .bind(locker.as_ref().map(|l| &l.carrier))
             .bind(locker.as_ref().map(|l| &l.code))
             .bind(locker.as_ref().map(|l| &l.name))
+            .bind(kept.changed)
+            .bind(present.map(|p| &p.message))
+            .bind(present.and_then(|p| p.wished_day.as_ref()))
+            .bind(present.map(|p| p.hide_prices))
             .execute(&mut *tx)
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
-        Ok(Written::Stored { tracking })
+        Ok(Written::Stored {
+            tracking,
+            present: kept.now,
+        })
     }
 
     pub(crate) async fn address_for(&self, order_id: String) -> Result<Option<OrderAddress>, Error> {
-        type Row = (String, String, String, String, String, String, String, Option<String>);
-        let row: Option<Row> = sqlx::query_as("SELECT * FROM shipping.hand_out_address($1)")
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<bool>,
+        );
+        let row: Option<Row> = sqlx::query_as("SELECT * FROM shipping.hand_out_order($1)")
             .bind(&order_id)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
         Ok(row.map(
-            |(recipient, line1, line2, postal_code, city, country, phone, email)| OrderAddress {
-                address: Address {
-                    recipient,
-                    line1,
-                    line2,
-                    postal_code,
-                    city,
-                    country,
-                    phone,
-                },
-                email,
+            |(recipient, line1, line2, postal_code, city, country, phone, email, message, day, hide_prices)| {
+                OrderAddress {
+                    address: Address {
+                        recipient,
+                        line1,
+                        line2,
+                        postal_code,
+                        city,
+                        country,
+                        phone,
+                    },
+                    email,
+                    present: present_of(message, day, hide_prices),
+                }
             },
         ))
     }
@@ -366,6 +411,7 @@ impl Service {
                 order_id,
                 status: parse_status(&status)?,
                 tracking,
+                present: None,
             });
         }
         let next_cursor = match (more, items.last()) {

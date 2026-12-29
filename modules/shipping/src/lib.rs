@@ -20,6 +20,8 @@
 //! Parcel lockers come from the provider `SHIPPING_POINTS_PROVIDER` names, none when it is unset (`points`). An order whose
 //! delivery method is a locker takes the locker's address (`order_lockers`) and keeps it once it is paid or `address_for`
 //! gave it to the ERP (`handed_lockers`); both rows go with the address (`order_locker`).
+//! An order can be a present (`order_presents`): told with the address, deleted with it, and kept as it is once the order is
+//! paid or `address_for` gave it to the ERP (`handed_orders`, `present`).
 //! A shipped order with a number gets a parcel (`parcels`) in the transaction that records either, while a carrier is set
 //! (`carrier`). `SHIPPING_CARRIER_PROVIDER` names it, none when it is unset; `fake` is a pretended one (`carrier_fake`).
 //! A worker asks it about the parcels that are due (`parcel_worker`) and records a delivery it tells of; the sweep deletes the
@@ -45,6 +47,7 @@ mod parcels;
 mod parcels_schema;
 mod points;
 mod points_fake;
+mod present;
 mod problem_choice;
 mod projection;
 mod return_mail;
@@ -235,6 +238,7 @@ impl Module for ShippingModule {
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .sql(order_locker::ORDER_LOCKERS_DDL)
+            .sql(present::PRESENTS_DDL)
             .sql(returns_schema::RETURNS_DDL)
             .sql(return_refunds_schema::RETURN_REFUNDS_DDL)
             .sql(return_mail::RETURN_MAIL_DDL)
@@ -515,6 +519,8 @@ mod parcel_read_tests;
 mod parcel_worker_tests;
 #[cfg(test)]
 mod parcels_tests;
+#[cfg(test)]
+mod present_tests;
 #[cfg(test)]
 mod return_mail_tests;
 #[cfg(test)]

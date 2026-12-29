@@ -1,7 +1,7 @@
 //! The owner's read of one order's shipment.
 
 use opsapi::{Error, Identity};
-use shippingapi::{Address, OrderLocker, OrderParcel, OrderShipment};
+use shippingapi::{Address, OrderLocker, OrderParcel, OrderShipment, Present};
 use sqlx::types::Json;
 
 use crate::service::{caller, internal, is_uuid_text, parse_status, Service};
@@ -44,6 +44,19 @@ macro_rules! parcel {
     };
 }
 
+macro_rules! locker {
+    () => {
+        "CASE WHEN l.order_id IS NOT NULL THEN json_build_object('carrier', l.carrier, 'code', l.code, 'name', l.name) END"
+    };
+}
+
+macro_rules! present {
+    () => {
+        "CASE WHEN g.order_id IS NOT NULL THEN json_build_object(\
+           'message', g.message, 'wished_day', to_char(g.wished_on, 'YYYY-MM-DD'), 'hide_prices', g.hide_prices) END"
+    };
+}
+
 // A refund cancels without a record, and a later tracking correction adds one: LEAST keeps the refund's time.
 const MY_SHIPMENT_SQL: &str = concat!(
     "SELECT s.status, s.tracking, ",
@@ -56,12 +69,17 @@ const MY_SHIPMENT_SQL: &str = concat!(
         first_record!("cancelled"),
         "), f.refunded_at) END"
     )),
-    ", a.recipient, a.line1, a.line2, a.postal_code, a.city, a.country, a.phone, l.carrier, l.code, l.name, ",
+    ", a.recipient, a.line1, a.line2, a.postal_code, a.city, a.country, a.phone, ",
+    locker!(),
+    ", ",
     parcel!(),
+    ", ",
+    present!(),
     " \
        FROM shipping.shipments s \
        JOIN shipping.addresses a ON a.order_id = s.order_id \
        LEFT JOIN shipping.order_lockers l ON l.order_id = s.order_id \
+       LEFT JOIN shipping.order_presents g ON g.order_id = s.order_id \
        LEFT JOIN shipping.order_facts f ON f.order_id = s.order_id \
        LEFT JOIN shipping.parcels p ON p.order_id = s.order_id AND p.replaced_at IS NULL \
                                    AND p.tracking = s.tracking AND p.doubted_at IS NULL \
@@ -81,10 +99,9 @@ type Row = (
     String,
     String,
     String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
+    Option<Json<OrderLocker>>,
     Option<Json<OrderParcel>>,
+    Option<Json<Present>>,
 );
 
 impl Service {
@@ -113,10 +130,9 @@ impl Service {
             city,
             country,
             phone,
-            carrier,
-            code,
-            name,
+            locker,
             parcel,
+            present,
         ) = row.ok_or_else(missing)?;
         Ok(OrderShipment {
             order_id,
@@ -134,11 +150,9 @@ impl Service {
                 country,
                 phone,
             },
-            locker: carrier
-                .zip(code)
-                .zip(name)
-                .map(|((carrier, code), name)| OrderLocker { carrier, code, name }),
+            locker: locker.map(|Json(locker)| locker),
             parcel: parcel.map(|Json(parcel)| parcel),
+            present: present.map(|Json(present)| present),
         })
     }
 }

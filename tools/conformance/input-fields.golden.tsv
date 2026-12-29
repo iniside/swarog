@@ -622,6 +622,8 @@ shipping.setAddress	email	external
 shipping.setAddress	language	external
 shipping.setAddress	locker_code	external
 shipping.setAddress	order_id	external
+shipping.setAddress	present.message	external
+shipping.setAddress	present.wished_day	external
 shipping.setAddressFromBook	address_id	wire
 shipping.setAddressFromBook	email	wire
 shipping.setAddressFromBook	language	wire

@@ -56,6 +56,26 @@ async fn queue(a: &ShippingAdmin, order_id: &str, tab: &str) -> Vec<QueueItem> {
     }
 }
 
+/// Whether the row of a paid order says that it is a present and opens its page, and what the page tells of it.
+pub(crate) async fn present_seen(svc: &Arc<Service>, order_id: &str) -> (bool, Vec<(String, String)>) {
+    let a = ShippingAdmin::new(svc.clone());
+    let status = &queue(&a, order_id, "awaiting").await[0].cells[1];
+    let row = (status.link.is_some(), status.more.iter().any(|c| c.value == "present"));
+    assert_eq!(row.0, row.1, "without a carrier only a present opens the page");
+    let facts = return_page::tests::page(&a, SHIPMENT_FACTS, shipment_page::SHIPMENT_KIND, order_id);
+    match facts.await.unwrap().primitive {
+        Primitive::PropertyList(p) => {
+            let told = p.items.into_iter().map(|(name, cell)| (name, cell.value));
+            (
+                row.1,
+                told.filter(|(name, _)| name.contains("present") || name.contains("Wished"))
+                    .collect(),
+            )
+        }
+        other => panic!("expected the facts, got {other:?}"),
+    }
+}
+
 async fn paid_shipment(k: &Kit) -> String {
     let owner = user();
     let id = shipment(k, &owner).await;
