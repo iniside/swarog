@@ -126,6 +126,9 @@ Below the invitations, managers and accountants find the orders of the company (
 (`/account/company/:companyId/orders/:id`, `src/live/account/CompanyOrderPage.tsx`). The maker is named by the list of people, and somebody who is not in it any more is
 "a former person". A server or a key without `store.companyOrders` and `store.companyOrder` shows no orders.
 
+A product with an offer of `subscriptions` is bought one time or subscribed to: `src/features/subscribe/BuyChoice.tsx` on its page leads to `/subscribe/<product>`
+(`src/live/SubscribePage.tsx`, `src/live/subscribing.ts`; `docs/reference/subscriptions.md`, **The start page**).
+
 The checkout (`src/live/checkout/`, `/checkout`) asks for sign-in or goes on without an account, then takes the delivery method
 (`GET /store/delivery-methods`) and then the email and address. With a parcel locker the customer finds one on the delivery step (`LockerSearch.tsx`,
 `POST /shipping/lockers/search`; the key needs `shipping.searchLockers`) and then gives only a name, email and phone: the page sends the locker's code and no
@@ -188,6 +191,7 @@ Features the backend does not have yet are marked **Planned** in the event strea
 | `/products` | Product listing: filters in the URL (`category`, `max`, `stock`, `wood`, `engr`, `rating`, `sort`), grid or list, mobile filter drawer |
 | `/search?q=` | Search: classic results with facets and "did you mean", or the agent's reasoned picks for a request written in plain words |
 | `/product/:id` | Product page: gallery and 3D view, variants, live stock, engraving, buy box, ask-the-agent, specs, care, reviews with agent summary, questions, bundles, recommendations |
+| `/subscribe/:id` | Subscribing to a product (care oil): rhythm, quantity, delivery, address, card, the total and the consent; signed out, no card, no address, a changed price, no answer |
 | `/product/:id/configure` | 3D configurator: handle wood, finish, engraving, live itemised price |
 | `/compare` | Compare up to three products, with the agent's comparison on one criterion |
 | `/wishlist` | Wishlist with price-drop and back-in-stock alerts |

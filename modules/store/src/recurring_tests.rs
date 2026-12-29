@@ -102,7 +102,14 @@ async fn an_order_costs_what_its_price_said() {
         assert_eq!((made.lines.len(), made.lines[0].unit_price), (1, unit_price));
         assert_eq!(made.lines_total, Some(told.products_total));
         assert_eq!((made.state, made.lines[0].list_price), (OrderState::Pending, None));
-        assert_eq!(made.recurring, Some(OrderRecurring { percent, list_price }));
+        assert_eq!(
+            made.recurring,
+            Some(OrderRecurring {
+                percent,
+                list_price,
+                charging: Some(false)
+            })
+        );
         assert_eq!(minutes_left(&k, &made.id).await, 35);
     }
 

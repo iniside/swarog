@@ -10,6 +10,7 @@ import { Empty, StateView } from '../app/StateView';
 import { useStock } from '../features/stock';
 import { useI18n, useText } from '../i18n/core';
 import { percentOff } from '../lib/reduction';
+import { BuyChoice } from '../features/subscribe/BuyChoice';
 import { AddToCart } from './AddToCart';
 import { ProductAlerts } from './ProductAlerts';
 import { useCompany } from './company';
@@ -21,7 +22,9 @@ import { Gallery } from './Gallery';
 import { HeartButton } from './Heart';
 import { ReviewsSection } from './ReviewsSection';
 import { SetOffers } from './SetOffers';
+import { subscribePage } from './subscribing';
 import { liveText } from './text';
+import { useOffers } from './useOffers';
 import { useFamily } from './useFamily';
 
 /** No axis value holds a control character, so this checks none. */
@@ -110,6 +113,9 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
     if (named) void choose(named);
   }, [named]);
 
+  // Nothing is subscribed to for a company.
+  const offer = useOffers(companyId === undefined ? family.variants.map((v) => v.id) : []).find((one) => one.productId === chosen?.id);
+
   const name = localized(family.names, lang, family.name);
   useEffect(() => {
     const before = document.title;
@@ -158,7 +164,11 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
             {family.variants.length === 0 && <StockIndicator tone="neutral" label={x.notOnSale} />}
           </div>
           {(family.variants.length > 1 || gone) && <Picker family={family} chosen={chosen} onChoose={choose} />}
-          {chosen && <AddToCart key={chosen.id} family={family} variant={chosen} />}
+          {chosen && (
+            <BuyChoice offer={offer} soldOut={chosen.available <= 0} to={(rhythm, quantity) => subscribePage(chosen.id, { rhythm, quantity })}>
+              <AddToCart key={chosen.id} family={family} variant={chosen} />
+            </BuyChoice>
+          )}
           {chosen && <ProductAlerts variant={chosen} name={name} />}
           {reviewed && <HeartButton target={{ familyId: family.id, productId: reviewed, productIds: [reviewed, ...family.variants.map((v) => v.id)] }} name={name} />}
           {description && <p className="max-w-prose whitespace-pre-line type-body-lg text-muted">{description}</p>}

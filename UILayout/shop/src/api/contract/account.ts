@@ -173,7 +173,7 @@ export interface AccountApi {
   saveNotifications(customer_id: string, settings: NotificationSettings): Promise<void>;
   loyalty(customer_id: string): Promise<LoyaltyAccount>;
   subscriptions(customer_id: string): Promise<Subscription[]>;
-  startSubscription(customer_id: string, input: { product_id: string; interval_months: number }): Promise<Subscription>;
+  startSubscription(customer_id: string, input: { product_id: string; interval_months: number; quantity: number }): Promise<Subscription>;
   updateSubscription(customer_id: string, id: string, patch: Partial<Pick<Subscription, 'interval_months' | 'state' | 'next_at' | 'skip_next' | 'quantity' | 'obstacle' | 'charging' | 'take_up_until'>>): Promise<Subscription>;
   savedCards(customer_id: string): Promise<SavedCard[]>;
   /** What the provider's page would do: the card typed there is saved. */

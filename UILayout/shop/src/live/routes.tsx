@@ -36,6 +36,7 @@ import { Listing } from './Listing';
 import { OrderPage } from './OrderPage';
 import { Product } from './Product';
 import { Shell } from './Shell';
+import { SubscribePage } from './SubscribePage';
 import { StopAlertsPage } from './StopAlertsPage';
 import { WishlistPage } from './WishlistPage';
 
@@ -63,6 +64,7 @@ export const routes: RouteObject[] = [
           { path: 'review', element: <ReviewStep /> },
         ],
       },
+      { path: '/subscribe/:id', element: <SubscribePage /> },
       { path: '/orders/:id', element: <OrderPage /> },
       { path: '/signin', element: <SignIn /> },
       { path: '/register', element: <Register /> },

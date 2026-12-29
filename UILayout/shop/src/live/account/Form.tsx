@@ -31,6 +31,8 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
   const [status, setStatus] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  /** Ahead of `busy`, which a second press in the same moment does not see yet. */
+  const running = useRef(false);
   const alert = useRef<HTMLDivElement>(null);
   /** The field the last refusal is about. */
   const refusedField = useRef<string>(undefined);
@@ -42,9 +44,9 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
     else alert.current?.focus();
   }, [attempt]);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (busy) return;
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
+    if (running.current) return;
     const found = check();
     setErrors(found);
     const first = Object.keys(found).find((id) => found[id]);
@@ -52,6 +54,7 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
       document.getElementById(first)?.focus();
       return;
     }
+    running.current = true;
     setBusy(true);
     setStatus(undefined);
     try {
@@ -64,6 +67,7 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
       setAttempt((n) => n + 1);
       return;
     } finally {
+      running.current = false;
       setBusy(false);
     }
     saved();

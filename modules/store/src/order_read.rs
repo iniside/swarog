@@ -47,7 +47,8 @@ const ORDERS_SQL: &str = concat!(
        co.country AS company_country, ao.approval_id, \
        gc.card_id, gc.card_number, gc.state AS card_state, gc.amount AS card_amount, \
        sc.choice AS stock_choice, sc.revision AS stock_choice_revision, \
-       rc.percent AS recurring_percent, rc.list_price AS recurring_list_price, ",
+       rc.percent AS recurring_percent, rc.list_price AS recurring_list_price, \
+       COALESCE(o.state = 'pending' AND NOT isfinite(o.expires_at), false) AS being_charged, ",
     ts!("sc.chosen_at"),
     " AS stock_chosen_at, \
        CASE WHEN o.state = 'paid' AND EXISTS (SELECT 1 FROM store.order_attention oa \
@@ -161,6 +162,7 @@ struct OrderRow {
     approval_id: Option<String>,
     recurring_percent: Option<i32>,
     recurring_list_price: Option<i64>,
+    being_charged: bool,
     card_id: Option<String>,
     card_number: Option<String>,
     card_state: Option<String>,
@@ -321,6 +323,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
         let recurring = recurring.map(|(percent, list_price)| OrderRecurring {
             percent: percent.into(),
             list_price,
+            charging: Some(row.being_charged),
         });
         let card = row.card_id.zip(row.card_state);
         let card = card.map(|(id, state)| shown(id, row.card_number, &state, row.card_amount, row.total));

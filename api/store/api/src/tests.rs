@@ -527,6 +527,7 @@ fn wire_types_round_trip() {
         recurring: Some(OrderRecurring {
             percent: 10,
             list_price: 5_555,
+            charging: Some(false),
         }),
         card: Some(OrderCard {
             card_id: "c1".into(),

@@ -117,12 +117,12 @@ export async function readConsent(language: 'pl' | 'en'): Promise<SavingConsent>
 }
 
 /** Records the consent and answers the provider's page. It comes back to this shop with the saving in the query. */
-export async function startSaving(consent: SavingConsent, language: 'pl' | 'en', as: string): Promise<string> {
-  const back = `${window.location.origin}${window.location.pathname}#${PAYMENT_METHODS_PAGE}`;
+export async function startSaving(consent: SavingConsent, language: 'pl' | 'en', as: string, page = PAYMENT_METHODS_PAGE): Promise<string> {
+  const back = `${window.location.origin}${window.location.pathname}#${page}`;
   const { url } = fields(await send('POST', '/payments/savings', { consent_version: consent.version, language, return_url: back }, as));
-  const page = payPage(url);
-  if (!page) throw malformed();
-  return page;
+  const provider = payPage(url);
+  if (!provider) throw malformed();
+  return provider;
 }
 
 export interface Saving {

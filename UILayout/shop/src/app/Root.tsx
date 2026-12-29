@@ -48,6 +48,7 @@ import { RefundStatus } from '../pages/orders/RefundStatus';
 import { ReturnRequest } from '../pages/orders/ReturnRequest';
 import { Product } from '../pages/Product';
 import { Search } from '../pages/Search';
+import { Subscribe } from '../pages/Subscribe';
 import { Wishlist } from '../pages/Wishlist';
 import { Shell } from './Shell';
 import { PlayStrip } from './shell/PlayStrip';
@@ -61,6 +62,7 @@ export const routes: RouteObject[] = [
       { path: '/search', element: <Search /> },
       { path: '/product/:id', element: <Product /> },
       { path: '/product/:id/configure', element: <Configurator /> },
+      { path: '/subscribe/:id', element: <Subscribe /> },
       { path: '/compare', element: <Compare /> },
       { path: '/wishlist', element: <Wishlist /> },
       { path: '/cart', element: <Cart /> },

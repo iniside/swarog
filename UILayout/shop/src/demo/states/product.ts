@@ -9,6 +9,7 @@ export const productStates: DemoState[] = [
   { id: 'product-low-stock', group, label: { en: 'Low stock (3 left)', pl: 'Mało sztuk (zostały 3)' }, path: '/product/chef-210?variant=chef-210-ash-forge' },
   { id: 'product-sold-out', group, label: { en: 'Sold out, with stock alert', pl: 'Wyprzedane, z powiadomieniem' }, path: '/product/santoku-165?variant=santoku-165-walnut' },
   { id: 'product-sale', group, label: { en: 'On sale', pl: 'W promocji' }, path: '/product/bread-240' },
+  { id: 'product-subscription', group, label: { en: 'Offered as a subscription', pl: 'Także w subskrypcji' }, path: '/product/care-oil' },
   { id: 'product-partner', group, label: { en: 'Partner smithy product', pl: 'Produkt kuźni partnerskiej' }, path: '/product/fire-tongs' },
   { id: 'product-service', group, label: { en: 'Service (sharpening)', pl: 'Usługa (ostrzenie)' }, path: '/product/sharpening' },
   { id: 'product-3d', group, label: { en: '3D view open', pl: 'Otwarty widok 3D' }, path: '/product/chef-210?view=3d' },

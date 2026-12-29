@@ -78,11 +78,12 @@ describe('my orders', () => {
         order('o2', { state: 'pending' }),
         order('o1', { state: 'cancelled', number: undefined }),
         order('o0', { state: 'pending', recurring: { percent: 10, list_price: 2000 } }),
+        order('o-1', { state: 'pending', recurring: { percent: 10, list_price: 2000, charging: false } }),
       ],
     ]);
     await open();
     await screen.findByRole('list', { name: 'Your orders' });
-    const [payable, refunding, refunded, expired, cancelled, charging] = rows().map((row) => row.textContent);
+    const [payable, refunding, refunded, expired, cancelled, charging, unpaid] = rows().map((row) => row.textContent);
     expect(payable).toContain('Order N-o5');
     expect(payable).toContain('€25.00');
     expect(payable).toContain('One × 2Two × 2and 2 more');
@@ -97,7 +98,10 @@ describe('my orders', () => {
     expect(expired).not.toContain('You can pay until');
     expect(cancelled).toContain('Cancelled');
     expect(charging).toContain('We are charging your card');
-    expect(links().map((link) => link.getAttribute('href'))).toEqual(['/orders/o5', '/orders/o4', '/orders/o3', '/orders/o2', '/orders/o1', '/orders/o0']);
+    expect(charging).toContain('A delivery of your subscription, 10% off');
+    expect(expired).not.toContain('subscription');
+    expect(unpaid).toContain('Not paid in time');
+    expect(links().map((link) => link.getAttribute('href'))).toEqual(['/orders/o5', '/orders/o4', '/orders/o3', '/orders/o2', '/orders/o1', '/orders/o0', '/orders/o-1']);
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
     expect(screen.getByRole('link', { name: 'My orders' }).getAttribute('aria-current')).toBe('page');
   });

@@ -998,6 +998,17 @@ describe('the time left to pay', () => {
     await says('Paid');
   });
 
+  it('an order of a subscription nobody paid in time leads to the subscriptions and not to the cart', async () => {
+    await ordered();
+    localStorage.removeItem('kovan-live-order');
+    Object.assign(shop.orders[0]!, { expired: true, more: { recurring: { percent: 10, list_price: 1000, charging: false } } });
+    await reload('/orders/o1');
+    await says('Not paid in time');
+    expect(main().getByText(/A delivery of your subscription, 10% off/)).toBeTruthy();
+    expect(main().getByRole('link', { name: 'Your subscriptions' }).getAttribute('href')).toBe('/account/subscriptions');
+    expect(main().queryByRole('link', { name: 'Back to the cart' })).toBeNull();
+  });
+
   it('over, the order is read again and leads back to the cart, which is untouched', async () => {
     await ordered();
     vi.useFakeTimers({ shouldAdvanceTime: true });

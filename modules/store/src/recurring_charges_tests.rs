@@ -380,6 +380,7 @@ impl World {
         }
         let read = order(self.svc(), &o.id).await;
         assert_eq!((read.state, read.payable_until), (OrderState::Pending, None));
+        assert_eq!(read.recurring.unwrap().charging, Some(true));
     }
 
     /// The refunds queued for the order: provider, amount.
@@ -531,6 +532,15 @@ async fn an_order_that_needs_the_customer_opens_only_after_the_cancellation_is_c
         (RecurringCharge::Paid, 1)
     );
 
+    // Until the sweep comes the order is pending and cannot be paid, as one that is being charged.
+    w.run(
+        "UPDATE store.orders SET expires_at = now() - interval '1 second' WHERE id = $1",
+        &left,
+    )
+    .await;
+    let late = order(w.svc(), &left.id).await;
+    assert_eq!((late.state, late.payable_until), (OrderState::Pending, None));
+    assert_eq!(late.recurring.unwrap().charging, Some(false));
     w.pass(2).await;
     assert_eq!(w.charge(&left).await, NOT_DECLINED);
     assert_eq!(

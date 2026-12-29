@@ -7,8 +7,8 @@ is [2026-12-29-0405-shop-subscriptions-plan.md](../plans/2026-12-29-0405-shop-su
 **What works now.** The operator says which products can be subscribed to, on the page **Shop > Subscription offers** of
 the admin. A subscription can be started and changed, its periods come to paid orders, and the person is told of them by mail.
 A delivery that cannot be made waits, is passed over after a week and never charged. The operator sees all of them, with what
-needs attention, on **Shop > Subscriptions**. A customer manages theirs on `/account/subscriptions` of the shop (**The customer's page**). The pages
-of the products do not offer subscriptions yet.
+needs attention, on **Shop > Subscriptions**. A customer manages theirs on `/account/subscriptions` of the shop (**The customer's page**) and starts one
+from a product's page (**The start page**).
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -84,6 +84,20 @@ What needs attention (`subscriptions.what_needs_attention`), each until it is ov
 - Of two tabs the second learns that the subscription changed and sees it as it is. After a lost answer the same press again is no
   second change.
 - A guest is told to create an account. With an older service or a key without the calls there is no entry and no page.
+
+## The start page
+
+A product's page offers "one time" or "subscribe" with the rhythm and the quantity (`UILayout/shop/src/features/subscribe/BuyChoice.tsx`), and leads to
+`/subscribe/{product}` (`src/live/SubscribePage.tsx`, calls in `src/live/subscribing.ts`, words in `src/i18n/subscribing.ts`).
+
+- An offer is shown only where `startConsent` answers too. An error, an older process or a key without the calls shows none, and
+  whoever buys for a company sees none.
+- What was chosen is in the address of the page, so it stays through signing in, creating an account and saving a card at the provider.
+- Every price is `deliveryPrice`; while there is none for what is chosen nothing can be started. Lockers are left out.
+- The key and the whole body are kept in the tab before they are sent. After no answer, or a 5xx without a word, the page sends only
+  the same start again, also after a reload. A refusal that proves that nothing was started frees the choice.
+  Left and opened again while the start is on its way, the page waits for that answer.
+- The order page and the list of orders say that an order is a delivery of a subscription, from `recurring` of the order.
 
 ## Starting
 

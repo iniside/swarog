@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Badge, Banner, Skeleton, StatusPill } from '@kovan/ds/components/Feedback';
 import { ImageSlot } from '@kovan/ds/components/Product';
@@ -16,6 +16,7 @@ import { localized } from '../family';
 import { loadPaymentMethods, usePaymentMethods } from '../paymentMethods';
 import { loadSubscriptions, pauseSubscription, skipDelivery, SUBSCRIPTIONS_PAGE, useSubscriptions } from '../subscriptions';
 import type { Subscription } from '../subscriptions';
+import { subscribingText } from '../../i18n/subscribing';
 import { failureText, subscriptionText } from '../../i18n/subscriptions';
 import { detailOf, nameOf, useNames } from '../useNames';
 import type { Named } from '../useNames';
@@ -55,8 +56,16 @@ export function SubscriptionsPage() {
   const { userId, guestsCannotRegister } = useAccount();
   const { items, loading, failed, absent } = useSubscriptions();
   const me = useMe(userId);
+  const y = useText(subscribingText);
+  const navigate = useNavigate();
+  const { state: told } = useLocation();
+  const [started] = useState((told as { started?: unknown } | null)?.started === true);
   useStarting(items);
 
+  useEffect(() => {
+    // Told once: a reload or a way back finds nothing to tell.
+    if (started) void navigate(SUBSCRIPTIONS_PAGE, { replace: true });
+  }, []);
   useEffect(() => {
     reload();
     void loadPaymentMethods();
@@ -81,6 +90,13 @@ export function SubscriptionsPage() {
         <h1 className="type-display-lg">{x.title}</h1>
         <p className="text-muted">{x.lead}</p>
       </div>
+      {started && (
+        <div role="status">
+          <Banner tone="success" title={y.started}>
+            {y.startedBody}
+          </Banner>
+        </div>
+      )}
       <StateView state={state} reload={reload} skeleton={<Skeleton className="h-64 w-full" label={x.loading} />}>
         {(all) => (
           <>

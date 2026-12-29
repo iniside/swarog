@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { Plus } from 'lucide-react';
-import { Button } from '@kovan/ds/components/Button';
+import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Radio } from '@kovan/ds/components/Choice';
 import { Badge, Banner, StatusPill } from '@kovan/ds/components/Feedback';
 import { Select } from '@kovan/ds/components/Field';
@@ -16,14 +17,13 @@ import { Empty, StateView } from '../../app/StateView';
 import { PageHeader, RowsSkeleton, live, useAction, useCustomerId, useDay, useHoodOn } from '../../features/account/shared';
 import { subscriptionsText } from '../../features/account/text/subscriptions';
 import { useT, useText } from '../../i18n';
-import { accountText } from '../../i18n/account';
 import { cardName, paymentMethodsText } from '../../i18n/paymentMethods';
 import { subscriptionText } from '../../i18n/subscriptions';
 import { useAsync } from '../../lib/useAsync';
 import { clock } from '../../state/clock';
 import { emit } from '../../state/hood';
 
-const INTERVALS = [1, 2, 3, 6];
+export const INTERVALS = [1, 2, 3, 6];
 const DAY = 24 * 60 * 60 * 1000;
 
 function addMonths(ms: number, months: number) {
@@ -32,7 +32,7 @@ function addMonths(ms: number, months: number) {
   return date.getTime();
 }
 
-function useVariantName() {
+export function useVariantName() {
   const { pick } = useT();
   return (family: Family, variant: Variant) => {
     const parts = family.axes.map((axis) => axis.options.find((o) => o.value === variant.options[axis.id])).filter((o) => o !== undefined);
@@ -41,13 +41,13 @@ function useVariantName() {
   };
 }
 
-function report(name: string, plain: Text, payload: Record<string, unknown>) {
+export function reportSubscription(name: string, plain: Text, payload: Record<string, unknown>) {
   emit({ name, plain, source: 'shop', destination: 'odoo', path: ['shop', 'swarog', 'odoo'], payload, proposed: true });
 }
 
 const TONES = { starting: 'info', active: 'success', paused: 'warning', ended: 'neutral' } as const;
 /** What the courier costs in the mockup, in minor units. */
-const DELIVERY = 1500;
+export const SUBSCRIPTION_DELIVERY = 1500;
 
 export function Subscriptions() {
   const x = useText(subscriptionText);
@@ -55,11 +55,11 @@ export function Subscriptions() {
   const id = useCustomerId();
   const state = useAsync(() => accountApi.subscriptions(id), [id]);
   const view = live(state, useAccount((r) => r.records[id])?.subscriptions);
-  const [starting, setStarting] = useState(false);
   const start = (
-    <Button iconStart={<Plus aria-hidden="true" className="size-5" />} onClick={() => setStarting(true)}>
+    <Link to={`/product/${subscribable[0]!.family_id}`} className={buttonClass({ variant: 'primary' })}>
+      <Plus aria-hidden="true" className="size-5" />
       {s.start}
-    </Button>
+    </Link>
   );
   return (
     <div className="flex flex-col gap-8">
@@ -79,7 +79,6 @@ export function Subscriptions() {
           )
         }
       </StateView>
-      <StartModal open={starting} onClose={() => setStarting(false)} customerId={id} />
     </div>
   );
 }
@@ -108,7 +107,7 @@ function SubscriptionCard({ sub, customerId }: { sub: Subscription; customerId: 
   const update = (key: string, patch: Partial<Subscription>, title: string, plain: Text) =>
     run(key, () => accountApi.updateSubscription(customerId, sub.id, patch), () => {
       setAsking(undefined);
-      report(`subscription.${key}`, plain, { subscription_id: sub.id, product_id: sub.product_id, ...patch });
+      reportSubscription(`subscription.${key}`, plain, { subscription_id: sub.id, product_id: sub.product_id, ...patch });
       toast({ tone: 'success', title });
     });
   const skip = (skip_next: boolean) => update('delivery_skipped', { skip_next }, skip_next ? x.done.skip : x.done.unskip, { en: 'The next recurring delivery was marked in the ERP', pl: 'W ERP oznaczono następną dostawę cykliczną' });
@@ -161,7 +160,7 @@ function SubscriptionCard({ sub, customerId }: { sub: Subscription; customerId: 
           <HoodMarker on={hood} label="erp.recurring_order">
             <dl className="grid gap-4 sm:grid-cols-2">
               {fact(x.next, state === 'paused' ? x.wouldGoOn(day(sub.next_at)) : sub.skip_next ? x.skippedOn(day(sub.next_at)) : day(sub.next_at))}
-              {fact(x.perDelivery, money(sub.unit_price * sub.quantity + DELIVERY), x.totalMayChange)}
+              {fact(x.perDelivery, money(sub.unit_price * sub.quantity + SUBSCRIPTION_DELIVERY), x.totalMayChange)}
               {fact(x.address, address ? `${address.address.line1}, ${address.address.city}` : x.addressGone)}
               {fact(x.card, card ? cardName(p, { brand: card.brand, lastFour: card.last_four }) : x.cardGone)}
             </dl>
@@ -239,9 +238,9 @@ function Ask({ asking, sub, name, busy, update, pause, onClose }: AskProps) {
           <>
             <Select label={x.quantity} value={String(quantity)} options={Array.from({ length: 10 }, (_, at) => ({ value: String(at + 1), label: String(at + 1) }))} onChange={(event) => setQuantity(Number(event.target.value))} />
             <p className="font-semibold" aria-live="polite">
-              {x.newTotal}: {money(sub.unit_price * quantity + DELIVERY)}
+              {x.newTotal}: {money(sub.unit_price * quantity + SUBSCRIPTION_DELIVERY)}
             </p>
-            <p className="type-small text-muted">{x.newTotalParts(money(sub.unit_price * quantity), money(DELIVERY))}</p>
+            <p className="type-small text-muted">{x.newTotalParts(money(sub.unit_price * quantity), money(SUBSCRIPTION_DELIVERY))}</p>
             <p className="type-small text-muted">{x.holdsFrom(day(sub.next_at))}</p>
           </>
         )}
@@ -259,66 +258,6 @@ function Ask({ asking, sub, name, busy, update, pause, onClose }: AskProps) {
             {sub.state === 'active' && <p className="type-small text-muted">{x.endPauseHint}</p>}
           </>
         )}
-      </div>
-    </Modal>
-  );
-}
-
-function StartModal({ open, onClose, customerId }: { open: boolean; onClose: () => void; customerId: string }) {
-  const x = useText(subscriptionText);
-  const s = useText(subscriptionsText);
-  const a = useText(accountText);
-  const { money } = useT();
-  const toast = useToast();
-  const variantName = useVariantName();
-  const { busy, run } = useAction();
-  const [productId, setProductId] = useState(subscribable[0]?.product_id ?? '');
-  const [interval, setInterval] = useState(3);
-  const found = findVariantSync(productId);
-  const price = found ? Math.round((found.variant.price * (100 - SUBSCRIPTION_DISCOUNT)) / 100) : 0;
-
-  const start = () =>
-    run('start', () => accountApi.startSubscription(customerId, { product_id: productId, interval_months: interval }), (sub) => {
-      report('subscription.started', { en: 'A recurring order was created in the ERP', pl: 'W ERP utworzono zamówienie cykliczne' }, { subscription_id: sub.id, product_id: sub.product_id, interval_months: sub.interval_months, unit_price: sub.unit_price });
-      toast({ tone: 'success', title: s.started });
-      onClose();
-    });
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={s.start}
-      closeLabel={a.close}
-      footer={
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
-            {a.cancel}
-          </Button>
-          <Button loading={busy === 'start'} disabled={!found} onClick={() => void start()}>
-            {s.startConfirm}
-          </Button>
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-5">
-        <Select
-          label={s.startProduct}
-          value={productId}
-          onChange={(event) => setProductId(event.target.value)}
-          options={subscribable.flatMap((item) => {
-            const hit = findVariantSync(item.product_id);
-            return hit ? [{ value: item.product_id, label: variantName(hit.family, hit.variant) }] : [];
-          })}
-        />
-        <Select label={x.rhythm} value={String(interval)} onChange={(event) => setInterval(Number(event.target.value))} options={INTERVALS.map((n) => ({ value: String(n), label: x.every(n) }))} />
-        <div className="flex flex-col gap-1 rounded-skin border-skin border-line bg-raised p-4" aria-live="polite">
-          <p className="flex flex-wrap items-center gap-2">
-            <span className="type-title tabular-nums">{s.startPrice(money(price + DELIVERY))}</span>
-            <Badge tone="accent">{x.discount(SUBSCRIPTION_DISCOUNT)}</Badge>
-          </p>
-          <p className="type-small text-muted">{s.startFirst}</p>
-        </div>
       </div>
     </Modal>
   );

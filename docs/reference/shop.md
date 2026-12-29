@@ -5,7 +5,7 @@ The real-world shop sells physical goods. Six modules carry it: `store` (catalog
 customer keeps on a list and the alerts they ask for), `companies` (the companies that buy and who may buy for them) and
 `erp` (a sync with the seller's ERP). A seventh, `shop`
 (`demos/shop`), serves the built storefront app. The profile also hosts `payments`, which belongs to no product:
-[payments.md](payments.md), and `subscriptions`, which customers manage in their account and cannot start on a product's page yet: [subscriptions.md](subscriptions.md), and `loyalty`, whose points start switched off: [loyalty.md](loyalty.md), and `giftcards`, whose cards are switched off: [giftcards.md](giftcards.md). The plan is
+[payments.md](payments.md), and `subscriptions`, which customers start on a product's page and manage in their account: [subscriptions.md](subscriptions.md), and `loyalty`, whose points start switched off: [loyalty.md](loyalty.md), and `giftcards`, whose cards are switched off: [giftcards.md](giftcards.md). The plan is
 [2026-12-20-0750-real-world-shop-plan.md](../plans/2026-12-20-0750-real-world-shop-plan.md); the decisions it builds on
 are in [the store decisions](../design/2026-12-12-1034-store-module-decisions-summary.md). The in-game store (wallet
 currency packs, inventory items) is not built. The Stripe provider has its own page:
@@ -889,7 +889,7 @@ ERP order and the shop page do not count extras. The page says so.
 ### Orders of a subscription
 
 `RecurringOrders` of `api/store` (wire-only, `modules/store/src/recurring.rs`) prices, opens, charges and gives up an order of one product, 1 to
-1000 pieces, for a person who is not there. Nothing calls it yet.
+1000 pieces, for a person who is not there. `subscriptions` calls it for each delivery.
 
 - **The price** (`recurring_price`): the public price less a discount of 0 to 50 %, rounded per piece to the nearest unit with a half in the customer's
   favour, and a delivery method to an address, free or not by the discounted products. No sets, codes or company prices. It answers
@@ -897,7 +897,8 @@ ERP order and the shop page do not count extras. The page says so.
 - **Opening** (`open_recurring_order`) computes the same price under the product's lock and makes a `pending` order with its stock held for 35 minutes. It
   is refused above the total the caller names, without enough stock, and for a deleted account. One key makes one order per person: a repeat
   answers it at the price it was made with, and a key of another cart or of a checkout is `KeyUsed`.
-- `store.recurring_orders` keeps the discount and the full price. The order then has `recurring` (`percent`, `list_price`), and the admin
+- `store.recurring_orders` keeps the discount and the full price. The order then has `recurring` (`percent`, `list_price`, and `charging`: whether
+  a saved card is being charged for it, absent from an older store), and the admin
   Orders page writes "subscription -10%" under its total. Everything else is as for any order.
 - **Charging** (`charge_recurring_order` with the order and a saved method; `modules/store/src/recurring_charges.rs`, table
   `store.recurring_charges`). `store` records the charge as the order's payment session at the internal provider `payments`, asks
@@ -1521,7 +1522,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
   | Saved payment methods | `payments.providerStatus`, `payments.savingConsent`, `payments.startSaving`, `payments.saving`, `payments.myMethods`, `payments.removeMethod` |
-  | Subscriptions | `subscriptions.listOffers`, `subscriptions.mySubscriptions`, `subscriptions.keptPrice`, `subscriptions.changeSubscription`, `subscriptions.skipDelivery`, `subscriptions.pauseSubscription`, `subscriptions.resumeSubscription`, `subscriptions.endSubscription` |
+  | Subscriptions | `subscriptions.listOffers`, `subscriptions.startConsent`, `subscriptions.deliveryPrice`, `subscriptions.startSubscription`, `subscriptions.mySubscriptions`, `subscriptions.keptPrice`, `subscriptions.changeSubscription`, `subscriptions.skipDelivery`, `subscriptions.pauseSubscription`, `subscriptions.resumeSubscription`, `subscriptions.endSubscription` |
   | Points | `loyalty.myPoints`, `loyalty.myHistory`, `loyalty.orderPoints` |
   | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
   | An order with a problem | `shipping.chooseOnProblem` |
@@ -1542,6 +1543,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   For the list of wishes and the alerts upgrade store and accounts first (a wishes process is not ready without both), then the wishes processes, then the gateways and `admin-svc`; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
   Add those for subscriptions only once every gateway and subscriptions process runs the release that has `subscriptions.keptPrice`: before that the page shows no total for a change and takes none of quantity or delivery.
+  Add `subscriptions.startConsent`, `subscriptions.deliveryPrice` and `subscriptions.startSubscription` together: without the first the product page shows no offer, and without the other two it leads to a start that is refused.
   Add the three for points only once every gateway knows the loyalty processes: before that they answer 404 and the page leaves the points out.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its

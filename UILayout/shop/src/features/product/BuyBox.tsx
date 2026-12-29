@@ -11,6 +11,7 @@ import { HoodMarker } from '@kovan/ds/components/Platform';
 import { Price, StockIndicator, VariantPicker } from '@kovan/ds/components/Product';
 import { cx } from '@kovan/ds/lib/cx';
 import type { Family, Variant } from '../../api/contract/catalog';
+import { SUBSCRIPTION_DISCOUNT, subscribable } from '../../api/mock/seed/account';
 import { services } from '../../api/mock/seed/catalog';
 import { useT, useText } from '../../i18n';
 import { productText } from '../../i18n/product';
@@ -21,6 +22,7 @@ import { useLists } from '../../state/lists';
 import { useSettings } from '../../state/settings';
 import { percentOff } from '../../lib/reduction';
 import { usePrice } from '../price';
+import { BuyChoice } from '../subscribe/BuyChoice';
 import { useStock } from '../stock';
 
 const CUTOFF_HOUR = 14;
@@ -107,6 +109,7 @@ export function BuyBox({ family, variant, options, onOptions, engraving, onEngra
   const alerted = lists.stockAlerts.includes(variant.product_id);
   const priceAlert = lists.priceAlerts.includes(family.id);
   const configurable = family.axes.length > 0 || family.engravable;
+  const offer = subscribable.some((one) => one.product_id === variant.product_id) ? { discount: SUBSCRIPTION_DISCOUNT, rhythms: [1, 2, 3, 6] } : undefined;
   const otherInStock = family.variants.some((v) => v.product_id !== variant.product_id && v.stock > 0);
 
   const add = () => {
@@ -202,62 +205,64 @@ export function BuyBox({ family, variant, options, onOptions, engraving, onEngra
         />
       ) : null}
 
-      {variant.stock > 0 ? (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-start gap-4">
-            <QuantityControl label={t.product.quantity} value={quantity} max={Math.max(1, available)} onChange={setQuantity} refusal={() => t.product.refusal(variant.stock)} decreaseLabel={t.product.less} increaseLabel={t.product.more} />
-            <div className="relative min-w-48 flex-1">
-              <AnimatePresence>
-                {added && !reduce ? (
-                  <motion.span
-                    key={added}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-skin border-strong border-accent"
-                    initial={{ opacity: 0.8, scale: 1 }}
-                    animate={{ opacity: 0, scale: 1.08 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.7, ease: [0.2, 0.8, 0.2, 1] }}
-                  />
-                ) : null}
-              </AnimatePresence>
-              <Button size="lg" block onClick={add} disabled={available === 0} iconStart={added ? <Check aria-hidden="true" className="size-5" /> : <ShoppingBag aria-hidden="true" className="size-5" />}>
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.span
-                    key={added ? 'added' : 'add'}
-                    className="inline-block"
-                    initial={reduce ? false : { opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={reduce ? { opacity: 1 } : { opacity: 0, y: -6 }}
-                    transition={{ duration: 0.18 }}
-                  >
-                    {added ? text.addedShort : t.product.add}
-                  </motion.span>
+      <BuyChoice offer={offer} soldOut={variant.stock === 0} to={(rhythm, count) => `/subscribe/${variant.product_id}?rhythm=${rhythm}&quantity=${count}`}>
+        {variant.stock > 0 ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-start gap-4">
+              <QuantityControl label={t.product.quantity} value={quantity} max={Math.max(1, available)} onChange={setQuantity} refusal={() => t.product.refusal(variant.stock)} decreaseLabel={t.product.less} increaseLabel={t.product.more} />
+              <div className="relative min-w-48 flex-1">
+                <AnimatePresence>
+                  {added && !reduce ? (
+                    <motion.span
+                      key={added}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-skin border-strong border-accent"
+                      initial={{ opacity: 0.8, scale: 1 }}
+                      animate={{ opacity: 0, scale: 1.08 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.7, ease: [0.2, 0.8, 0.2, 1] }}
+                    />
+                  ) : null}
                 </AnimatePresence>
-              </Button>
+                <Button size="lg" block onClick={add} disabled={available === 0} iconStart={added ? <Check aria-hidden="true" className="size-5" /> : <ShoppingBag aria-hidden="true" className="size-5" />}>
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={added ? 'added' : 'add'}
+                      className="inline-block"
+                      initial={reduce ? false : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={reduce ? { opacity: 1 } : { opacity: 0, y: -6 }}
+                      transition={{ duration: 0.18 }}
+                    >
+                      {added ? text.addedShort : t.product.add}
+                    </motion.span>
+                  </AnimatePresence>
+                </Button>
+              </div>
             </div>
+            <DeliveryLine service={family.kind === 'service'} />
           </div>
-          <DeliveryLine service={family.kind === 'service'} />
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3 rounded-skin border-skin border-line p-4">
-          <p className="font-semibold">{text.soldOut}</p>
-          {otherInStock ? <p className="type-small text-muted">{text.otherVariant}</p> : null}
-          <Button
-            size="lg"
-            variant={alerted ? 'secondary' : 'primary'}
-            aria-pressed={alerted}
-            onClick={() => lists.toggleStockAlert(variant.product_id)}
-            iconStart={alerted ? <BellRing aria-hidden="true" className="size-5" /> : <Bell aria-hidden="true" className="size-5" />}
-          >
-            {alerted ? text.stockAlertOn : text.stockAlert}
-          </Button>
-          {alerted ? (
-            <button type="button" className="focus-ring min-h-11 self-start rounded-sm type-small text-muted underline hover:text-text" onClick={() => lists.toggleStockAlert(variant.product_id)}>
-              {text.stockAlertOff}
-            </button>
-          ) : null}
-        </div>
-      )}
+        ) : (
+          <div className="flex flex-col gap-3 rounded-skin border-skin border-line p-4">
+            <p className="font-semibold">{text.soldOut}</p>
+            {otherInStock ? <p className="type-small text-muted">{text.otherVariant}</p> : null}
+            <Button
+              size="lg"
+              variant={alerted ? 'secondary' : 'primary'}
+              aria-pressed={alerted}
+              onClick={() => lists.toggleStockAlert(variant.product_id)}
+              iconStart={alerted ? <BellRing aria-hidden="true" className="size-5" /> : <Bell aria-hidden="true" className="size-5" />}
+            >
+              {alerted ? text.stockAlertOn : text.stockAlert}
+            </Button>
+            {alerted ? (
+              <button type="button" className="focus-ring min-h-11 self-start rounded-sm type-small text-muted underline hover:text-text" onClick={() => lists.toggleStockAlert(variant.product_id)}>
+                {text.stockAlertOff}
+              </button>
+            ) : null}
+          </div>
+        )}
+      </BuyChoice>
 
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" aria-pressed={wished} onClick={toggleWish} iconStart={<Heart aria-hidden="true" className={cx('size-5 transition motion-strike', wished && 'fill-accent text-accent')} />}>

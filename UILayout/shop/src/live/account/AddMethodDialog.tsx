@@ -22,8 +22,8 @@ const wordOf = (x: PaymentMethodsText, reason: string) => {
   return Object.hasOwn(x.refused, word) ? word : undefined;
 };
 
-/** The consent in the language of the page, and the way to the provider's page once it is agreed to. */
-export function AddMethodDialog({ userId, onClose }: { userId: string; onClose: () => void }) {
+/** The consent in the language of the page, and the way to the provider's page once it is agreed to. `back` is the page to come back to. */
+export function AddMethodDialog({ userId, back = PAYMENT_METHODS_PAGE, onClose }: { userId: string; back?: string; onClose: () => void }) {
   const x = useText(paymentMethodsText);
   const { lang } = useI18n();
   const { guestsCannotRegister } = useAccount();
@@ -56,7 +56,7 @@ export function AddMethodDialog({ userId, onClose }: { userId: string; onClose: 
     check: () => (agrees ? {} : { [AGREE]: x.agreeFirst }),
     save: async () => {
       setRefused(undefined);
-      page.current = await startSaving(text!, lang, userId);
+      page.current = await startSaving(text!, lang, userId, back);
     },
     saved: () => {
       // Signed out or gone elsewhere meanwhile: nobody is sent away then.
@@ -88,7 +88,7 @@ export function AddMethodDialog({ userId, onClose }: { userId: string; onClose: 
         </Link>
       )}
       {word === 'guest_account' && !guestsCannotRegister && (
-        <Link to="/register" state={{ from: PAYMENT_METHODS_PAGE }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+        <Link to="/register" state={{ from: back }} className={buttonClass({ variant: 'secondary', size: 'sm' })}>
           {x.toRegister}
         </Link>
       )}

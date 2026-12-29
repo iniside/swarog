@@ -32,6 +32,8 @@ export interface LiveOrder {
   payable: boolean;
   /** An order of a subscription whose saved card is being charged: the customer neither pays it nor is late. */
   charging?: boolean;
+  /** A delivery of a subscription; `percent` is what each piece is cheaper by. */
+  subscription?: { percent: number };
   /** As the server wrote it; set while the order can still be paid. */
   payableUntil?: string;
   /** How long it could still be paid when the server answered, counted on the server's clock. */
@@ -160,7 +162,9 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     currency,
     total: total as number,
     payable,
-    ...(known === 'pending' && !payable && present(body.recurring) && { charging: true }),
+    // An older server does not tell a charge from an order whose time to be paid is over.
+    ...(known === 'pending' && !payable && present(body.recurring) && fields(body.recurring).charging !== false && { charging: true }),
+    ...(present(body.recurring) && { subscription: { percent: amount(fields(body.recurring).percent) ?? 0 } }),
     ...(payable && { payableUntil: until }),
     ...(Number.isFinite(left) && { timeLeft: left }),
     lines,

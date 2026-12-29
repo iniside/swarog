@@ -143,4 +143,8 @@ pub enum RecurringGiveUp {
 pub struct OrderRecurring {
     pub percent: i64,
     pub list_price: i64,
+    /// Whether a saved card is being charged for the order. Without it a pending order that has no `payable_until` was not
+    /// paid in time. Absent from an older store, which tells the two apart by nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charging: Option<bool>,
 }

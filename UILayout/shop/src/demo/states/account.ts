@@ -1,7 +1,8 @@
 import { useAccount } from '../../api/account';
+import type { AccountRecord } from '../../api/account';
 import type { Movement, Standing, Subscription } from '../../api/contract/account';
 import { mockControl } from '../../api/mock/control';
-import { seedLoyalty, standingOf } from '../../api/mock/seed/account';
+import { seedAddresses, seedLoyalty, seedSavedCards, standingOf, subscribable } from '../../api/mock/seed/account';
 import { families } from '../../api/mock/seed/catalog';
 import { clock } from '../../state/clock';
 import { useLists } from '../../state/lists';
@@ -21,6 +22,14 @@ const setPoints = (change: Partial<Standing> = {}, last: Movement[] = []) => {
 const setSubscription = (change: Partial<Subscription>) => {
   signIn();
   useAccount.getState().patch(DEMO_CUSTOMER_ID, ({ subscriptions: [first, ...rest] }) => ({ subscriptions: first ? [{ ...first, ...change }, ...rest] : rest }));
+};
+
+const SUBSCRIBE = `/subscribe/${subscribable[0]!.product_id}`;
+
+const readyToSubscribe = (change: Partial<AccountRecord> = {}) => {
+  signIn();
+  const savedCards = seedSavedCards(DEMO_CUSTOMER_ID, clock.now()).filter((one) => one.state !== 'expired').slice(0, 1);
+  useAccount.getState().patch(DEMO_CUSTOMER_ID, () => ({ savedCards, addresses: seedAddresses(DEMO_CUSTOMER_ID), ...change }));
 };
 
 const products = () => families.filter((f) => f.kind === 'product');
@@ -81,6 +90,13 @@ export const accountStates: DemoState[] = [
     signIn();
     mockControl.fault = 'empty';
   }),
+  state('subscribe', 'Subscribing: ready to start', 'Subskrypcja: gotowa do startu', SUBSCRIBE, () => readyToSubscribe()),
+  state('subscribe-signed-out', 'Subscribing while signed out', 'Subskrypcja bez logowania', SUBSCRIBE, signOut),
+  state('subscribe-no-card', 'Subscribing: no saved card', 'Subskrypcja: brak zapisanej karty', SUBSCRIBE, () => readyToSubscribe({ savedCards: [] })),
+  state('subscribe-no-address', 'Subscribing: no address', 'Subskrypcja: brak adresu', SUBSCRIBE, () => readyToSubscribe({ addresses: [] })),
+  state('subscribe-price-changed', 'Subscribing: the price has changed', 'Subskrypcja: cena się zmieniła', `${SUBSCRIBE}?told=price_changed`, () => readyToSubscribe()),
+  state('subscribe-unsure', 'Subscribing: no answer to the start', 'Subskrypcja: brak odpowiedzi', `${SUBSCRIBE}?told=unsure`, () => readyToSubscribe()),
+  state('subscribe-not-offered', 'Subscribing: not offered', 'Subskrypcja: brak w ofercie', '/subscribe/chef-210-ash-forge'),
   state('account-payment-methods', 'Payment methods', 'Metody płatności', '/account/payment-methods'),
   state('account-payment-methods-empty', 'Payment methods: none yet', 'Metody płatności: brak', '/account/payment-methods', () => {
     signIn();

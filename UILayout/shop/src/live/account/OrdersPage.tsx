@@ -5,6 +5,7 @@ import { Badge } from '@kovan/ds/components/Feedback';
 import { OrderCard } from '@kovan/ds/components/Orders';
 import { Empty } from '../../app/StateView';
 import { useI18n, useText } from '../../i18n/core';
+import { ofSubscription, subscribingText } from '../../i18n/subscribing';
 import { companyText } from '../companyText';
 import { mayStillBePaid } from '../checkout/settle';
 import { orderText, stateName } from '../orderText';
@@ -41,6 +42,7 @@ function Row({ order }: { order: LiveOrder }) {
   const { moneyIn, date } = useI18n();
   const s = useText(setText);
   const y = useText(companyText);
+  const b = useText(subscribingText);
   const bySets = (order.sets ?? []).reduce((sum, set) => sum + set.takenOff, 0);
   const late = mayStillBePaid(order);
   return (
@@ -55,6 +57,7 @@ function Row({ order }: { order: LiveOrder }) {
       thumbnails={
         <div className="flex min-w-0 flex-col gap-1">
           <ProductNames lines={order.lines} />
+          {order.subscription && <p className="type-small">{ofSubscription(b, order.subscription.percent)}</p>}
           {order.company && <p className="break-words type-small">{y.listFor(order.company.name)}</p>}
           {bySets > 0 && <p className="type-small">{s.taken(moneyIn(bySets, order.currency))}</p>}
           {order.code && <p className="type-small">{x.codeTaken(order.code.code, moneyIn(order.code.takenOff, order.currency))}</p>}

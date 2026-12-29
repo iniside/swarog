@@ -76,7 +76,7 @@ export function PaymentMethodsPage() {
         </h1>
         <p className="text-muted">{x.lead}</p>
       </div>
-      {news && !(news.kind === 'saved' && news.method && news.method.id === gone) && <News news={news} again={again} />}
+      {news && !(news.kind === 'saved' && news.method && news.method.id === gone) && <SavingNote news={news} again={again} />}
       {told === 'failed' && <Banner tone="danger" title={x.removeFailed} />}
       <p role="status" className="empty:hidden">
         {told === 'removed' && x.removed}
@@ -149,7 +149,7 @@ export function PaymentMethodsPage() {
 }
 
 /** What became of the card somebody came back from the provider with. */
-function News({ news, again }: { news: SavingNews; again: () => void }) {
+export function SavingNote({ news, again }: { news: SavingNews; again: () => void }) {
   const x = useText(paymentMethodsText);
   const check = (
     <Button variant="secondary" onClick={again}>

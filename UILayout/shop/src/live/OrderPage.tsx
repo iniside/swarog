@@ -7,6 +7,7 @@ import { OrderSummary } from '@kovan/ds/components/Commerce';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { OrderPointsLine } from '../features/points/OrderPointsLine';
 import { useI18n, useText } from '../i18n/core';
+import { ofSubscription, subscribingText } from '../i18n/subscribing';
 import { loyaltyText } from '../i18n/loyalty';
 import { useAsync } from '../lib/useAsync';
 import { useAccount } from './account/session';
@@ -45,6 +46,7 @@ import { Returns } from './ReturnsSection';
 import { setRows, setText } from './setText';
 import { now, useOrder } from './useOrder';
 import type { OrderRead } from './useOrder';
+import { SUBSCRIPTIONS_PAGE } from './subscriptions';
 import { useOrderPoints } from './useOrderPoints';
 import { useArrival, useShipment } from './useShipment';
 import type { ShipmentRead } from './useShipment';
@@ -136,6 +138,7 @@ function NoOrder({ id, userId }: { id: string; userId: string }) {
 function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read: OrderRead }) {
   const x = useText(orderText);
   const a = useText(approvalText).order;
+  const b = useText(subscribingText);
   const l = useText(loyaltyText);
   const { attempt } = useAttempt();
   const me = useMe(userId);
@@ -161,8 +164,8 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
           fulfilled: { body: x.paidBody, seal: 'confirmed' as const },
           refunded: { body: x.refundedBody, seal: 'confirmed' as const },
           chargeback: { body: x.chargebackBody, seal: 'failed' as const },
-          cancelled: { body: x.cancelledBody, seal: 'failed' as const },
-          pending: order.charging ? { body: x.chargingBody, seal: 'waiting' as const } : { body: x.expiredBody, seal: 'failed' as const },
+          cancelled: { body: order.subscription ? b.orderUnpaid : x.cancelledBody, seal: 'failed' as const },
+          pending: order.charging ? { body: x.chargingBody, seal: 'waiting' as const } : { body: order.subscription ? b.orderUnpaid : x.expiredBody, seal: 'failed' as const },
         }[order.state];
   const shipment = useShipment(order, userId);
   useArrival(order, shipment.shipment, read.again);
@@ -176,13 +179,21 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
       <StepHeading title={x.title(name)} />
       <ConfirmSeal state={state.seal} label={line} />
       <p className="text-center text-muted">{state.body}</p>
+      {order.subscription && (
+        <p className="text-center">
+          {ofSubscription(b, order.subscription.percent)}.{' '}
+          <Link to={SUBSCRIPTIONS_PAGE} className="focus-ring rounded-sm underline">
+            {b.toMine}
+          </Link>
+        </p>
+      )}
       {read.failed && (
         <Banner tone="warning" title={x.stale} action={<Button variant="secondary" size="sm" onClick={read.again}>{x.again}</Button>} />
       )}
       <OrderProblem order={order} userId={userId} shipment={shipment} again={read.again} />
       {order.payable && <Unpaid order={order} userId={userId} attempt={mine} read={read} shipment={shipment} kept={kept} />}
       {order.state === 'paid' && !order.refunding && locker === 'missing' && <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={mine} kept={kept} again={read.again} />}
-      {!paid && !order.payable && !order.charging && !late && (
+      {!paid && !order.payable && !order.subscription && !late && (
         <>
           {order.approvalId !== undefined && order.company && (
             <Link to={requestPage(order.company.id, order.approvalId)} className={buttonClass({ variant: 'primary', size: 'lg' })}>

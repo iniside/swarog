@@ -9,6 +9,7 @@ import { Refused } from './account/api';
 import { session } from './account/session';
 import { loadPaymentMethods, PAYMENT_METHODS_PAGE, readSaving } from './paymentMethods';
 import type { PaymentMethod } from './paymentMethods';
+import { SUBSCRIBE_PAGE } from './subscribing';
 import { POLL_MS } from './useOrder';
 
 const PARAMETER = 'payment_saving';
@@ -61,7 +62,9 @@ export function takeSavingReturn(): void {
   if (id === null) return;
   query.delete(PARAMETER);
   const rest = query.toString();
-  window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest && `?${rest}`}#${PAYMENT_METHODS_PAGE}`);
+  // A person who was subscribing goes on there; anything else in the address leads to the cards.
+  const page = window.location.hash.startsWith(`#${SUBSCRIBE_PAGE}`) ? window.location.hash : `#${PAYMENT_METHODS_PAGE}`;
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest && `?${rest}`}${page}`);
   if (!ID.test(id)) return;
   hold({ id });
   follow();
