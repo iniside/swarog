@@ -5,8 +5,9 @@
 is [2026-12-29-0405-shop-subscriptions-plan.md](../plans/2026-12-29-0405-shop-subscriptions-plan.md).
 
 **What works now.** The operator says which products can be subscribed to, on the page **Shop > Subscription offers** of
-the admin. A subscription can be started and changed, and its periods come to paid orders, but no mail is sent yet, so nothing after the
-first delivery is charged. Every start from outside is refused, and every visitor is answered that there is no offer: `START_OPEN` in `modules/subscriptions/src/service.rs` is off.
+the admin. A subscription can be started and changed, its periods come to paid orders, and the person is told of them by mail.
+Every start from outside is refused, and every visitor is answered that there is no offer: `START_OPEN` in
+`modules/subscriptions/src/service.rs` is off.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -20,7 +21,7 @@ first delivery is charged. Every start from outside is refused, and every visito
 | `POST /subscriptions/mine/{id}/pause`, `/resume`, `/end` | Stops it, has it go on, ends it. `resume` takes one the person ended up again within 30 days | `subscriptions.pauseSubscription`, `resumeSubscription`, `endSubscription` |
 
 Once starting is open, an offer is told while it is switched on, `store` says that the product is on sale and `payments`
-that a provider is armed. A sold-out product keeps its offer. When one of the two does not answer within 5 s, the call is
+that a provider is armed, and only in a deployment with `SUBSCRIPTIONS_SHOP_BASE_URL`; without it nothing can be started either. A sold-out product keeps its offer. When one of the two does not answer within 5 s, the call is
 a 503; nothing is remembered of it.
 
 ## The offers
@@ -86,8 +87,8 @@ What decides at each step, and the words, are in `periods_schema.rs`.
    delivery is counted from the wished day and the clock in `payments` is moved to it. Of several days that passed the last
    one is opened and the others are counted as skipped; so is one that comes due while an earlier one is open, and the next one after a late delivery when it would come sooner than
    half a rhythm after it. Both are told by a row in `mails`.
-2. **Told**: `store` is asked the price, and the total and a row in `mails` are written. Nothing sends that mail yet. Once it
-   is handed over (`subscriptions.mail_handed_over`) the period is charged on its day, but not before 72 hours have passed.
+2. **Told**: `store` is asked the price, and the total and a row in `mails` are written. Once that mail
+   is handed over (**Mails**) the period is charged on its day, but not before 72 hours have passed.
    The first period counts as told by the start.
 3. **Ordered**: when the email is verified and the card can be charged, the period becomes `charging` and cannot be changed
    any more. `store` opens the order under the key `subscription/{id}/{number}/{attempt}` for at most the total that was told,
@@ -111,7 +112,35 @@ When the charge fails:
 - **The customer is needed** (`customer_needed`): the order stays open for three days to be paid as any other, and
   `open.order_to_pay` names it. Paid there the period is done, unpaid it is a failed try. Meanwhile the delivery is on its way
   and nothing but a pause or an end is taken; those give the order up, unless it is paid first.
-- Each is told by a row in `mails`: `charge_failed`, `customer_needed`, `paused`.
+- Each is told by a mail: `charge_failed`, `customer_needed`, `paused`.
+
+## Mails
+
+A row in `mails` is one mail. A worker (`sending.rs`) takes those that are due every 5 s, asks `accounts` for the verified
+address and `store` for the names, and in one transaction under the person's lock marks the row and requests the mail
+(`mail.send_requested`, key `subscriptions-mail-<id>`). The texts (`mail_text.rs`) are in the language of the account, or that
+of the start when the account names none, and lead to `<shop>/#/account/subscriptions`, or to the order that has to be paid.
+
+| Kind | Tells | Is true while |
+|---|---|---|
+| `started` | The subscription is active, what the first delivery costs and the next day | it is active since that start |
+| `coming` | The day of the charge, the total, the delivery and how to change, skip or end | the open period is as it was told and not chargeable yet |
+| `skipped` | A day passed over because the delivery before was late | the subscription is active |
+| `charge_failed` | Why, and the day of the next try | that try is still to come |
+| `customer_needed` | The order to pay by hand | the order waits for it |
+| `cannot_deliver` | The obstacle of the open period, each once per period | the period has that obstacle |
+| `paused`, `ended` | The state, and until when an ended one can be taken up again | it has that state since then; one mail a day of each reason |
+
+- **No longer true**, or a week old: the row is dropped (`dropped_at`) and nothing is sent. A `coming` mail does not grow old,
+  as its period waits for it. A skip the person chose is not mailed.
+- **The day told** is the one of the charge: a mail that goes late names the day 72 hours after it, not the planned one.
+- **No verified address**: the mail is tried again after pauses that double from a minute to 6 hours. The period of a `coming` mail has
+  the obstacle `email_not_verified` meanwhile and is not charged; it ends when the mail goes.
+- **Something is away** (`accounts`, `store`, or no module that reads `mail.send_requested`): again after a minute to 15 minutes, and
+  nothing is charged before. `mails.last_error` has the reason, never an address.
+- **The hourly limit** `SUBSCRIPTIONS_MAILS_PER_HOUR` is that of all processes together (`mail_quota`). Over it the rest keep
+  their place; it logs a warning and adds to `subscriptions_mail_limited_total`.
+- **Without `SUBSCRIPTIONS_SHOP_BASE_URL`** no mail goes, no offer is told and every start is refused with `not_open`. The rows wait.
 
 ## Other modules
 
@@ -128,5 +157,5 @@ The fleets of `tools/processctl` run `subscriptions-svc` with HTTP on 8113 and i
 ## Data
 
 Schema `subscriptions` (`modules/subscriptions/src/schema.rs`): `offers` (one row per product, changed by version, with who
-changed it last), `subscriptions` and `periods` (`subscriptions_schema.rs` describes their columns), `wished_days` (`keeping_schema.rs`), `orders` and `mails` (`periods_schema.rs`) and `purged_users`, the mark `user.deleted` leaves under the
+changed it last), `subscriptions` and `periods` (`subscriptions_schema.rs` describes their columns), `wished_days` (`keeping_schema.rs`), `orders` and `mails` (`periods_schema.rs`), `mail_quota` (`mails_schema.rs`, with the rules of the mails) and `purged_users`, the mark `user.deleted` leaves under the
 account's lock. A writer that keeps something for an account takes that lock and checks the mark first.

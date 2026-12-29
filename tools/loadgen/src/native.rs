@@ -782,6 +782,11 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
     ("WISHES_ALERT_DAYS", "the load run asks for no product alert"),
     ("WISHES_ALERT_MAILS", "read only with WISHES_SHOP_BASE_URL"),
     ("WISHES_ALERT_MAILS_PER_HOUR", "read only with WISHES_SHOP_BASE_URL"),
+    ("SUBSCRIPTIONS_SHOP_BASE_URL", "the load run starts no subscription"),
+    (
+        "SUBSCRIPTIONS_MAILS_PER_HOUR",
+        "read only with SUBSCRIPTIONS_SHOP_BASE_URL",
+    ),
     ("COMPANIES_SHOP_BASE_URL", "the load run invites nobody to a company"),
     (
         "COMPANIES_INVITATION_MAILS_PER_HOUR",

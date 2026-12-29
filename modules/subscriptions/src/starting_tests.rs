@@ -24,7 +24,7 @@ const CARD: &str = "card";
 pub(crate) struct Shop {
     pub(crate) pool: PgPool,
     pub(crate) svc: Arc<Service>,
-    store: Arc<FakeShop>,
+    pub(crate) store: Arc<FakeShop>,
     pub(crate) payments: Arc<FakePayments>,
     pub(crate) person: Arc<FakePerson>,
     pub(crate) orders: Arc<FakeOrders>,

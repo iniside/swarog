@@ -57,6 +57,7 @@ fn spawn_server(dir: &Path, port: u16, dsn: &str, extra: &[(&str, &str)]) -> Ser
             "WISHES_",
             "COMPANIES_",
             "PAYMENTS_",
+            "SUBSCRIPTIONS_",
         ];
         if ambient.iter().any(|prefix| key.starts_with(prefix)) {
             cmd.env_remove(&key);

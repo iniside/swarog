@@ -53,7 +53,7 @@ const KNOWN_SQL: &str = "SELECT subscriptions.known_start($1, $2, $3::jsonb, mak
 const BEGIN_SQL: &str = "\
 SELECT subscriptions.begin_subscription($1, $2, $3::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, make_interval(secs => $4))::text";
 const DUE_SQL: &str = "SELECT subscriptions.take_starts(NULL, $1, make_interval(secs => $2))::text";
-const SETTLE_SQL: &str = "SELECT subscriptions.settle_start($1, $2::date, $3, $4)::text";
+const SETTLE_SQL: &str = "SELECT subscriptions.settle_start_and_tell($1, $2::date, $3, $4)::text";
 const PUT_OFF_SQL: &str = "SELECT subscriptions.put_off_start($1, $2)";
 
 /// What `payments` is to be asked for a start.
@@ -183,7 +183,7 @@ fn check_contact(contact: UserContact) -> Result<(), Error> {
 
 impl Service {
     fn check_open(&self) -> Result<(), Error> {
-        if self.start_open {
+        if self.open() {
             return Ok(());
         }
         Err(refused(
@@ -476,9 +476,10 @@ where
     }
 }
 
-/// The jobs: one of the starts and of the changes `payments` is told of, one of the periods, which wait longer for answers.
+/// The jobs: one of the starts and of the changes `payments` is told of, one of the periods, which wait longer for answers,
+/// and one of the mails.
 pub(crate) async fn run(svc: Arc<Service>, stop: watch::Receiver<bool>) {
-    let (starts, periods) = (svc.clone(), svc);
+    let (starts, periods, mails) = (svc.clone(), svc.clone(), svc);
     let starts = move || {
         let svc = starts.clone();
         async move { svc.start_due_schedules().await.and(svc.tell_due_schedules().await) }
@@ -487,9 +488,14 @@ pub(crate) async fn run(svc: Arc<Service>, stop: watch::Receiver<bool>) {
         let svc = periods.clone();
         async move { svc.work_due_periods().await }
     };
+    let mails = move || {
+        let svc = mails.clone();
+        async move { svc.send_due_mails().await }
+    };
     tokio::join!(
         every_tick("schedules", stop.clone(), starts),
-        every_tick("periods", stop, periods)
+        every_tick("periods", stop.clone(), periods),
+        every_tick("mails", stop, mails)
     );
 }
 

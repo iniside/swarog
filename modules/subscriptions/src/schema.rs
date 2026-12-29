@@ -12,12 +12,12 @@
 //!   is stored for a deleted account, in either order.
 //!
 //! The subscriptions and their periods are in `subscriptions_schema`, what changes them later in `keeping_schema`, how
-//! a period comes to its paid order in `periods_schema`.
+//! a period comes to its paid order in `periods_schema`, how the person is told in `mails_schema`.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
 
-use crate::{keeping_schema, periods_schema, subscriptions_schema};
+use crate::{keeping_schema, mails_schema, periods_schema, subscriptions_schema};
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS subscriptions;
@@ -54,5 +54,5 @@ $$;
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     let ddl = Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL);
     let tables = periods_schema::with_orders(subscriptions_schema::with_tables(ddl));
-    periods_schema::with_periods(keeping_schema::with_keeping(tables))
+    mails_schema::with_mails(periods_schema::with_periods(keeping_schema::with_keeping(tables)))
 }

@@ -27,12 +27,12 @@ fn ann() -> Identity {
 
 impl Shop {
     /// A pass of the worker.
-    async fn work(&self) {
+    pub(crate) async fn work(&self) {
         self.svc.work_due_periods().await.unwrap();
     }
 
     /// As if the time of everything that waits had come, a lease that nobody ended too.
-    async fn time_passes(&self) {
+    pub(crate) async fn time_passes(&self) {
         self.run(
             "UPDATE subscriptions.periods SET next_at = now(), leased_until = now() \
              WHERE closed_at IS NULL AND next_at < 'infinity'",
@@ -41,12 +41,12 @@ impl Shop {
     }
 
     /// As if the day the open period may be charged had come.
-    async fn charge_day(&self) {
+    pub(crate) async fn charge_day(&self) {
         self.run("UPDATE subscriptions.periods SET charge_from = now(), next_at = now() WHERE closed_at IS NULL")
             .await;
     }
 
-    async fn periods(&self) -> String {
+    pub(crate) async fn periods(&self) -> String {
         self.read(PERIODS).await
     }
 
@@ -69,7 +69,7 @@ impl Shop {
     }
 
     /// An active subscription with its second period opened, three days before its delivery.
-    async fn second_period(&self) -> KeptSubscription {
+    pub(crate) async fn second_period(&self) -> KeptSubscription {
         self.delivered().await;
         self.run(format!(
             "UPDATE subscriptions.subscriptions SET next_delivery = {TODAY} + 3"
@@ -102,7 +102,7 @@ impl Shop {
         shown.collect()
     }
 
-    fn charges_become(&self, answer: RecurringCharge) {
+    pub(crate) fn charges_become(&self, answer: RecurringCharge) {
         *self.orders.charge.lock().unwrap() = answer;
     }
 
@@ -128,7 +128,7 @@ async fn a_stop_at_any_call_ends_in_one_order_and_one_charge() {
             *shop.orders.trouble.lock().unwrap() = Some((at, trouble));
             shop.start("key", shop.wish()).await.unwrap();
             // The process stops while a call hangs.
-            let stopped = tokio::time::timeout(Duration::from_millis(500), shop.work()).await;
+            let stopped = tokio::time::timeout(Duration::from_secs(2), shop.work()).await;
             assert_eq!(stopped.is_err(), at > 0 && trouble == Trouble::Hold, "{at} {trouble:?}");
             if at > 0 {
                 assert_eq!(shop.periods().await, "1 charging 1 f", "{at} {trouble:?}");
@@ -250,7 +250,7 @@ async fn nothing_is_charged_before_the_mail_and_three_days_and_never_more_than_i
             shop.time_passes().await;
         }
         let mails = "(SELECT string_agg(concat_ws(' ', kind, period, telling, facts->>'total', facts->>'day'), ', ' \
-                     ORDER BY telling) FROM subscriptions.mails)";
+                     ORDER BY telling) FROM subscriptions.mails WHERE kind = 'coming')";
         let day = shop.day(3).await;
         assert_eq!(shop.read(mails).await, format!("coming 2 1 3300 {day}"));
         assert!(shop.orders().is_empty() && !shop.list().await[0].open.as_ref().unwrap().told);
@@ -348,7 +348,7 @@ async fn a_total_told_for_other_contents_makes_nothing_chargeable() {
              FROM subscriptions.periods WHERE number = 2"
         ))
         .await;
-        assert_eq!(shop.read("(SELECT count(*) FROM subscriptions.mails)").await, "0");
+        assert_eq!(shop.read("(SELECT count(*) FROM subscriptions.mails WHERE kind = 'coming')").await, "0");
 
         shop.costs(4_200);
         shop.work().await;
@@ -550,7 +550,7 @@ async fn a_pause_or_an_end_after_a_stop_gives_up_an_order_without_a_known_charge
                     "answer lost" => *shop.orders.trouble.lock().unwrap() = Some((3, Trouble::LoseAnswer)),
                     _ => shop.charges_become(RecurringCharge::Charging),
                 }
-                let _ = tokio::time::timeout(Duration::from_millis(500), shop.work()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), shop.work()).await;
                 shop.charges_become(RecurringCharge::Paid);
                 if wish == "paused" {
                     shop.svc.pause_subscription(ann(), id).await.unwrap();

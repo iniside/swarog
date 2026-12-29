@@ -1392,6 +1392,8 @@ a boot, in this order:
 | `COMPANIES_SHOP_BASE_URL` | companies | empty | The shop's public address for the links in the invitations to a company, by the rule of `SHIPPING_SHOP_BASE_URL`. Another value fails startup. Unset, nobody can be invited (**The people of a company**) and no mail tells of a request for approval. |
 | `COMPANIES_INVITATION_MAILS_PER_HOUR` | companies | 100 | How many invitations the whole deployment makes in an hour, together, a whole number from 1; one over it is refused. Another value fails startup. |
 | `COMPANIES_APPROVAL_MAILS_PER_HOUR` | companies | 100 | How many mails about requests for approval the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
+| `SUBSCRIPTIONS_SHOP_BASE_URL` | subscriptions | empty | The shop's public address for the links in the mails about subscriptions, by the rule of `SHIPPING_SHOP_BASE_URL`. Another value fails startup. Unset, nobody can start a subscription, no mail goes out and nothing after a first delivery is charged ([subscriptions.md](subscriptions.md)). |
+| `SUBSCRIPTIONS_MAILS_PER_HOUR` | subscriptions | 100 | How many mails about subscriptions the whole deployment sends in an hour, together, a whole number from 1 to 1000000; the others wait, and so do the charges they tell of. Another value fails startup. |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
@@ -1625,7 +1627,7 @@ catalogue with the storefront key and no bearer: a product, the 401 and 403 of t
 its picture's bytes, a filtered and a text listing, and a price cut shown as a reduction. `[SU1]`-`[SU4]`
 (`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
 empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`). It also
-sets `SHIPPING_SHOP_BASE_URL`, `WISHES_SHOP_BASE_URL` and `COMPANIES_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address. Every fleet sets `SHIPPING_POINTS_PROVIDER=fake`.
+sets `SHIPPING_SHOP_BASE_URL`, `WISHES_SHOP_BASE_URL`, `COMPANIES_SHOP_BASE_URL` and `SUBSCRIPTIONS_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address. Every fleet sets `SHIPPING_POINTS_PROVIDER=fake`.
 `devctl up monolith` sets `SHIPPING_CARRIER_PROVIDER=fake`; the split proof fleet sets it with `SHIPPING_FAKE_CARRIER_STEP_SECONDS=0`, so that a parcel moves
 there only by a click, and the proof monolith has no carrier.
 

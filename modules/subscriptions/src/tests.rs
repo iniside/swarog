@@ -41,7 +41,8 @@ pub(crate) async fn on_own_database(test: impl AsyncFnOnce(PgPool)) {
 /// The module over an empty shop with an armed provider.
 pub(crate) async fn service(pool: &PgPool, start_open: bool) -> (Arc<Service>, Arc<FakeShop>) {
     crate::schema::ddl(pool).run().await.unwrap();
-    let svc = Service::new(pool.clone(), start_open);
+    let mut svc = Service::new(pool.clone(), start_open);
+    svc.shop = Some("https://shop.example/kovan/".parse().unwrap());
     let shop = Arc::new(FakeShop::new());
     let _ = svc.storefront.set(shop.clone() as Arc<dyn Storefront>);
     let _ = svc.providers.set(shop.clone() as Arc<dyn Providers>);

@@ -80,6 +80,9 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
   - COMPANIES_SHOP_BASE_URL=https://<your-shop>/   on the process hosting companies (optional): the shop's public
       address. Set, the managers of a company can invite people by email, and mails tell of orders that need approval.
       COMPANIES_INVITATION_MAILS_PER_HOUR and COMPANIES_APPROVAL_MAILS_PER_HOUR (optional, unset = 100) limit them.
+  - SUBSCRIPTIONS_SHOP_BASE_URL=https://<your-shop>/   on the process hosting subscriptions (optional): the shop's public
+      address, where the links of the mails about subscriptions lead. Unset, nobody can subscribe to a product and no
+      delivery of a subscription is charged. SUBSCRIPTIONS_MAILS_PER_HOUR (optional, unset = 100) limits these mails.
   - PAYMENTS_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting payments (optional): the key that
       seals the secrets of the providers for saved payment methods. Keep it; a changed KEK strands the stored secrets.
       Unset, none can be set up there. The checkout of the shop does not use it.

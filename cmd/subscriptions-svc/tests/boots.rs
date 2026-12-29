@@ -80,6 +80,7 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, shop: SocketAddr, dsn: 
         .env("PAYMENTS_EDGE_ADDR", shop.to_string())
         .env("SHIPPING_EDGE_ADDR", shop.to_string())
         .env("ACCOUNTS_EDGE_ADDR", shop.to_string())
+        .env("SUBSCRIPTIONS_SHOP_BASE_URL", "https://shop.example/kovan/")
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -149,6 +150,15 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
     let plane = asyncevents::Plane::new(pool.clone(), dsn.clone()).unwrap();
     plane.migrate().await.unwrap();
     delete_account(&pool, ANN).await;
+    // The word of mail-svc that it reads the mails.
+    sqlx::query(
+        "INSERT INTO asyncevents.subscriptions (subscription_id, topic, contract_version, state, cursor_generation, \
+         cursor_xid, cursor_tie, spec_hash, start_kind, updated_at) \
+         VALUES ('mail', 'mail.send_requested', 1, 'active', 0, '0'::xid8, 0, 'test', 'genesis', now())",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     // The first start finds a `store` and a `payments` that know no call yet, the second one those of today.
     for (gone, answers) in [(vec![ANN], false), (vec![ANN, BOB], true)] {
@@ -190,7 +200,7 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
             assert_eq!(kept.len(), 1, "{kept:?}");
             assert_eq!((kept[0].user_id.as_str(), kept[0].first_period), (CAT, 2));
             wait_paid(&pool, 1, &svc).await;
-            // The clock of `payments` strikes; once the period's mail is handed over and its day is there it is charged too.
+            // The clock of `payments` strikes; once the process sent the period's mail and its day is there it is charged too.
             sqlx::query(
                 "UPDATE subscriptions.subscriptions SET next_delivery = (now() AT TIME ZONE 'Europe/Warsaw')::date + 3",
             )
@@ -199,6 +209,22 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
             .unwrap();
             strike(&pool, &kept[0].reference).await;
             wait_paid(&pool, 2, &svc).await;
+            let mails: Vec<String> = sqlx::query_scalar(
+                "SELECT concat_ws(' ', payload->>'kind', payload->>'to', payload->>'body' LIKE '%Oil%/kovan/#/account/%') \
+                 FROM asyncevents.events WHERE topic = 'mail.send_requested' ORDER BY producer_xid, tie_breaker",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let to = "ann@example.com t";
+            assert_eq!(
+                mails,
+                [
+                    format!("subscription-started {to}"),
+                    format!("subscription-coming {to}")
+                ]
+            );
+            assert!(!svc.log_text().contains("ann@example.com"), "{}", svc.log_text());
             let made = orders.made.lock().unwrap().clone();
             let paid = |o: &fake_orders::MadeOrder| o.state == "paid" && o.address.is_some();
             assert!(made.len() == 2 && made.iter().all(paid), "{made:?}");
@@ -384,7 +410,7 @@ async fn strike(pool: &sqlx::PgPool, reference: &str) {
     emit(pool, &paymentsevents::PERIOD_DUE, &due).await;
 }
 
-/// Waits until the period is paid, with its mail handed over and its day come at once.
+/// Waits until the period is paid, with its day come as soon as the process sent its mail.
 async fn wait_paid(pool: &sqlx::PgPool, number: i64, svc: &SvcProcess) {
     let deadline = Instant::now() + BOOT_HANG_GUARD;
     loop {
@@ -401,12 +427,12 @@ async fn wait_paid(pool: &sqlx::PgPool, number: i64, svc: &SvcProcess) {
             "period {number} is {state:?}; log:\n{}",
             svc.log_text()
         );
-        for sql in [
-            "SELECT subscriptions.mail_handed_over(id, 0) FROM subscriptions.mails WHERE sent_at IS NULL",
+        sqlx::query(
             "UPDATE subscriptions.periods SET charge_from = now(), next_at = now() WHERE closed_at IS NULL AND charge_from > now()",
-        ] {
-            sqlx::query(sql).execute(pool).await.unwrap();
-        }
+        )
+        .execute(pool)
+        .await
+        .unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

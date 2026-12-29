@@ -16,7 +16,7 @@ use crate::starting::{caller, check_quantity, conflict, refused, too_many, DAYS_
 const LIST_SQL: &str = "SELECT subscriptions.subscriptions_of($1, $2, $3, $4)::text";
 const CHANGE_SQL: &str = "SELECT subscriptions.change_subscription($1, $2, $3, $4::jsonb, $5, $6, $7)::text";
 const SKIP_SQL: &str = "SELECT subscriptions.skip_delivery($1, $2, $3, $4, $5, $6)::text";
-const STATE_SQL: &str = "SELECT subscriptions.set_state($1, $2, $3, $4, $5, $6)::text";
+const STATE_SQL: &str = "SELECT subscriptions.set_state_and_tell($1, $2, $3, $4, $5, $6)::text";
 
 /// No version of a row, so a change that names it changes nothing.
 const NO_VERSION: i64 = -1;

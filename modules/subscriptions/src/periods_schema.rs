@@ -32,7 +32,7 @@
 //!   period that came due while an earlier one was open, or of one too near after the period it names.
 //! - Of a try the `telling` is its attempt. `charge_failed` names the `next_try` and holds while the period is `open` with the
 //!   next attempt. `customer_needed` names the order to be paid and holds while the period is `charging` with that attempt and
-//!   that obstacle. `paused` after the third try holds while the subscription is paused for its `reason`.
+//!   that obstacle. The other kinds, and what becomes of the rows, are in `mails_schema`.
 
 use lifecycle::Ddl;
 

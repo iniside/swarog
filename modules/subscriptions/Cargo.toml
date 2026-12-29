@@ -33,6 +33,13 @@ shippingapi = { workspace = true }
 accountsapi = { workspace = true }
 # The purge tombstone on `user.deleted`.
 accountsevents = { workspace = true }
+# The command that sends a mail, how it writes foreign text and amounts, and the shop's public address in its links.
+mailevents = { workspace = true }
+mailtext = { workspace = true }
+shopaddress = { workspace = true }
+url = { workspace = true }
+metrics = { workspace = true }
+prometheus = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
@@ -44,5 +51,7 @@ tracing = { workspace = true }
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
 
 [dev-dependencies]
+# A mail is requested over `bus::Transport`.
+asyncevents = { workspace = true }
 testdb = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

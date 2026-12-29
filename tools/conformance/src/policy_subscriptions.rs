@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::na;
 use crate::input_inventory::{Exposure, InputKey};
-use crate::model::{CapCase, Convention, Entry, Fixture, InputPolicy, OutageCase, OutageClass, Stance};
+use crate::model::{CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase, OutageClass, Stance};
 
 const ASKED_PRODUCTS_RATIONALE: &str = "at most subscriptionsapi::MAX_ASKED_PRODUCTS per call: subscriptions refuses a longer list as Invalid before any statement; an id is only a bound parameter compared with the stored offers, one without an offer is left out, and what store is asked about and the answer names are the stored ids, never the caller's";
 
@@ -99,7 +99,18 @@ pub(crate) fn entry() -> Entry {
         stances: vec![
             (
                 Convention::EnvValidation,
-                na("subscriptions reads no environment variable"),
+                Stance::Applies(Fixture::EnvValidation(vec![
+                    EnvCase {
+                        var: "SUBSCRIPTIONS_SHOP_BASE_URL",
+                        bad_value: "shop.example/kovan/",
+                        expect: "invalid SUBSCRIPTIONS_SHOP_BASE_URL: must be an absolute http or https URL",
+                    },
+                    EnvCase {
+                        var: "SUBSCRIPTIONS_MAILS_PER_HOUR",
+                        bad_value: "0",
+                        expect: "invalid SUBSCRIPTIONS_MAILS_PER_HOUR",
+                    },
+                ])),
             ),
             (
                 Convention::InputByteCaps,

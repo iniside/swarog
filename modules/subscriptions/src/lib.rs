@@ -5,10 +5,11 @@
 //! subscribed to (`service`): `store` says what is on sale and `payments` whether anything can be charged. `Subscribing`
 //! starts a subscription (`starting`) after a text (`consent`), with a schedule in `payments`, and `Keeping` lists and changes
 //! those of a person (`keeping`), of which `payments` is told afterwards (`telling`). `payments` tells when a period is due, and a worker
-//! takes it to its paid order (`periods`). As long as nobody can do that
+//! takes it to its paid order (`periods`). What the person has to know of is mailed (`sending`, `mail_text`), and nothing after the first
+//! delivery is charged before its mail went out; without `SUBSCRIPTIONS_SHOP_BASE_URL` nobody can start one. As long as nobody can do that
 //! (`service::START_OPEN`) the first answers with nothing and the second refuses. `user.deleted` marks the account and
 //! ends its subscriptions (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`, `subscriptions_schema`,
-//! `keeping_schema` and `periods_schema`.
+//! `keeping_schema`, `periods_schema` and `mails_schema`.
 
 mod admin;
 #[doc(hidden)]
@@ -16,11 +17,14 @@ pub mod conformance;
 mod consent;
 mod keeping;
 mod keeping_schema;
+mod mail_text;
+mod mails_schema;
 mod offers;
 mod periods;
 mod periods_schema;
 mod purge;
 mod schema;
+mod sending;
 mod service;
 mod starting;
 mod subscriptions_schema;
@@ -77,7 +81,11 @@ impl Module for SubscriptionsModule {
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("subscriptions requires a DB pool"))?;
-        let svc = Arc::new(Service::new(pool.clone(), START_OPEN));
+        let mut svc = Service::new(pool.clone(), START_OPEN);
+        svc.shop = shopaddress::from_env(sending::SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?;
+        svc.mails_per_hour = sending::per_hour_from_env()?;
+        let _ = svc.bus.set(ctx.bus().clone());
+        let svc = Arc::new(svc);
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("subscriptions.register ran twice"))?;

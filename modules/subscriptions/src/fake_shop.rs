@@ -157,7 +157,19 @@ impl Storefront for FakeShop {
     }
 
     async fn list_delivery_methods(&self) -> Result<Vec<DeliveryMethod>, Error> {
-        unreachable!("no subscription asks this")
+        self.known()?;
+        Ok(vec![DeliveryMethod {
+            key: "courier".into(),
+            names: LocalText {
+                pl: Some("Kurier".into()),
+                en: Some("Courier".into()),
+            },
+            price: 1_500,
+            currency: "PLN".into(),
+            free_from: None,
+            estimated_days: 2,
+            kind: Default::default(),
+        }])
     }
 
     async fn quote_cart(

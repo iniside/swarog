@@ -16,6 +16,7 @@ use shippingapi::{Delivery, Shipments};
 use sqlx::PgPool;
 use storeapi::{ProductCheck, ProductKind, RecurringOrders, Storefront, MAX_CART_LINES};
 use subscriptionsapi::{Offer, Offers, MAX_ASKED_PRODUCTS};
+use url::Url;
 
 use crate::offers::{active_offers, StoredOffer};
 
@@ -29,6 +30,10 @@ pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) struct Service {
     pub(crate) pool: PgPool,
     pub(crate) start_open: bool,
+    /// Where the links of the mails lead. Without it no mail goes and nobody can start.
+    pub(crate) shop: Option<Url>,
+    pub(crate) mails_per_hour: i32,
+    pub(crate) bus: OnceLock<Arc<bus::Bus>>,
     pub(crate) storefront: OnceLock<Arc<dyn Storefront>>,
     pub(crate) recurring: OnceLock<Arc<dyn RecurringOrders>>,
     pub(crate) providers: OnceLock<Arc<dyn Providers>>,
@@ -50,6 +55,9 @@ impl Service {
         Service {
             pool,
             start_open,
+            shop: None,
+            mails_per_hour: crate::sending::DEFAULT_PER_HOUR,
+            bus: OnceLock::new(),
             storefront: OnceLock::new(),
             recurring: OnceLock::new(),
             providers: OnceLock::new(),
@@ -59,6 +67,11 @@ impl Service {
             delivery: OnceLock::new(),
             shipments: OnceLock::new(),
         }
+    }
+
+    /// Whether a customer can start a subscription here.
+    pub(crate) fn open(&self) -> bool {
+        self.start_open && self.shop.is_some()
     }
 
     pub(crate) fn storefront(&self) -> Result<&Arc<dyn Storefront>, Error> {
@@ -128,7 +141,7 @@ impl Offers for Service {
                 "at most {MAX_ASKED_PRODUCTS} products per call"
             )));
         }
-        if !self.start_open {
+        if !self.open() {
             return Ok(Vec::new());
         }
         let stored = active_offers(&self.pool, &product_ids).await.map_err(internal)?;

@@ -1,6 +1,6 @@
 //! The `ACCOUNTS_SHOP_*` settings a fleet gives accounts for the shop's session routes, which exist
-//! only where they are set, the shop's address that turns on the order mail of shipping, the alerts of wishes and the
-//! invitations of companies, the source of parcel lockers and the carrier.
+//! only where they are set, the shop's address that turns on the order mail of shipping, the alerts of wishes, the
+//! invitations of companies and the mails of subscriptions, the source of parcel lockers and the carrier.
 
 use std::collections::BTreeMap;
 
@@ -58,6 +58,16 @@ pub(crate) const DEV_INVITATIONS_ENV: (&str, &str) =
 pub(crate) const PROOF_INVITATIONS_ENV: (&str, &str) =
     (crate::fleet_env::COMPANIES_SHOP_BASE_URL_ENV, PROOF_ORDER_MAIL_ENV.1);
 
+/// The shop the mails about subscriptions of a local monolith link to: the one it serves itself.
+pub(crate) const DEV_SUBSCRIPTIONS_ENV: (&str, &str) =
+    (crate::fleet_env::SUBSCRIPTIONS_SHOP_BASE_URL_ENV, DEV_ORDER_MAIL_ENV.1);
+
+/// The shop the mails of the split `Proof` subscriptions-svc link to; no process of that fleet serves it.
+pub(crate) const PROOF_SUBSCRIPTIONS_ENV: (&str, &str) = (
+    crate::fleet_env::SUBSCRIPTIONS_SHOP_BASE_URL_ENV,
+    PROOF_ORDER_MAIL_ENV.1,
+);
+
 /// Where the shipping of every fleet has its parcel lockers from (`shipping::points::PROVIDER_ENV`): invented ones.
 pub(crate) const POINTS_PROVIDER_ENV: (&str, &str) = ("SHIPPING_POINTS_PROVIDER", "fake");
 
@@ -71,8 +81,9 @@ pub(crate) const PROOF_CARRIER_ENV: [(&str, &str); 2] = [
     (crate::fleet_env::SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, "0"),
 ];
 
-/// Drops every shop key of accounts, shipping, wishes and companies and the alert, invitation and approval settings, by prefix, the days to ask for a return, the
-/// two settings of the carrier and the smallest total of an order with a promo code, so none from an operator's shell reaches a `Proof` fleet.
+/// Drops every shop key of accounts, shipping, wishes, companies and subscriptions and the alert, invitation, approval and
+/// subscription mail settings, by prefix, the days to ask for a return, the two settings of the carrier and the smallest total
+/// of an order with a promo code, so none from an operator's shell reaches a `Proof` fleet.
 pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
     env.retain(|key, _| {
         !key.starts_with("ACCOUNTS_SHOP_")
@@ -82,6 +93,8 @@ pub(crate) fn clear_shop_env(env: &mut BTreeMap<String, String>) {
             && !key.starts_with("COMPANIES_SHOP_")
             && !key.starts_with("COMPANIES_INVITATION_")
             && !key.starts_with("COMPANIES_APPROVAL_")
+            && !key.starts_with("SUBSCRIPTIONS_SHOP_")
+            && !key.starts_with("SUBSCRIPTIONS_MAILS_")
             && key.as_str() != crate::fleet_env::SHIPPING_RETURN_DAYS_ENV
             && key.as_str() != crate::fleet_env::SHIPPING_CARRIER_PROVIDER_ENV
             && key.as_str() != crate::fleet_env::SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV
