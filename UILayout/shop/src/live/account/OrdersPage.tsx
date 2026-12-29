@@ -7,6 +7,8 @@ import { Empty } from '../../app/StateView';
 import { useI18n, useText } from '../../i18n/core';
 import { ofSubscription, subscribingText } from '../../i18n/subscribing';
 import { companyText } from '../companyText';
+import { extrasText } from '../extrasText';
+import { localized } from '../family';
 import { mayStillBePaid } from '../checkout/settle';
 import { orderText, stateName } from '../orderText';
 import { listOrders } from '../orders';
@@ -39,12 +41,20 @@ export function OrdersPage() {
 
 function Row({ order }: { order: LiveOrder }) {
   const x = useText(orderText);
-  const { moneyIn, date } = useI18n();
+  const { lang, moneyIn, date } = useI18n();
   const s = useText(setText);
   const y = useText(companyText);
   const b = useText(subscribingText);
   const bySets = (order.sets ?? []).reduce((sum, set) => sum + set.takenOff, 0);
   const late = mayStillBePaid(order);
+  const e = useText(extrasText);
+  const extras = new Map<string, number>();
+  for (const line of order.lines) {
+    for (const { key, names } of line.extras ?? []) {
+      const name = localized(names, lang, key);
+      extras.set(name, (extras.get(name) ?? 0) + line.quantity);
+    }
+  }
   return (
     <OrderCard
       title={
@@ -57,6 +67,7 @@ function Row({ order }: { order: LiveOrder }) {
       thumbnails={
         <div className="flex min-w-0 flex-col gap-1">
           <ProductNames lines={order.lines} />
+          {extras.size > 0 && <p className="break-words type-small">{e.inOrder([...extras].map(([name, count]) => `${name} × ${count}`).join(', '), order.extrasTotal ? moneyIn(order.extrasTotal, order.currency) : e.costsNothing)}</p>}
           {order.subscription && <p className="type-small">{ofSubscription(b, order.subscription.percent)}</p>}
           {order.company && <p className="break-words type-small">{y.listFor(order.company.name)}</p>}
           {bySets > 0 && <p className="type-small">{s.taken(moneyIn(bySets, order.currency))}</p>}

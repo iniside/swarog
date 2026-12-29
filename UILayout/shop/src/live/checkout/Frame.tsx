@@ -10,15 +10,18 @@ import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { useI18n, useText } from '../../i18n/core';
 import { isOrderEmail } from '../account/rules';
 import { session, useAccount } from '../account/session';
+import { lineKey } from '../cart';
+import { extraName, fullName } from '../CartExtras';
 import { cartText } from '../cartText';
 import { useCompany } from '../company';
 import { BuyingFor, CompanyCartNotice, useNetGross } from '../CompanyParts';
 import { companyText } from '../companyText';
 import { CodeNotice } from '../CodePanel';
 import { codeText } from '../codeText';
+import { extrasText } from '../extrasText';
 import { useCheckoutPaths, useRequestOrder } from '../requestOrder';
 import { setRows, setText } from '../setText';
-import { pieceOf, useCartCode } from '../useCartPricing';
+import { pieceOf, refusedExtras, useCartCode } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, priceChanged } from '../useCartRows';
 import type { CartRows } from '../useCartRows';
@@ -120,6 +123,7 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
   const k = useText(codeText);
   const s = useText(setText);
   const y = useText(companyText);
+  const e = useText(extrasText);
   const { lang, moneyIn } = useI18n();
   const { start, products } = useCheckoutPaths();
   const requestId = useRequestOrder()?.id;
@@ -132,10 +136,11 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
   const money = (minor: number) => moneyIn(minor, price?.currency ?? cart.currency!);
   // Said here: the check has written the cart, so the cart page opened next has nothing to compare with.
   const changes = cart.rows.flatMap((row) => {
-    const lowered = cart.check.lowered[row.line.productId];
+    const lowered = cart.check.lowered[lineKey(row.line)];
     const notes = [!forCompany && !pricing.kept && priceChanged(row) && words.priceWas(moneyIn(row.was!.price, row.was!.currency)), lowered !== undefined && words.lowered(lowered)].filter(Boolean);
-    return notes.length ? [{ id: row.line.productId, text: `${lineName(row.line, lang)}: ${notes.join(' ')}` }] : [];
+    return notes.length ? [{ id: lineKey(row.line), text: `${fullName(row.line, lang)}: ${notes.join(' ')}` }] : [];
   });
+  const extrasInWay = refusedExtras(pricing, cart);
   const labels = { delivery: x.deliveryStep, address: x.addressStep, review: x.reviewStep };
   const steps = STEPS.map((id, at): CheckoutStep => {
     const state = at === STEPS.indexOf(step) ? 'current' : at < STEPS.indexOf(step) ? 'done' : 'coming';
@@ -153,16 +158,17 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
   const discounts = price
     ? [...setRows(price.sets, s, lang, money), ...(price.code ? [{ label: k.discount(price.code), value: `−${money(price.takenOff)}`, tone: 'discount' as const }] : [])]
     : [];
+  const extrasTotal = price?.extrasTotal ?? 0;
   const total = forCompany
     ? { label: delivery === undefined ? y.sumGross : y.toPay, amount: !price ? unknown : money(delivery === undefined ? price.productsTotal : price.total) }
     : price
     ? delivery === undefined
-      ? { label: price.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum, amount: money(price.productsTotal) }
+      ? { label: extrasTotal > 0 ? e.sumWith : price.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum, amount: money(price.productsTotal + extrasTotal) }
       : { label: x.total, amount: money(price.total) }
     : { label: delivery === undefined ? x.sum : x.total, amount: own ? money(cart.sum + (delivery ?? 0)) : unknown };
   /** The VAT is that of the quote's total, so it is told only under that amount. */
-  const vat = price?.vat !== undefined && (delivery !== undefined || price.productsTotal === price.total) ? x.vatIncluded(money(price.vat)) : undefined;
-  const inSets = (productId: string) => (price?.inSets?.[productId] ?? []).map((one) => `${one.quantity} × ${s.tag(one.percent)}`).join(', ');
+  const vat = price?.vat !== undefined && (delivery !== undefined || price.productsTotal + extrasTotal === price.total) ? x.vatIncluded(money(price.vat)) : undefined;
+  const inSets = (key: string) => (price?.inSets?.[key] ?? []).map((one) => `${one.quantity} × ${s.tag(one.percent)}`).join(', ');
   const rows = [
     // The review page lists the products itself.
     ...(step === 'review'
@@ -170,12 +176,14 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
         ? [price?.company ? { label: y.sumGross, value: money(price.productsTotal) } : { label: x.sum, value: money(price?.listTotal ?? cart.sum) }]
         : []
       : cart.counted.map((row) => {
-          const sets = inSets(row.line.productId);
-          const amounts = price?.company?.lines[row.line.productId];
-          if (forCompany) return { label: `${lineName(row.line, lang)} × ${row.line.quantity}`, value: amounts ? both(amounts.netTotal, amounts.total) : unknown };
-          return { label: `${lineName(row.line, lang)} × ${row.line.quantity}${sets && ` (${sets})`}`, value: money(pieceOf(pricing, row).price * row.line.quantity) };
+          const key = lineKey(row.line);
+          const sets = inSets(key);
+          const amounts = price?.company?.lines[key];
+          if (forCompany) return { label: `${fullName(row.line, lang)} × ${row.line.quantity}`, value: amounts ? both(amounts.netTotal, amounts.total) : unknown };
+          return { label: `${fullName(row.line, lang)} × ${row.line.quantity}${sets && ` (${sets})`}`, value: money(pieceOf(pricing, row).price * row.line.quantity) };
         })),
     ...discounts,
+    ...(extrasTotal > 0 ? [{ label: e.row, value: money(extrasTotal) }] : []),
     ...(asking && code !== undefined ? [{ label: k.discount(code), value: k.counting, tone: 'muted' as const }] : []),
     {
       label: x.delivery,
@@ -200,6 +208,17 @@ export function CheckoutLayout({ step, title, cart, pricing, delivery, children 
                 <ul>
                   {changes.map((change) => (
                     <li key={change.id}>{change.text}</li>
+                  ))}
+                </ul>
+              </Banner>
+            )}
+            {extrasInWay.length > 0 && (
+              <Banner tone="warning" title={e.blocked} action={<Link to={products} className={buttonClass({ variant: 'secondary', size: 'sm' })}>{x.toCart}</Link>}>
+                <ul>
+                  {extrasInWay.map(({ line, extra, reason }) => (
+                    <li key={`${lineKey(line)} ${extra.key}`}>
+                      {lineName(line, lang)}, {extraName(extra, lang)}: {e.refused[reason] ?? e.refusedOther}
+                    </li>
                   ))}
                 </ul>
               </Banner>

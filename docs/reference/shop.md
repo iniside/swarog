@@ -826,6 +826,9 @@ does not show extras yet.
   - The order answers the `extras` of each line by price and then by key (`key`, `names`, `unit_price`, `text`, `no_return`) and their sum in
     `extras_total`, 0 when all were free and absent for an order without extras. `lines_total` stays the goods; `vat` counts each extra at its own rate.
   - The operator's Orders page writes the sum of the extras under the total, and under it each extra with its pieces, its price for them and its text.
+  - The live shop compares the extras and texts of the order it gets with those it asked for, by product and pieces (`extrasIgnored` in
+    `UILayout/shop/src/live/checkout/attempt.ts`). When they differ, as from an older store that passed over a free extra, it sends no address
+    and opens no payment, and offers to cancel the order.
   - `user.deleted` empties the texts (`store.purge_texts_of`): stored as `''`, answered as none. The event of an order paid later still says
     `has_text`, so the ERP order waits instead of leaving without the text. A repeated key then takes any text for that of the order.
 - `GET /store/payment-providers` (`store.listPaymentProviders`, no user) answers the names `begin_payment` takes now, such as

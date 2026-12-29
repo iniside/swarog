@@ -12,7 +12,7 @@ import { loyaltyText } from '../i18n/loyalty';
 import { useAsync } from '../lib/useAsync';
 import { useAccount } from './account/session';
 import { useMe } from './account/useMe';
-import { companyIgnored, readAttempt, sameOrder, useAttempt } from './checkout/attempt';
+import { companyIgnored, extrasIgnored, readAttempt, sameOrder, useAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { Known, StepHeading } from './checkout/Frame';
 import { GiftCardOnOrder } from './checkout/GiftCardParts';
@@ -23,7 +23,8 @@ import { abandonOrder, changeCard, payByCard, payOrder } from './checkout/placeO
 import type { MethodRefusal, Outcome } from './checkout/placeOrder';
 import { requestPage } from './approvals';
 import { approvalText } from './approvalText';
-import { useCart } from './cart';
+import { orderLineOf, useCart } from './cart';
+import { CartExtras } from './CartExtras';
 import { useCompany } from './company';
 import { useNetGross } from './CompanyParts';
 import { companyText } from './companyText';
@@ -36,10 +37,12 @@ import { OrderLockerChoice } from './OrderLockerChoice';
 import type { Kept } from './OrderLockerChoice';
 import { mayStillBePaid, settleOrder, wasPaid } from './checkout/settle';
 import { checkoutText } from './checkout/text';
+import { extrasText } from './extrasText';
 import { localized } from './family';
 import { listPaymentProviders, shopPrice } from './orders';
 import type { LiveOrder } from './orders';
 import { useMyCards } from './giftCards';
+import { soldExtras } from './quote';
 import { History, Shipment } from './OrderHistory';
 import { OrderProblem } from './OrderProblem';
 import { OrderReviews } from './OrderReviews';
@@ -242,9 +245,8 @@ function useUnsentChange(attempt: Attempt | undefined) {
   const { method, address, email, typed, savedId, locker, requestId: begunFor } = useDraft();
   const requestId = attempt?.requestId;
   const begun = address !== undefined || email !== undefined || typed !== undefined || savedId !== undefined || locker !== undefined;
-  const ordered = lines.map(({ productId, quantity }) => ({ product_id: productId, quantity }));
   // The checkout of a request starts from what was sent, for its own company, and not from the cart.
-  if (!begun || !attempt?.addressed || begunFor !== requestId || !sameOrder(attempt, requestId !== undefined ? { ...attempt, code: undefined, companyId: attempt.companyId, requestId, method } : { lines: ordered, method, code, companyId, requestId })) return undefined;
+  if (!begun || !attempt?.addressed || begunFor !== requestId || !sameOrder(attempt, requestId !== undefined ? { ...attempt, code: undefined, companyId: attempt.companyId, requestId, method } : { lines: lines.map(orderLineOf), method, code, companyId, requestId })) return undefined;
   return `${checkoutOf(attempt)}/${address && email ? 'review' : 'address'}`;
 }
 
@@ -256,7 +258,8 @@ function Unpaid({ order, userId, attempt, read, shipment, kept, guest }: { order
   const locker = lockerState(order, shipment);
   const unsent = useUnsentChange(attempt);
   const y = useText(companyText);
-  const ignored = attempt !== undefined && companyIgnored(attempt, order);
+  const e = useText(extrasText);
+  const ignored = attempt === undefined ? undefined : companyIgnored(attempt, order) ? y : extrasIgnored(attempt, order) ? e : undefined;
   const x = useText(orderText);
   const c = useText(checkoutText);
   const providers = useAsync(listPaymentProviders, []);
@@ -285,7 +288,7 @@ function Unpaid({ order, userId, attempt, read, shipment, kept, guest }: { order
   /** Paying an order that holds no address would leave it with nowhere to go. */
   const unaddressed = locker !== 'held' && attempt !== undefined && !attempt.addressed;
   /** The payment is not offered: the order has nowhere to go, or it is not yet known whether it has. */
-  const held = locker === 'missing' || locker === 'loading' || unaddressed || ignored;
+  const held = locker === 'missing' || locker === 'loading' || unaddressed || ignored !== undefined;
 
   const { again, take } = read;
   useEffect(() => {
@@ -425,8 +428,8 @@ function Unpaid({ order, userId, attempt, read, shipment, kept, guest }: { order
       )}
       <section aria-label={c.payment} className="flex flex-col gap-3 border-t border-line pt-4">
         {ignored ? (
-          <Banner tone="warning" title={y.ignored}>
-            {y.ignoredBody}
+          <Banner tone="warning" title={ignored.ignored}>
+            {ignored.ignoredBody}
           </Banner>
         ) : locker === 'missing' ? (
           <OrderLockerChoice order={order} userId={userId} shipment={shipment} mine={attempt} kept={kept} again={again} />
@@ -473,6 +476,7 @@ function Summary({ order }: { order: LiveOrder }) {
   const { lang, moneyIn } = useI18n();
   const y = useText(companyText);
   const money = (minor: number) => moneyIn(minor, order.currency);
+  const e = useText(extrasText);
   const both = useNetGross(order.currency);
   const { delivery, code, sets, company, card, refundedInParts } = order;
   const t = useText(giftCardText);
@@ -508,6 +512,7 @@ function Summary({ order }: { order: LiveOrder }) {
                 {company && <span className="type-small text-muted">{y.each(both(line.net, line.unitPrice))}</span>}
                 {set && <span className="type-small text-success">{s.inSet(line.quantity, s.tag(set.percent), money(line.listPrice ?? line.unitPrice))}</span>}
                 {code && line.listPrice! > line.unitPrice && <span className="type-small text-muted">{x.withCode(money(line.unitPrice))}</span>}
+                {line.extras && <CartExtras line={line} priced={soldExtras(line)} money={money} />}
               </span>
               <span className="tabular-nums">{company ? both(line.netTotal, line.unitPrice * line.quantity) : money(shopPrice(line) * line.quantity)}</span>
             </li>
@@ -520,6 +525,7 @@ function Summary({ order }: { order: LiveOrder }) {
           { label: company ? y.sumGross : x.sum, value: money(before) },
           ...setRows(sets, s, lang, money),
           ...(code ? [{ label: sets ? x.codeRow(code.code) : x.code(code.code, code.percent), value: `−${money(code.takenOff)}` }] : []),
+          ...(order.extrasTotal ? [{ label: e.row, value: money(order.extrasTotal) }] : []),
           ...(delivery ? [{ label: `${x.delivery}: ${localized(delivery.names, lang, delivery.key)}`, value: delivery.price === 0 ? x.free : company ? both(delivery.net, delivery.price) : money(delivery.price) }] : []),
           ...(company && order.net !== undefined ? [{ label: y.netTotal, value: money(order.net) }] : []),
         ]}

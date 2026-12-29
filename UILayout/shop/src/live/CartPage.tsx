@@ -6,7 +6,7 @@ import { CartLine, OrderSummary } from '@kovan/ds/components/Commerce';
 import { Empty } from '../app/StateView';
 import { useI18n, useText } from '../i18n/core';
 import { lineKey, MAX_QUANTITY, removeExtra, removeLine, setQuantity, useCart } from './cart';
-import { CartExtras, extraName } from './CartExtras';
+import { CartExtras, fullName } from './CartExtras';
 import { cartText } from './cartText';
 import { BuyingFor, CompanyCartNotice, useNetGross } from './CompanyParts';
 import { companyText } from './companyText';
@@ -20,7 +20,7 @@ import { localized } from './family';
 import { EXTRAS_NOT_TAKEN } from './quote';
 import { useCheckoutPaths, useRequestOrder } from './requestOrder';
 import { inSetNotes, loweredNotes, setRows, setText } from './setText';
-import { extrasOf, pieceOf, useCartPricing } from './useCartPricing';
+import { extrasOf, pieceOf, refusedExtras, useCartPricing } from './useCartPricing';
 import { lineDetail, priceChanged, useCartRows } from './useCartRows';
 
 /** The stored cart, or the products of the request being ordered. */
@@ -78,7 +78,7 @@ export function CartPage() {
   const unknown = pricing.status !== 'none' && !price && cart.counted.length > 0;
 
   const extrasTotal = price?.extrasTotal ?? 0;
-  const refusedExtras = rows.some(({ line }) => (extrasOf(pricing, line)?.refused.length ?? 0) > 0);
+  const extrasInWay = refusedExtras(pricing, cart).length > 0;
 
   const remove = (index: number, key: string) => {
     removedAt.current = index;
@@ -134,7 +134,7 @@ export function CartPage() {
                 const name = localized(line.names, lang, line.name);
                 const detail = lineDetail(line, lang);
                 /** Tells the lines of one product apart in a control's name. */
-                const full = [name, detail, ...(line.extras ?? []).map((extra) => extraName(extra, lang))].filter(Boolean).join(', ');
+                const full = fullName(line, lang);
                 const buyable = !gone && !soldOut;
                 const piece = pieceOf(pricing, row);
                 /** Of a company; until they are known the public price does not stand in for them. */
@@ -238,10 +238,10 @@ export function CartPage() {
                   ) : (
                     <CodePanel pricing={pricing} currency={currency} />
                   )}
-                  {blocked || refusedExtras || (obstacle && obstacle.productIds.length > 0) ? (
+                  {blocked || extrasInWay || (obstacle && obstacle.productIds.length > 0) ? (
                     <div className="flex flex-col gap-2">
                       <p id="cart-blocked" className="type-small text-warning">
-                        {blocked ? (request ? a.blocked : x.blocked) : refusedExtras ? e.blocked : y.blocked}
+                        {blocked ? (request ? a.blocked : x.blocked) : extrasInWay ? e.blocked : y.blocked}
                       </p>
                       <Button size="lg" block disabled aria-describedby="cart-blocked">
                         {x.checkout}

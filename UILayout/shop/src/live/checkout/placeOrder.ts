@@ -21,7 +21,7 @@ import type { LiveOrder, OrderLine, PaymentOption } from '../orders';
 import { COMPANY_NO_ANSWER, COMPANY_NOT_ALLOWED, limitIn } from '../companyPrices';
 import { refusalWord } from '../quote';
 import type { CartPrice, OrderLimit } from '../quote';
-import { companyIgnored, forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
+import { companyIgnored, extrasIgnored, forgetAttempt, readAttempt, sameOrder, writeAttempt } from './attempt';
 import type { Attempt } from './attempt';
 import { clearPersonal, dropStreet, setDraft, useDraft } from './draft';
 import type { Draft } from './draft';
@@ -81,6 +81,8 @@ export type Outcome =
   | { kind: 'lockerRefused'; word: LockerWord; id: string }
   /** The shop made a private order where one for a company was asked; it is not paid. */
   | { kind: 'companyIgnored'; id: string }
+  /** The shop made the order without the extras asked for, or with others; it is not paid. */
+  | { kind: 'extrasIgnored'; id: string }
   /** An order has to be made anew and its address is no longer here. */
   | { kind: 'addressNeeded' }
   | { kind: 'otherUser' }
@@ -257,6 +259,7 @@ async function place(userId: string, shown: Shown, addressed: boolean): Promise<
       const { id, state, payable } = found;
       if (state !== 'pending' && state !== 'cancelled') return { kind: 'order', id };
       if (same && payable && companyIgnored(mine, found)) return { kind: 'companyIgnored', id };
+      if (same && payable && extrasIgnored(mine, found)) return { kind: 'extrasIgnored', id };
       if (same && payable && found.total === shown.total && found.currency === shown.currency) return { attempt: readAttempt() ?? mine, order: found };
       if (!addressed) return payable ? { kind: 'addressNeeded' } : { kind: 'order', id };
       // Its stock is freed for the order that replaces it.
@@ -268,6 +271,7 @@ async function place(userId: string, shown: Shown, addressed: boolean): Promise<
   const made = await checkout(attempt, shown.total);
   if ('kind' in made) return made;
   if (companyIgnored(attempt, made)) return { kind: 'companyIgnored', id: made.id };
+  if (extrasIgnored(attempt, made)) return { kind: 'extrasIgnored', id: made.id };
   return { attempt: readAttempt() ?? attempt, order: made };
 }
 

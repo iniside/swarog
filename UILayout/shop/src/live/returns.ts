@@ -3,6 +3,8 @@ import { Refused, send } from './account/api';
 
 export const REASONS = ['changed_mind', 'too_small', 'too_large', 'not_as_described', 'damaged', 'wrong_item', 'other'] as const;
 export type ReturnReason = (typeof REASONS)[number];
+/** With another reason the server takes no line with an extra that is made for the customer (`api/shipping`: `RETURN_ONLY_FAULTY`). */
+export const FAULTY: readonly ReturnReason[] = ['damaged', 'wrong_item', 'not_as_described'];
 
 const STATES = ['requested', 'accepted', 'received', 'refund_asked', 'refunded', 'rejected', 'withdrawn', 'closed', 'stopped'] as const;
 /** `unknown` is one a newer server has and this page does not. */

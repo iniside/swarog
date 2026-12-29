@@ -153,5 +153,26 @@ export const mayHold = (attempt: Attempt) => Date.now() - attempt.at < HOLD_MS;
 export const strayAttempt = (attempt: Attempt | undefined, userId: string, ordered: Ordered) =>
   attempt !== undefined && mayHold(attempt) && (attempt.userId !== userId || (!attempt.orderId && !sameOrder(attempt, ordered)));
 
+/** What the lines with extras are of, and how many pieces. */
+function piecesWithExtras(lines: { productId?: string; quantity: number; extras?: { key: string; text?: string }[] }[]) {
+  const pieces = new Map<string, number>();
+  for (const { productId = '', quantity, extras } of lines) {
+    if (!extras?.length) continue;
+    const key = keyOf(productId, extras);
+    pieces.set(key, (pieces.get(key) ?? 0) + quantity);
+  }
+  return pieces;
+}
+
+/** The order has the extras and texts that were asked for, on as many pieces; a set or a code may have parted a line. */
+export function hasExtrasOf({ lines }: Attempt, order: LiveOrder): boolean {
+  const asked = piecesWithExtras(lines.map((line) => ({ ...line, productId: line.product_id })));
+  const made = piecesWithExtras(order.lines);
+  return asked.size === made.size && [...asked].every(([key, count]) => made.get(key) === count);
+}
+
+/** An older store passes over extras and makes the order without them, which is not to be paid. Once it was sent on, it was checked. */
+export const extrasIgnored = (attempt: Attempt, order: LiveOrder) => !attempt.addressed && !hasExtrasOf(attempt, order);
+
 /** An older store or gateway passes over the company and makes a private order, which is not to be paid as the company's. Once it was sent on, it was checked. */
 export const companyIgnored = (attempt: Attempt, order: LiveOrder) => attempt.companyId !== undefined && !attempt.addressed && order.company?.id !== attempt.companyId;

@@ -5,6 +5,7 @@ import type { CartExtra, CartLine } from './cart';
 import { extrasText } from './extrasText';
 import { localized } from './family';
 import type { LineExtras } from './quote';
+import { lineName } from './useCartRows';
 
 /** An extra in words, with what the customer wrote. */
 export const extraName = ({ key, names, text }: CartExtra, lang: Lang) => {
@@ -12,8 +13,11 @@ export const extraName = ({ key, names, text }: CartExtra, lang: Lang) => {
   return text ? extrasText[lang].written(name, text) : name;
 };
 
-/** The extras of a cart's line under it. `priced` is what the server says of them, absent while it is not known. */
-export function CartExtras({ line, of, priced, money, remove }: { line: CartLine; of: string; priced?: LineExtras; money: (minor: number) => string; remove: (extra: string) => void }) {
+/** A line's name with its extras, which tells the lines of one product apart. */
+export const fullName = (line: CartLine, lang: Lang) => [lineName(line, lang), ...(line.extras ?? []).map((extra) => extraName(extra, lang))].join(', ');
+
+/** The extras of a line under it. `priced` is what the server says of them, absent while it is not known. `remove` takes one off the line, which its button calls `of`. */
+export function CartExtras({ line, of = '', priced, money, remove }: { line: Pick<CartLine, 'quantity' | 'extras'>; of?: string; priced?: LineExtras; money: (minor: number) => string; remove?: (extra: string) => void }) {
   const { lang } = useI18n();
   const x = useText(extrasText);
   return (
@@ -34,9 +38,11 @@ export function CartExtras({ line, of, priced, money, remove }: { line: CartLine
                 </span>
               )}
             </div>
-            <Button variant="ghost" size="sm" aria-label={x.removeFrom(name, of)} onClick={() => remove(extra.key)}>
-              {x.remove}
-            </Button>
+            {remove && (
+              <Button variant="ghost" size="sm" aria-label={x.removeFrom(name, of)} onClick={() => remove(extra.key)}>
+                {x.remove}
+              </Button>
+            )}
           </li>
         );
       })}

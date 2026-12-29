@@ -9,12 +9,14 @@ import { addressLines } from '../account/addresses';
 import { useAccount } from '../account/session';
 import { useMe } from '../account/useMe';
 import { approvalText } from '../approvalText';
-import { dropCode } from '../cart';
+import { dropCode, lineKey } from '../cart';
+import { CartExtras } from '../CartExtras';
 import { useNetGross, useOverLimit } from '../CompanyParts';
 import { APPROVAL_UNSUPPORTED, APPROVAL_USED, COMPANY_OVER_LIMIT } from '../companyPrices';
 import { companyText } from '../companyText';
 import { codeText, reasonOf } from '../codeText';
 import type { DeliveryMethod } from '../delivery';
+import { extrasText } from '../extrasText';
 import { localized } from '../family';
 import { usable, useMyCards } from '../giftCards';
 import type { LockerWord } from '../lockers';
@@ -24,7 +26,7 @@ import type { CartPrice, OrderLimit } from '../quote';
 import { useApprovalReason } from '../RequestNotice';
 import { useCheckoutPaths, useRequestOrder } from '../requestOrder';
 import { inSetNotes, loweredNotes, setText } from '../setText';
-import { pieceOf } from '../useCartPricing';
+import { extrasOf, pieceOf, refusedExtras } from '../useCartPricing';
 import type { Pricing } from '../useCartPricing';
 import { linesOf, lineName, useCartRows } from '../useCartRows';
 import type { CartRow, CartRows } from '../useCartRows';
@@ -104,6 +106,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   const s = useText(setText);
   const { lang, moneyIn } = useI18n();
   const y = useText(companyText);
+  const e = useText(extrasText);
   const { code, price, companyId } = pricing;
   const currency = price?.currency ?? cart.currency!;
   const money = (minor: number) => moneyIn(minor, currency);
@@ -159,8 +162,8 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   /** An order already made keeps its method when the shop offers it no more. */
   const way = chosen ?? pricing.order?.delivery;
   const total = price?.total ?? cart.sum + (delivery ?? 0);
-  /** Ordered only at the shop's own total, and with a code only when it counts: else the customer takes it off. */
-  const priced = pricing.status === 'none' || (price !== undefined && pricing.status === 'ready' && !pricing.refusal && !pricing.obstacle);
+  /** Ordered only at the shop's own total, and with a code or an extra only when it counts: else the customer takes it off. */
+  const priced = refusedExtras(pricing, cart).length === 0 && (pricing.status === 'none' || (price !== undefined && pricing.status === 'ready' && !pricing.refusal && !pricing.obstacle));
 
   /** Only a manager's approval lets this cart be ordered. */
   const over = pricing.obstacle?.reason === COMPANY_OVER_LIMIT && price !== undefined && delivery !== undefined;
@@ -169,7 +172,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
   const shut = pricing.approval?.reason === APPROVAL_USED || (over && pricing.approval?.reason === APPROVAL_UNSUPPORTED);
 
   const lineAmount = (row: CartRow) => {
-    const amounts = price?.company?.lines[row.line.productId];
+    const amounts = price?.company?.lines[lineKey(row.line)];
     return amounts ? both(amounts.netTotal, amounts.total) : unpriced ? '—' : money(pieceOf(pricing, row).price * row.line.quantity);
   };
 
@@ -217,7 +220,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       void navigate(`/orders/${encodeURIComponent(outcome.id)}`, { state: { refused: outcome.word } });
       return;
     }
-    if (outcome.kind === 'companyIgnored') {
+    if (outcome.kind === 'companyIgnored' || outcome.kind === 'extrasIgnored') {
       setTold({ kind: outcome.kind, total: '', orderId: outcome.id });
       return;
     }
@@ -257,6 +260,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     addressGone: [x.addressGone, x.addressGoneBody],
     addressRefused: [x.addressRefused, x.addressRefusedBody],
     companyIgnored: [y.ignored, y.ignoredBody],
+    extrasIgnored: [e.ignored, e.ignoredBody],
     addressNeeded: [x.addressNeeded, x.addressNeededBody],
     otherUser: [x.otherUser, x.otherUserBody],
     payFailed: [x.payFailed, x.payFailedBody],
@@ -269,7 +273,8 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
     ...p.refused,
   }[told?.kind ?? 'lost'];
   const word = told?.code !== undefined && told.word?.startsWith('code_') ? told.word : undefined;
-  const known = told?.limit ? overLimit(told.limit, told.price) : (approvalReason(told?.word) ?? Object.entries(y.refused).find(([name]) => name === told?.word)?.[1]);
+  const extraWord = told?.word?.startsWith('extra_') ? told.word : undefined;
+  const known = extraWord ? e.oneOf(e.refused[extraWord] ?? e.refusedOther) : told?.limit ? overLimit(told.limit, told.price) : (approvalReason(told?.word) ?? Object.entries(y.refused).find(([name]) => name === told?.word)?.[1]);
   const takeOff = word === CODE_HELD_BY_UNPAID_ORDER && code !== undefined && code === told?.code && (
     <Button
       variant="secondary"
@@ -305,6 +310,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       case 'no_locker_provider':
         return away(`${start}/delivery`, p.otherDelivery);
       case 'companyIgnored':
+      case 'extrasIgnored':
         return (
           <div className="flex flex-wrap gap-2">
             {attempt?.orderId === told.orderId && (
@@ -318,7 +324,7 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       case 'locker_fixed':
         return away(`/orders/${encodeURIComponent(told.orderId!)}`, p.toOrder);
       default:
-        return takeOff || undefined;
+        return extraWord ? away(products, x.toCart) : takeOff || undefined;
     }
   }
 
@@ -345,16 +351,17 @@ function Review({ cart, pricing, chosen, delivery, methods }: { cart: CartRows; 
       <Part title={x.products} change={requestId === undefined ? x.changeCart : a.change} to={products}>
         <ul className="flex flex-col gap-2">
           {cart.counted.map((row) => (
-            <li key={row.line.productId} className="flex justify-between gap-4">
+            <li key={lineKey(row.line)} className="flex justify-between gap-4">
               <span className="flex flex-col">
                 <span>
                   {lineName(row.line, lang)} × {row.line.quantity}
                 </span>
-                {[...inSetNotes(price?.inSets?.[row.line.productId], s, money), ...loweredNotes(price?.lowered?.[row.line.productId], s, money)].map((note) => (
+                {[...inSetNotes(price?.inSets?.[lineKey(row.line)], s, money), ...loweredNotes(price?.lowered?.[lineKey(row.line)], s, money)].map((note) => (
                   <span key={note} className="type-small text-success">
                     {note}
                   </span>
                 ))}
+                {row.line.extras && <CartExtras line={row.line} priced={extrasOf(pricing, row.line)} money={money} />}
               </span>
               <span className="tabular-nums">{lineAmount(row)}</span>
             </li>

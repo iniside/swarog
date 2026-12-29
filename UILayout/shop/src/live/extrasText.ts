@@ -1,4 +1,4 @@
-/** Extras of a product, such as an engraving: the words of the product page and of the cart. */
+/** Extras of a product, such as an engraving: the words of the pages from the product to the order. */
 export const extrasText = {
   en: {
     title: 'Extras',
@@ -24,8 +24,13 @@ export const extrasText = {
       extra_not_for_product: 'It is not offered with this product.',
       extra_other_currency: 'It is priced in another currency than the product.',
       extra_text_wrong: 'This text cannot be made: it is too long or has a character other than letters, digits and simple punctuation. Remove it and add the product with another text.',
+      extra_text_missing: 'It needs a text now. Remove it and add the product again with a text.',
     } as Record<string, string>,
     refusedOther: 'It cannot be had now.',
+    oneOf: (reason: string) => `One of the extras in your cart cannot be had. ${reason}`,
+    inOrder: (names: string, price: string) => `Extras: ${names} (${price})`,
+    ignored: 'The order was made without your extras',
+    ignoredBody: 'The shop did not take the extras as you chose them. The order is not paid, and it cannot be paid here. Cancel it, then try again later or order without the extras.',
     notCounted: 'Not counted in the sum.',
   },
   pl: {
@@ -52,8 +57,13 @@ export const extrasText = {
       extra_not_for_product: 'Nie jest w ofercie z tym produktem.',
       extra_other_currency: 'Ma cenę w innej walucie niż produkt.',
       extra_text_wrong: 'Tego tekstu nie da się wykonać: jest za długi albo ma znak inny niż litery, cyfry i prosta interpunkcja. Usuń go i dodaj produkt z innym tekstem.',
+      extra_text_missing: 'Wymaga teraz tekstu. Usuń go i dodaj produkt ponownie z tekstem.',
     } as Record<string, string>,
     refusedOther: 'Nie można go teraz zamówić.',
+    oneOf: (reason: string) => `Jednego z dodatków w koszyku nie można zamówić. ${reason}`,
+    inOrder: (names: string, price: string) => `Dodatki: ${names} (${price})`,
+    ignored: 'Zamówienie powstało bez Twoich dodatków',
+    ignoredBody: 'Sklep nie przyjął dodatków tak, jak je wybrano. Zamówienie nie jest opłacone i nie można go tu opłacić. Anuluj je, a potem spróbuj ponownie później albo zamów bez dodatków.',
     notCounted: 'Nie liczymy go do sumy.',
   },
 };

@@ -117,6 +117,16 @@ export function addSetPieces(inSets: Record<string, SetPieces[]>, key: string, p
   else held.push({ ...piece });
 }
 
+/** What the extras of an order's line cost. */
+export const soldExtras = ({ quantity, extras = [] }: { quantity: number; extras?: { key: string; price: number }[] }): LineExtras => ({ had: extras.map(({ key, price }) => ({ key, price, total: price * quantity })), refused: [] });
+
+/** Joins the extras of an order's line with those of the other parts of the line that was asked for. */
+export function addSoldExtras(all: Record<string, LineExtras>, key: string, line: Parameters<typeof soldExtras>[0]) {
+  const held = all[key];
+  const sold = soldExtras(line);
+  all[key] = held ? { ...held, had: held.had.map((one) => ({ ...one, total: one.total + (sold.had.find((extra) => extra.key === one.key)?.total ?? 0) })) } : sold;
+}
+
 /** Pieces the code lowered, at what each costs with it. */
 export interface LoweredPieces {
   quantity: number;

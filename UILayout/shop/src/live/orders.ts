@@ -1,6 +1,7 @@
 /** The customer's orders and how they are paid (`api/store`: `Order`, `CheckoutSession`, `PaymentOption`), and what is chosen on a problem (`api/shipping`: `ProblemChoice`). */
 import type { Lang } from '../api/contract/catalog';
 import { ApiError } from '../api/error';
+import type { CartExtra } from './cart';
 import type { Locker } from './lockers';
 import type { Address } from './account/addresses';
 import { Refused, send } from './account/api';
@@ -44,9 +45,9 @@ export interface LiveOrder {
    * `index` is the store's name for the line, which a return asks by; absent from an older server.
    * `unitPrice` is what a piece is paid with; `listPrice`, its price without the order's code. `set` is the
    * product set of the pieces and `priceBeforeSet` their price before it. `net` of a piece and `netTotal` of the
-   * line are there for a company's order.
+   * line are there for a company's order. `extras` are sold with every piece, beside `unitPrice`; absent when there are none.
    */
-  lines: { index?: number; productId?: string; title: string; quantity: number; unitPrice: number; listPrice?: number; set?: string; priceBeforeSet?: number; net?: number; netTotal?: number }[];
+  lines: { index?: number; productId?: string; title: string; quantity: number; unitPrice: number; extras?: CartExtra[]; listPrice?: number; set?: string; priceBeforeSet?: number; net?: number; netTotal?: number }[];
   /** The product sets it was made with; absent while there is none. */
   sets?: SetSaving[];
   /** The promo code and what it took off `linesTotal`; present only when every line has its `listPrice`. */
@@ -66,8 +67,10 @@ export interface LiveOrder {
   company?: { id: string; name: string; taxNumber: string; address: Pick<Address, 'line1' | 'line2' | 'postal_code' | 'city' | 'country'> };
   /** The request for approval it was made with. */
   approvalId?: string;
-  /** The sum of the lines. */
+  /** The sum of the lines, without their extras. */
   linesTotal: number;
+  /** What the extras of all lines cost, 0 when they were free; absent when there are none. */
+  extrasTotal?: number;
   /** `kind` is absent for a courier, as on a `DeliveryMethod`. */
   delivery?: {
     key: string;
@@ -138,8 +141,17 @@ export const time = (value: unknown) => {
 
 export const orderState = (word: unknown) => STATES.find((name) => name === word);
 
+/** One that cannot be read is left out, so the order differs from what was asked. */
+function soldExtras(value: unknown): { extras?: CartExtra[] } {
+  const extras = list(value).flatMap(({ key, names, unit_price, text, no_return }) => {
+    const price = amount(unit_price);
+    return typeof key === 'string' && price !== undefined ? [{ key, names: fields(names) as LocalText, price, ...(typeof text === 'string' && { text }), ...(no_return === true && { noReturn: true }) }] : [];
+  });
+  return extras.length > 0 ? { extras } : {};
+}
+
 export const orderLines = (value: unknown): LiveOrder['lines'] =>
-  list(value).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price), ...(typeof line.set === 'string' && { set: line.set, priceBeforeSet: amount(line.price_before_set) }), net: amount(line.net_price), netTotal: amount(line.net_total) }));
+  list(value).map((line) => ({ index: amount(line.index), ...(typeof line.product_id === 'string' && line.product_id !== '' && { productId: line.product_id }), title: String(line.title ?? line.product_id ?? ''), quantity: amount(line.quantity) ?? 0, unitPrice: amount(line.unit_price) ?? 0, listPrice: amount(line.list_price), ...(typeof line.set === 'string' && { set: line.set, priceBeforeSet: amount(line.price_before_set) }), net: amount(line.net_price), netTotal: amount(line.net_total), ...soldExtras(line.extras) }));
 
 /** A card that cannot be read hides what is left to pay, so the order is not read either. */
 function toOrderCard(value: unknown): LiveOrder['card'] {
@@ -196,6 +208,7 @@ function toOrder(value: unknown, now = Date.now()): LiveOrder {
     }),
     ...(typeof body.approval_id === 'string' && { approvalId: body.approval_id }),
     linesTotal: amount(body.lines_total) ?? lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0),
+    ...(amount(body.extras_total) !== undefined && { extrasTotal: body.extras_total as number }),
     ...(typeof delivery.key === 'string' && { delivery: { key: delivery.key, names: fields(delivery.names) as LocalText, price: amount(delivery.price) ?? 0, net: amount(delivery.net_price), ...(typeof delivery.kind === 'string' && { kind: delivery.kind }), estimatedDays: amount(delivery.estimated_days) } }),
     createdAt: made,
     paidAt: time(body.paid_at),
