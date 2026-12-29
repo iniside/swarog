@@ -1,4 +1,4 @@
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use storeevents::{Delivery, Line, OrderPaid, OrderRefunded, PartialRefundOutcome, PartialRefundSettled, RefundReason};
 use testdb::test_pool;
 
@@ -11,6 +11,38 @@ pub(crate) async fn begin() -> Option<Transaction<'static, Postgres>> {
     let pool = test_pool().await?;
     crate::schema::ddl(&pool).run().await.unwrap();
     Some(pool.begin().await.unwrap())
+}
+
+/// An empty database with the tables of the module and of the event plane, dropped after the test.
+pub(crate) async fn on_own_database(test: impl AsyncFnOnce(PgPool)) {
+    let Some(shared) = test_pool().await else { return };
+    let database: String = sqlx::query_scalar("SELECT 'loyalty_test_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&shared)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(&shared)
+        .await
+        .unwrap();
+    let dsn = testdb::dsn();
+    let options = dsn.parse::<sqlx::postgres::PgConnectOptions>().unwrap();
+    let own = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options.database(&database))
+        .await
+        .unwrap();
+    asyncevents::Plane::new(own.clone(), dsn)
+        .unwrap()
+        .migrate()
+        .await
+        .unwrap();
+    crate::schema::ddl(&own).run().await.unwrap();
+    test(own.clone()).await;
+    own.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
+        .execute(&shared)
+        .await
+        .unwrap();
 }
 
 pub(crate) async fn set(conn: &mut PgConnection, change: impl FnOnce(&mut Settings)) {

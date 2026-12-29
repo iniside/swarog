@@ -1109,6 +1109,7 @@ pub fn game_backend_fleet_with_environment(
             "companies-svc",
             "payments-svc",
             "subscriptions-svc",
+            "loyalty-svc",
         ],
     );
     for (name, port) in [
@@ -1136,6 +1137,7 @@ pub fn game_backend_fleet_with_environment(
         ("COMPANIES", 9028),
         ("PAYMENTS", 9029),
         ("SUBSCRIPTIONS", 9030),
+        ("LOYALTY", 9031),
     ] {
         peer(&mut admin.env, name, port);
     }

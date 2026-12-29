@@ -154,7 +154,12 @@ const RETIRED_EVENT_TOKENS: &[&str] = &["EVENTS_SUBSCRIBERS", "EVENTS_ORIGIN", "
 /// writes the admin mockup's subscription rows), and test files: the plane owns its
 /// tables and exposes this narrow function surface (config's write trigger + its history
 /// seed), so a module never SELECTs/INSERTs a plane table directly.
-const ASYNCEVENTS_SQL_ALLOW: &[&str] = &["append_event(", "ensure_history_contract(", "has_subscriber("];
+const ASYNCEVENTS_SQL_ALLOW: &[&str] = &[
+    "append_event(",
+    "ensure_history_contract(",
+    "has_subscriber(",
+    "subscription_caught_up(",
+];
 
 /// The crate whose OWN source necessarily names the tokens/markers it bans (const
 /// patterns, rule docs, unit-test fixtures) — excluded from both bans so the checker

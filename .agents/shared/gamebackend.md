@@ -85,7 +85,8 @@ never a silent last-writer-wins overwrite.
    provider contract and its `cp.*` edge glue; `push` is the server→client
    delivery model (`Target`/`Message`/`Sink`), transport-free — the socket-owning
    transport lives in `modules/gateway`. Module SQL may call the plane's
-   SQL functions (`asyncevents.append_event`, `asyncevents.ensure_history_contract`, `asyncevents.has_subscriber`)
+   SQL functions (`asyncevents.append_event`, `asyncevents.ensure_history_contract`, `asyncevents.has_subscriber`,
+   `asyncevents.subscription_caught_up`)
    but never touch plane tables — archcheck-enforced.)
 2. **Fortress rule.** Every folder in `modules/` is a fortress: it never imports
    another module's impl crate, and every domain module compiles + boots as its own

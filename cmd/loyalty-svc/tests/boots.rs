@@ -1,5 +1,5 @@
 //! The real loyalty-svc binary against an empty database of its own, started twice: it migrates, gets ready, answers
-//! over its own edge, as gateway-svc calls it, and takes deletions of accounts, paid orders, deliveries and refunds from
+//! over its own edge, as gateway-svc and admin-svc call it, and takes deletions of accounts, paid orders, deliveries and refunds from
 //! the log, those from before its first start too.
 
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bus::{AnyTx, EventType};
+use controlplane::{ControlPlane, InvokeCall, InvokeOutcome};
 use lifecycle::Context;
 use loyaltyapi::{HistoryPage, MovementKind, OrderAnswer, OrderPoints, Points};
 use opsapi::{Caller, Identity, Status};
@@ -159,7 +160,7 @@ async fn loyalty_svc_boots_alone_and_hears_of_orders_and_deleted_accounts() {
         if !gone.contains(&BOB) {
             // Paid while points were switched off, and then one more after they are switched on.
             wait_order(&pool, ORDER, (None, Some(31)), &svc).await;
-            switch_on(&pool).await;
+            switch_on(caller.clone()).await;
             pay_and_deliver(&pool, LATER_ORDER).await;
             wait_order(&pool, LATER_ORDER, (Some(199), Some(31)), &svc).await;
             give_a_part_back(&pool, LATER_ORDER).await;
@@ -257,14 +258,29 @@ async fn pay_and_deliver(pool: &sqlx::PgPool, order: &str) {
     emit(pool, &shippingevents::STATUS_CHANGED, &delivered).await;
 }
 
-async fn switch_on(pool: &sqlx::PgPool) {
-    let level = serde_json::json!({"name": {"pl": "Czeladnik", "en": "Apprentice"}, "from_points": 0, "points_per_100_zl": 100});
-    let settings = serde_json::json!({"enabled": true, "days_after_delivery": 30, "levels": [level]});
-    sqlx::query("INSERT INTO loyalty.settings (name, value, updated_by) VALUES ('points', $1::jsonb, 'test')")
-        .bind(settings.to_string())
-        .execute(pool)
-        .await
-        .unwrap();
+/// The operator switches points on over the edge, as the portal in admin-svc does, with one level at 100 points.
+async fn switch_on(caller: Arc<dyn Caller>) {
+    let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
+    let manifest = portal.manifests().await.expect("the control-plane face").remove(0);
+    let input = [
+        ("enabled", "true"),
+        ("days_after_delivery", "30"),
+        ("levels", "Czeladnik | Apprentice | 0 | 100"),
+    ];
+    let call = InvokeCall {
+        module: "loyalty".into(),
+        action: manifest.actions[0].id.clone(),
+        entity: None,
+        input: input.map(|(k, v)| (k.to_owned(), v.to_owned())).into(),
+        expected_revision: Some(0),
+        reason: None,
+        operator: "ann".into(),
+        item: None,
+        items: Vec::new(),
+        request_id: None,
+    };
+    let outcome = portal.invoke(call).await.expect("the settings over the edge");
+    assert!(matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}");
 }
 
 /// Waits until the payment and the delivery of `order` are both heard, and checks its points and the days they wait.

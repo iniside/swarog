@@ -40,15 +40,26 @@ pub(crate) fn entry() -> Entry {
             (Convention::EnvValidation, na("loyalty reads no environment variable")),
             (
                 Convention::InputByteCaps,
-                Stance::Applies(Fixture::InputByteCaps(vec![CapCase {
-                    name: "loyalty history cursor",
-                    cap: loyaltyapi::MAX_CURSOR_BYTES,
-                    exact: false,
-                    writer: None,
-                    credential: None,
-                    proves: &[("loyalty.myHistory", "cursor")],
-                    probe: Arc::new(loyalty::conformance::conformance_cursor_rejected),
-                }])),
+                Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "loyalty history cursor",
+                        cap: loyaltyapi::MAX_CURSOR_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("loyalty.myHistory", "cursor")],
+                        probe: Arc::new(loyalty::conformance::conformance_cursor_rejected),
+                    },
+                    CapCase {
+                        name: "cp.invoke loyalty input value",
+                        cap: loyalty::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
+                        exact: false,
+                        writer: Some("loyalty"),
+                        credential: None,
+                        proves: &[],
+                        probe: Arc::new(loyalty::conformance::conformance_cp_invoke_input_rejected),
+                    },
+                ])),
             ),
             (
                 Convention::InfraOutage503,

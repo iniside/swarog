@@ -5,8 +5,8 @@ deleted accounts through events only and asks no other module; the shop works th
 [2026-12-29-0520-loyalty-points-plan.md](../plans/2026-12-29-0520-loyalty-points-plan.md).
 
 **What works now.** The module starts, in the monolith and as `cmd/loyalty-svc`. Once points are switched on, paid orders
-earn them and refunds take them back, and the calls below tell the person. They start switched off, only a row in
-`loyalty.settings` changes that, and there is no admin page. The live shop shows them on "Points and levels" (`/account/loyalty`,
+earn them and refunds take them back, and the calls below tell the person. They start switched off and the operator switches
+them on in the admin. The live shop shows them on "Points and levels" (`/account/loyalty`,
 `UILayout/shop/src/live/account/PointsPage.tsx`), only while they are on; no page asks for the points of one order yet, and
 points cannot be spent.
 
@@ -44,10 +44,28 @@ holds the first two operations.
 - A taking back counts towards a level at the date of its order's payment and never changes the rate of another order.
 - Money given back outside the store and a dispute won later are not heard of.
 
+## The settings
+
+The admin page Shop > Loyalty points (`modules/loyalty/src/admin.rs`) shows and changes whether points are on, the days they wait
+after the delivery, and the levels with their names, limits and rates. One form changes all of them, under the version the
+operator saw, and the page says who changed them last.
+
+- `Settings::check` (`modules/loyalty/src/settings.rs`) decides what makes sense: 0 to 3650 days, 1 to 10 levels that rise from 0
+  points, named in both languages, 0 to 10000 points for 100 zł.
+- A change counts for later orders: the rate is kept with the order when it is paid and the day when it is delivered. The level
+  a person has follows the new levels at once.
+- Points can be switched on only once `loyalty.order-paid.v1` has read all payments in the log
+  (`asyncevents.subscription_caught_up`), since those it reads later would earn.
+- Stored settings that make no sense stop the subscriptions of payments and deliveries. The page says so, and its form shows what can
+  be read of them, with the start values for the rest; saving repairs them. Settings that were on are repaired without
+  waiting for the payments, which they hold up themselves; others are first saved switched off. A subscription paused by then is
+  resumed on the page Event plane.
+- The days should not be fewer than the return window of `shipping` (`SHIPPING_RETURN_DAYS`); the form says it and nothing compares them.
+
 ## The split
 
 The fleets of `tools/processctl` run `loyalty-svc` with HTTP on 8114 and its edge on 9031. gateway-svc reaches it at
-`LOYALTY_EDGE_ADDR` (default `127.0.0.1:9031`). It dials no other process and reads no variable of its own.
+`LOYALTY_EDGE_ADDR` (default `127.0.0.1:9031`), and so does admin-svc for the page of the settings. It dials no other process and reads no variable of its own.
 
 ## Data
 

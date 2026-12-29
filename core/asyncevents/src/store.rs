@@ -62,7 +62,7 @@ const V2_MIGRATE_LOCK_TIMEOUT: &str = "60s";
 /// Postgres half-parsed. UPDATE THIS COUNT (and re-check the splitter's
 /// assumptions) whenever a statement is added to or removed from the template
 /// in `core/asyncevents/src/store.rs`.
-const V2_DDL_STATEMENT_COUNT: usize = 16;
+const V2_DDL_STATEMENT_COUNT: usize = 17;
 
 /// The V2 DDL. Idempotent; runs in ONE transaction under
 /// the exclusive migrate advisory lock (`{migrate_key}`), bounded by
@@ -78,6 +78,9 @@ const V2_DDL_STATEMENT_COUNT: usize = 16;
 /// native emit: `ensure_history_contract`, then `append_event`, so a drift raise
 /// aborts before the writer's shared advisory lock is taken. `has_subscriber` lets a producer of a command
 /// say that nothing will act on it: whether an active or paused subscription reads the topic.
+/// `subscription_caught_up` tells the module that owns a subscription whether it has read every event of its
+/// contract that is in the log; one that never started or is retired has not, and an event that waits for the
+/// frontier counts as unread.
 /// `tie_breaker` is a table-wide identity: within one transaction it is strictly
 /// increasing in append order, which is all the position ordering needs.
 ///
@@ -191,6 +194,19 @@ CREATE OR REPLACE FUNCTION asyncevents.has_subscriber(_topic text, _version inte
 	SELECT EXISTS (
 		SELECT 1 FROM asyncevents.subscriptions
 		WHERE topic = _topic AND contract_version = _version AND state <> 'retired')
+$$;
+-- ORDER BY and LIMIT, not EXISTS over events: they keep the planner on events_scan.
+CREATE OR REPLACE FUNCTION asyncevents.subscription_caught_up(_subscription_id text)
+	RETURNS boolean LANGUAGE sql STABLE AS $$
+	SELECT EXISTS (
+		SELECT 1 FROM asyncevents.subscriptions s
+		WHERE s.subscription_id = _subscription_id AND s.state <> 'retired'
+			AND (SELECT e.event_id FROM asyncevents.events e
+				WHERE (e.topic, e.contract_version, e.generation, e.producer_xid, e.tie_breaker)
+						> (s.topic, s.contract_version, s.cursor_generation, s.cursor_xid, s.cursor_tie)
+					AND (e.topic, e.contract_version) <= (s.topic, s.contract_version)
+				ORDER BY e.topic, e.contract_version, e.generation, e.producer_xid, e.tie_breaker
+				LIMIT 1) IS NULL)
 $$;
 CREATE OR REPLACE FUNCTION asyncevents.notify_events() RETURNS trigger
 	LANGUAGE plpgsql AS $$

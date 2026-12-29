@@ -2,10 +2,11 @@
 //! no other module asks it.
 //!
 //! `Points` tells a person how they stand (`reading`), or that points are switched off. `earning` keeps
-//! the points of paid orders by what `settings` says, and `refunds` takes them back with the money. `user.deleted` marks
-//! the account and clears its points (`purge`). The tables, and the rules each writer of them keeps, are described in
+//! the points of paid orders by what `settings` says, and `refunds` takes them back with the money. The operator changes
+//! the settings on a page of the admin (`admin`). `user.deleted` marks the account and clears its points (`purge`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
+mod admin;
 #[doc(hidden)]
 pub mod conformance;
 mod earning;
@@ -160,6 +161,8 @@ impl Module for LoyaltyModule {
             },
         );
         let svc = Service::of(ctx)?;
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::LoyaltyAdmin::new(svc.pool.clone()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         for op in loyaltyapi::points_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);

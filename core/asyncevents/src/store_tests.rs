@@ -785,6 +785,68 @@ async fn has_subscriber_sees_live_subscriptions_of_the_contract() {
     assert_eq!(seen, [false, true, false, true, false]);
 }
 
+/// Only events of its own contract past its cursor keep a subscription from having caught up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subscription_has_caught_up_once_nothing_of_its_contract_is_past_its_cursor() {
+    let Some(pool) = test_pool().await else { return };
+    let topic = unique_topic("caught-up");
+    // Never committed, so that no worker of another test sees it.
+    let mut tx = pool.begin().await.unwrap();
+    let caught_up = async |conn: &mut PgConnection| -> bool {
+        sqlx::query_scalar("SELECT asyncevents.subscription_caught_up($1)")
+            .bind(topic)
+            .fetch_one(conn)
+            .await
+            .unwrap()
+    };
+    let log = async |conn: &mut PgConnection, version: i32| {
+        sqlx::query("SELECT asyncevents.append_event($1, $2, '{}'::jsonb)")
+            .bind(topic)
+            .bind(version)
+            .execute(conn)
+            .await
+            .unwrap();
+    };
+    assert!(!caught_up(&mut tx).await, "it never started");
+    sqlx::query(
+        "INSERT INTO asyncevents.subscriptions \
+           (subscription_id, topic, contract_version, state, cursor_generation, cursor_xid, cursor_tie, \
+            spec_hash, start_kind, updated_at) \
+         VALUES ($1, $1, 1, 'active', 0, '0'::xid8, 0, 'test', 'genesis', now())",
+    )
+    .bind(topic)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert!(caught_up(&mut tx).await);
+    log(&mut tx, 2).await;
+    assert!(caught_up(&mut tx).await, "another version of the contract");
+    log(&mut tx, 1).await;
+    assert!(!caught_up(&mut tx).await);
+    sqlx::query(
+        "UPDATE asyncevents.subscriptions s SET cursor_generation = e.generation, cursor_xid = e.producer_xid, \
+                cursor_tie = e.tie_breaker, state = 'paused' \
+           FROM asyncevents.events e \
+          WHERE s.subscription_id = $1 AND e.topic = $1 AND e.contract_version = 1",
+    )
+    .bind(topic)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert!(caught_up(&mut tx).await, "paused with nothing left to read");
+    log(&mut tx, 1).await;
+    assert!(!caught_up(&mut tx).await, "a later event of the same transaction");
+    sqlx::query(
+        "UPDATE asyncevents.subscriptions SET state = 'retired', cursor_generation = 9 WHERE subscription_id = $1",
+    )
+    .bind(topic)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert!(!caught_up(&mut tx).await, "a retired one reads nothing");
+    tx.rollback().await.unwrap();
+}
+
 #[test]
 fn lock_timeout_message_names_a_relation_wait_for_append_event_not_the_advisory_lock() {
     // `append_event`'s body mentions `pg_advisory_xact_lock_shared`; it must not

@@ -13,6 +13,8 @@ category = "economy"
 # imports it.
 [dependencies]
 lifecycle = { workspace = true }
+# The page of the settings in the admin portal.
+controlplane = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
@@ -33,5 +35,7 @@ tokio = { workspace = true, features = ["rt", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The plane tells whether the paid orders were read, so its schema stands beside the module's in a test database.
+asyncevents = { workspace = true }
 testdb = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

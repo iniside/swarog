@@ -580,6 +580,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "companies-svc",
                 "payments-svc",
                 "subscriptions-svc",
+                "loyalty-svc",
             ],
         ),
     ];

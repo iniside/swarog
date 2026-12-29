@@ -47,5 +47,6 @@ pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
         peer_face("companies", wiring, "127.0.0.1:9028"),
         peer_face("payments", wiring, "127.0.0.1:9029"),
         peer_face("subscriptions", wiring, "127.0.0.1:9030"),
+        peer_face("loyalty", wiring, "127.0.0.1:9031"),
     ]
 }

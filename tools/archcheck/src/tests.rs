@@ -603,6 +603,7 @@ fn allowlisted_plane_function_calls_are_clean() {
     );
     assert!(super::forbidden_asyncevents_refs("SELECT asyncevents.ensure_history_contract($1, $2, $3, $4)").is_empty());
     assert!(super::forbidden_asyncevents_refs("RETURNING asyncevents.has_subscriber($4, $5)").is_empty());
+    assert!(super::forbidden_asyncevents_refs("SELECT asyncevents.subscription_caught_up($1)").is_empty());
 }
 
 #[test]

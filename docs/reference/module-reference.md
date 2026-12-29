@@ -196,7 +196,7 @@ the operator prepares the offers, and it answers that nothing can be subscribed 
 ## Loyalty
 
 `loyalty` (`LoyaltyModule` `modules/loyalty/src/lib.rs`) keeps points for what a person buys in the shop and takes them back
-with refunds, and tells the person how they stand; nobody can switch it on yet but in its table. See [loyalty](loyalty.md).
+with refunds, and tells the person how they stand; the operator switches it on and sets the levels in the admin. See [loyalty](loyalty.md).
 
 ## Reading order
 
