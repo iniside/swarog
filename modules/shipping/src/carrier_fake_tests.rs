@@ -91,12 +91,13 @@ fn seconds_from_now(at: SystemTime) -> u64 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_parcel_goes_by_time_to_the_door_or_the_locker() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_fake(&k, "600");
     assert_eq!(svc.carrier.name(), Some("Test Express"));
     for (to_locker, way) in [(false, &DOOR[..]), (true, &LOCKER[..])] {
-        let (id, parcel) = shipped(&k, &svc, to_locker).await;
+        let (_, parcel) = shipped(&k, &svc, to_locker).await;
         let (answer, told) = ask(&svc, &parcel).await;
         assert_eq!(states(&told), way[..1]);
         assert!((500..=600).contains(&answer.ask_again.as_secs()));
@@ -126,19 +127,20 @@ async fn a_parcel_goes_by_time_to_the_door_or_the_locker() {
             assert_eq!(pair[1].at.duration_since(pair[0].at).unwrap().as_secs(), 600);
         }
         assert_eq!(store(&pool, &parcel, answer).await, kept(Delivered));
-        cleanup(&pool, &id).await;
     }
     let nobody = svc.carrier.track("no such parcel", "1").await.unwrap_err();
     assert!(nobody.contains("no such parcel"), "{nobody}");
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn at_zero_only_a_click_moves_a_parcel() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_fake(&k, "0");
     for (to_locker, way) in [(false, &DOOR[..]), (true, &LOCKER[..])] {
-        let (id, parcel) = shipped(&k, &svc, to_locker).await;
+        let (_, parcel) = shipped(&k, &svc, to_locker).await;
         ask(&svc, &parcel).await;
         wait(&pool, &parcel, 80_000).await;
         let (answer, told) = ask(&svc, &parcel).await;
@@ -154,13 +156,14 @@ async fn at_zero_only_a_click_moves_a_parcel() {
             assert_eq!(click(&svc, &parcel, late).await, Clicked::NotNow(Delivered));
         }
         assert_eq!(states(&ask(&svc, &parcel).await.1), way);
-        cleanup(&pool, &id).await;
     }
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_click_drops_the_answer_on_its_way_and_makes_the_parcel_due() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_fake(&k, "0");
     let (id, parcel) = shipped(&k, &svc, false).await;
@@ -187,12 +190,13 @@ async fn a_click_drops_the_answer_on_its_way_and_makes_the_parcel_due() {
         .unwrap();
     assert!(asked(&pool, &parcel).await);
     assert_eq!(click(&svc, &parcel, Click::Move).await, Clicked::Closed);
-    cleanup(&pool, &id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_parcel_that_nobody_takes_goes_back() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_fake(&k, "600");
     let (id, parcel) = shipped(&k, &svc, true).await;
@@ -223,7 +227,7 @@ async fn a_parcel_that_nobody_takes_goes_back() {
     assert_eq!((last.state, last.place.as_str()), (Some(Returned), "Poznań"));
     assert_eq!(store(&pool, &parcel, answer).await, kept(Returned));
     assert_eq!(click(&svc, &parcel, Click::Move).await, Clicked::Closed);
-    cleanup(&pool, &id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test]

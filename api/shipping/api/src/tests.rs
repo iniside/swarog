@@ -299,7 +299,7 @@ fn caps_are_positive_and_pinned() {
 
 #[test]
 fn sources_are_a_closed_set_within_the_cap() {
-    assert_eq!(SHIPMENT_SOURCES, ["erp", "admin"]);
+    assert_eq!(SHIPMENT_SOURCES, ["erp", "admin", "carrier"]);
     assert!(SHIPMENT_SOURCES
         .iter()
         .all(|s| !s.is_empty() && s.len() <= MAX_SOURCE_BYTES));

@@ -20,6 +20,7 @@ UPDATE shipping.parcels \
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClaimedParcel {
     pub(crate) id: String,
+    pub(crate) order_id: String,
     pub(crate) tracking: String,
     /// Questions since the last answer, this one too.
     pub(crate) attempts: i32,
@@ -50,6 +51,16 @@ pub(crate) async fn lock_owner(conn: &mut PgConnection, order_id: &str) -> Resul
     .bind(order_id)
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// Takes the lock of the order's user, then the order's shipment.
+pub(crate) async fn lock_shipment(conn: &mut PgConnection, order_id: &str) -> Result<(), sqlx::Error> {
+    lock_owner(&mut *conn, order_id).await?;
+    sqlx::query("SELECT 1 FROM shipping.shipments WHERE order_id = $1 FOR UPDATE")
+        .bind(order_id)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 

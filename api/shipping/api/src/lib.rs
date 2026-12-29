@@ -57,8 +57,10 @@ pub const MAX_SOURCE_BYTES: usize = 32;
 pub const SOURCE_ERP: &str = "erp";
 /// The source name of the admin page.
 pub const SOURCE_ADMIN: &str = "admin";
+/// The source name of a delivery the carrier told about.
+pub const SOURCE_CARRIER: &str = "carrier";
 /// The closed set of values `record_status` accepts as `source`; any other is `Status::Invalid`.
-pub const SHIPMENT_SOURCES: [&str; 2] = [SOURCE_ERP, SOURCE_ADMIN];
+pub const SHIPMENT_SOURCES: [&str; 3] = [SOURCE_ERP, SOURCE_ADMIN, SOURCE_CARRIER];
 /// Byte cap on the opaque paging cursor; a longer one is `Status::Invalid`.
 pub const MAX_CURSOR_BYTES: usize = 256;
 /// Byte cap on `AddressEntry::label`.

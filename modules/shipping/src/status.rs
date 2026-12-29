@@ -1,5 +1,6 @@
 use opsapi::Error;
 use shippingapi::{ShipmentStatus, MAX_IDEMPOTENCY_KEY_BYTES, MAX_SOURCE_BYTES, MAX_TRACKING_BYTES, SHIPMENT_SOURCES};
+use sqlx::PgConnection;
 
 use crate::order_mail::MailKind;
 use crate::parcels::{lock_owner, make_parcel};
@@ -45,10 +46,26 @@ impl Service {
         if self.carrier.name().is_some() {
             lock_owner(&mut tx, &order_id).await.map_err(internal)?;
         }
+        self.record_status_in(&mut tx, &order_id, status, &tracking, &source, &idempotency_key)
+            .await?;
+        tx.commit().await.map_err(internal)
+    }
+
+    /// The part of `record_status` inside the caller's transaction, with arguments that `check_record` admits. While a
+    /// carrier is set the caller holds the lock of the order's user. After an `Err` the caller rolls back.
+    pub(crate) async fn record_status_in(
+        &self,
+        conn: &mut PgConnection,
+        order_id: &str,
+        status: ShipmentStatus,
+        tracking: &str,
+        source: &str,
+        idempotency_key: &str,
+    ) -> Result<(), Error> {
         let row: Option<(String, String, String)> =
             sqlx::query_as("SELECT user_id, status, tracking FROM shipping.shipments WHERE order_id = $1 FOR UPDATE")
-                .bind(&order_id)
-                .fetch_optional(&mut *tx)
+                .bind(order_id)
+                .fetch_optional(&mut *conn)
                 .await
                 .map_err(internal)?;
         let Some((user_id, current, stored_tracking)) = row else {
@@ -57,9 +74,9 @@ impl Service {
         let known: Option<(String, String)> = sqlx::query_as(
             "SELECT status, tracking FROM shipping.status_records WHERE order_id = $1 AND idempotency_key = $2",
         )
-        .bind(&order_id)
-        .bind(&idempotency_key)
-        .fetch_optional(&mut *tx)
+        .bind(order_id)
+        .bind(idempotency_key)
+        .fetch_optional(&mut *conn)
         .await
         .map_err(internal)?;
         if let Some((known_status, known_tracking)) = known {
@@ -73,7 +90,7 @@ impl Service {
         let next_tracking = if tracking.is_empty() {
             stored_tracking.clone()
         } else {
-            tracking.clone()
+            tracking.to_owned()
         };
         let moved = if current == status {
             if next_tracking == stored_tracking {
@@ -93,31 +110,31 @@ impl Service {
             )));
         };
         sqlx::query("UPDATE shipping.shipments SET status = $2, tracking = $3, updated_at = now() WHERE order_id = $1")
-            .bind(&order_id)
+            .bind(order_id)
             .bind(status_text(status))
             .bind(&next_tracking)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await
             .map_err(internal)?;
         sqlx::query(
             "INSERT INTO shipping.status_records (order_id, idempotency_key, status, tracking, source) \
              VALUES ($1, $2, $3, $4, $5)",
         )
-        .bind(&order_id)
-        .bind(&idempotency_key)
+        .bind(order_id)
+        .bind(idempotency_key)
         .bind(status_text(status))
-        .bind(&tracking)
-        .bind(&source)
-        .execute(&mut *tx)
+        .bind(tracking)
+        .bind(source)
+        .execute(&mut *conn)
         .await
         .map_err(internal)?;
         if let Some(carrier) = self.carrier.name() {
             if status == ShipmentStatus::Shipped || next_tracking != stored_tracking {
-                make_parcel(&mut tx, &order_id, carrier).await.map_err(internal)?;
+                make_parcel(&mut *conn, order_id, carrier).await.map_err(internal)?;
             }
         }
         if moved {
-            emit_status(&self.bus, &mut tx, &order_id, &user_id, status, &next_tracking)
+            emit_status(&self.bus, &mut *conn, order_id, &user_id, status, &next_tracking)
                 .await
                 .map_err(internal)?;
             let mail = match status {
@@ -126,18 +143,18 @@ impl Service {
                 ShipmentStatus::Awaiting | ShipmentStatus::Cancelled => None,
             };
             if let Some(kind) = mail {
-                self.queue_order_mail(&mut tx, &order_id, Some(&user_id), kind)
+                self.queue_order_mail(&mut *conn, order_id, Some(&user_id), kind)
                     .await
                     .map_err(internal)?;
             }
         }
         if moved && status == ShipmentStatus::Delivered {
             sqlx::query("INSERT INTO shipping.fulfil_jobs (order_id) VALUES ($1) ON CONFLICT (order_id) DO NOTHING")
-                .bind(&order_id)
-                .execute(&mut *tx)
+                .bind(order_id)
+                .execute(&mut *conn)
                 .await
                 .map_err(internal)?;
         }
-        tx.commit().await.map_err(internal)
+        Ok(())
     }
 }

@@ -936,11 +936,14 @@ order gets one.
 - **Asking** (`parcel_worker.rs`). A worker of every `shipping` process with a carrier asks about the parcels that are due, each under a lease of a minute, and
   the carrier says how long to wait for the next question. No answer changes nothing: the last state stays, the error is kept, and the parcel is asked about again
   after a pause that grows to 5 minutes. An answer is stored only while the order is shipped with that number, not wholly refunded and its account exists.
-- **The end.** Nobody asks after delivered or returned, after an event that shows somebody else's parcel, and after 30 days from the making of the parcel
-  (`gave_up_at`). A corrected number starts a new parcel.
+- **The end.** Nobody asks after delivered or returned, after an event that shows somebody else's parcel, and after the first question that ends 30 days
+  or more after the making of the parcel (`gave_up_at`). A corrected number starts a new parcel.
 - **Orders shipped before the setting.** A real carrier takes those shipped with a number in the 30 days before the start of the process; the pretended one takes none.
   A parcel is asked about only by the carrier it was made for (`shipping.parcels.carrier`), so one made under another setting waits until that is back.
-- **A parcel delivered by the carrier** is only stored so far; the order becomes delivered by the ERP or an operator.
+- **A parcel delivered by the carrier** makes the order delivered in the transaction that stores the answer, as if an operator did it, with the source
+  `carrier` in `shipping.status_records`: one mail, one notice, one report to `store`, whoever was first. The days for a return count from then. A parcel sent
+  back, one that is somebody else's and one of a wholly refunded order deliver nothing. A process of an older version stores a delivery without
+  recording it; each process records such ones at its start and every 10 minutes.
 
 `fake` is a pretended carrier, "Test Express" (`modules/shipping/src/carrier_fake.rs`), and logs a warning at start. **It marks real orders as delivered**, so it is
 for trying the shop out only. It takes any number and keeps the way of each parcel in `shipping.fake_carrier_parcels`:

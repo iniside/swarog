@@ -21,17 +21,17 @@ use crate::projection::{plant_purged_user, PURGE_SCHEDULE_NAME};
 use crate::tests::*;
 use crate::{Service, ShippingModule};
 
-const DESK: &str = "Desk";
+pub(crate) const DESK: &str = "Desk";
 
 /// Tells the state set for a number and is away for the others. While `doors` is closed a question waits.
-struct Desk {
+pub(crate) struct Desk {
     states: Mutex<HashMap<String, ParcelState>>,
     asked: Mutex<Vec<String>>,
     doors: Semaphore,
 }
 
 impl Desk {
-    fn new() -> Arc<Desk> {
+    pub(crate) fn new() -> Arc<Desk> {
         Arc::new(Desk {
             states: Mutex::default(),
             asked: Mutex::default(),
@@ -45,7 +45,7 @@ impl Desk {
         desk
     }
 
-    fn tells(&self, tracking: &str, state: ParcelState) {
+    pub(crate) fn tells(&self, tracking: &str, state: ParcelState) {
         self.states.lock().unwrap().insert(tracking.into(), state);
     }
 
@@ -93,25 +93,25 @@ fn service(k: &Kit, carrier: Carrier) -> Arc<Service> {
     Arc::new(svc)
 }
 
-fn asking(k: &Kit, desk: &Arc<Desk>) -> Arc<Service> {
+pub(crate) fn asking(k: &Kit, desk: &Arc<Desk>) -> Arc<Service> {
     service(k, Carrier::new(Some(desk.clone())))
 }
 
-fn pretending(k: &Kit) -> Arc<Service> {
+pub(crate) fn pretending(k: &Kit) -> Arc<Service> {
     service(k, Carrier::named("fake", "0", &k.pool).unwrap())
 }
 
-async fn shipped(k: &Kit, svc: &Service, tracking: &str) -> String {
+pub(crate) async fn shipped(k: &Kit, svc: &Service, tracking: &str) -> String {
     let id = shipment(k, &user()).await;
     ship(svc, &id, tracking).await;
     id
 }
 
-async fn drain(svc: &Service) -> usize {
+pub(crate) async fn drain(svc: &Service) -> usize {
     svc.drain_parcels(64).await.unwrap()
 }
 
-async fn make_due(pool: &PgPool) {
+pub(crate) async fn make_due(pool: &PgPool) {
     sqlx::query("UPDATE shipping.parcels SET next_ask_at = now() WHERE next_ask_at IS NOT NULL")
         .execute(pool)
         .await
@@ -119,16 +119,16 @@ async fn make_due(pool: &PgPool) {
 }
 
 #[derive(Debug, PartialEq, Eq, sqlx::FromRow)]
-struct Row {
-    state: Option<String>,
-    last_error: Option<String>,
-    attempts: i32,
-    asked: bool,
-    gave_up: bool,
+pub(crate) struct Row {
+    pub(crate) state: Option<String>,
+    pub(crate) last_error: Option<String>,
+    pub(crate) attempts: i32,
+    pub(crate) asked: bool,
+    pub(crate) gave_up: bool,
 }
 
 /// The newest parcel of an order.
-async fn row(pool: &PgPool, order_id: &str) -> Row {
+pub(crate) async fn row(pool: &PgPool, order_id: &str) -> Row {
     sqlx::query_as(
         "SELECT state, last_error, attempts, next_ask_at IS NOT NULL AS asked, gave_up_at IS NOT NULL AS gave_up \
            FROM shipping.parcels WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1",
@@ -139,7 +139,7 @@ async fn row(pool: &PgPool, order_id: &str) -> Row {
     .unwrap()
 }
 
-fn going(state: ParcelState) -> Row {
+pub(crate) fn going(state: ParcelState) -> Row {
     Row {
         state: Some(state.text().into()),
         last_error: None,
@@ -160,7 +160,7 @@ fn ended() -> Row {
     }
 }
 
-async fn delete_user(pool: &PgPool, user_id: &str) {
+pub(crate) async fn delete_user(pool: &PgPool, user_id: &str) {
     let mut tx = pool.begin().await.unwrap();
     plant_purged_user(&mut tx, user_id).await.unwrap();
     tx.commit().await.unwrap();
@@ -276,7 +276,7 @@ async fn a_carrier_away_changes_nothing_until_it_is_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_parcel_without_an_end_is_given_up_after_30_days() {
+async fn a_parcel_without_an_end_is_asked_about_once_more_after_30_days_and_given_up() {
     let Some(shared) = test_pool().await else { return };
     let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
@@ -287,8 +287,10 @@ async fn a_parcel_without_an_end_is_given_up_after_30_days() {
     let id = shipped(&k, &svc, "T").await;
     for (age, state) in [
         ("29 days 23 hours", going(InTransit)),
+        // The answer before came within the 30 days.
+        ("30 days", going(InTransit)),
         (
-            "30 days",
+            "31 days",
             Row {
                 asked: false,
                 gave_up: true,
@@ -304,7 +306,7 @@ async fn a_parcel_without_an_end_is_given_up_after_30_days() {
         drain(&svc).await;
         assert_eq!(row(&pool, &id).await, state, "{age}");
     }
-    assert_eq!(desk.asked(), ["T"]);
+    assert_eq!(desk.asked(), ["T", "T"]);
     ship(&svc, &id, "T-2").await;
     drain(&svc).await;
     assert_eq!(
@@ -499,5 +501,6 @@ async fn a_click_beside_a_question_is_never_lost() {
         };
         assert_eq!(row(&pool, &id).await, told);
     }
+    assert_eq!(stored(&pool, &id).await, Some(("delivered".into(), "T".into())));
     drop_database(&shared, database, pool).await;
 }

@@ -20,7 +20,8 @@
 //! gave it to the ERP (`handed_lockers`); both rows go with the address (`order_locker`).
 //! A shipped order with a number gets a parcel (`parcels`) in the transaction that records either, while a carrier is set
 //! (`carrier`). `SHIPPING_CARRIER_PROVIDER` names it, none when it is unset; `fake` is a pretended one (`carrier_fake`).
-//! A worker asks it about the parcels that are due (`parcel_worker`); the sweep deletes the parcels of a deleted user.
+//! A worker asks it about the parcels that are due (`parcel_worker`) and records a delivery it tells of; the sweep deletes the
+//! parcels of a deleted user.
 //! A customer's choice about an order with a problem passes here to `storeapi::OrderProblems` unless the parcel was sent.
 
 mod address;
@@ -62,7 +63,6 @@ mod worker;
 pub use fulfil::FULFILLER;
 pub(crate) use service::Service;
 
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
@@ -463,10 +463,10 @@ impl Module for ShippingModule {
         }));
         if svc.carrier.name().is_some() {
             let parcels = svc.clone();
-            let earlier_taken = Arc::new(AtomicBool::new(false));
+            let chores = Arc::new(parcel_worker::Chores::default());
             workers.push(worker::Worker::spawn("parcel", move || {
-                let (svc, earlier_taken) = (parcels.clone(), earlier_taken.clone());
-                async move { svc.follow_parcels(&earlier_taken).await }
+                let (svc, chores) = (parcels.clone(), chores.clone());
+                async move { svc.follow_parcels(&chores).await }
             }));
         }
         workers.push(worker::Worker::spawn("fulfil", move || {
@@ -496,6 +496,8 @@ mod order_mail_send_tests;
 mod order_mail_tests;
 #[cfg(test)]
 mod order_mail_text_tests;
+#[cfg(test)]
+mod parcel_delivery_tests;
 #[cfg(test)]
 mod parcel_worker_tests;
 #[cfg(test)]

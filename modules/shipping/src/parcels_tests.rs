@@ -58,10 +58,10 @@ async fn shipped(k: &Kit, svc: &Service, owner: &Identity) -> (String, ClaimedPa
 }
 
 pub(crate) async fn lease(pool: &PgPool, order_id: &str) -> ClaimedParcel {
-    let (id, tracking, attempts, generation) = sqlx::query_as(
+    let (id, order_id, tracking, attempts, generation) = sqlx::query_as(
         "UPDATE shipping.parcels SET attempts = attempts + 1, generation = generation + 1, \
                 next_ask_at = now() + interval '1 minute' \
-          WHERE order_id = $1 AND next_ask_at IS NOT NULL RETURNING id, tracking, attempts, generation",
+          WHERE order_id = $1 AND next_ask_at IS NOT NULL RETURNING id, order_id, tracking, attempts, generation",
     )
     .bind(order_id)
     .fetch_one(pool)
@@ -69,6 +69,7 @@ pub(crate) async fn lease(pool: &PgPool, order_id: &str) -> ClaimedParcel {
     .unwrap();
     ClaimedParcel {
         id,
+        order_id,
         tracking,
         attempts,
         generation,
@@ -141,7 +142,8 @@ pub(crate) async fn parcels(pool: &PgPool, order_id: &str) -> Vec<(String, bool)
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shipped_order_with_a_number_has_one_current_parcel() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_carrier(&k);
     let id = shipment(&k, &user()).await;
@@ -177,16 +179,16 @@ async fn a_shipped_order_with_a_number_has_one_current_parcel() {
     let plain = shipment(&k, &user()).await;
     record(&k, &plain, ShipmentStatus::Shipped, "A", "k").await.unwrap();
     assert_eq!(parcels(&pool, &plain).await, [], "no carrier is set");
-    cleanup(&pool, &id).await;
-    cleanup(&pool, &plain).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn repeated_late_and_unknown_events() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_carrier(&k);
-    let (id, parcel) = shipped(&k, &svc, &user()).await;
+    let (_, parcel) = shipped(&k, &svc, &user()).await;
 
     assert_eq!(
         store(&pool, &parcel, answer(vec![event("odd", 5, None)])).await,
@@ -219,16 +221,17 @@ async fn repeated_late_and_unknown_events() {
         ["odd", "transit", "accepted", "newer odd", "out", "failed"]
     );
     assert!(asked(&pool, &parcel).await);
-    cleanup(&pool, &id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_final_state_stays_and_ends_the_questions() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_carrier(&k);
     for (end, other) in [(Delivered, Returned), (Returned, Delivered)] {
-        let (id, parcel) = shipped(&k, &svc, &user()).await;
+        let (_, parcel) = shipped(&k, &svc, &user()).await;
         let way = vec![
             event("end", 10, end),
             event("scan", 20, InTransit),
@@ -243,13 +246,14 @@ async fn a_final_state_stays_and_ends_the_questions() {
             .unwrap();
         assert!(!asked(&pool, &parcel).await);
         assert_eq!(keys(&pool, &parcel).await.len(), 3);
-        cleanup(&pool, &id).await;
     }
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_about_a_corrected_number_is_dropped() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = Arc::new(with_carrier(&k));
     let owner = user();
@@ -280,12 +284,13 @@ async fn an_answer_about_a_corrected_number_is_dropped() {
     record(&k, &id, ShipmentStatus::Shipped, "T-4", "plain").await.unwrap();
     assert_eq!(store(&pool, &left, delivered()).await, Stored::Closed);
     assert_eq!(parcels(&pool, &id).await.last(), Some(&("T-3".into(), false)));
-    cleanup(&pool, &id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_event_long_before_the_shipment_is_of_another_parcel() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_carrier(&k);
     let doubted = |state: Option<ParcelState>| Stored::Kept { state, believed: false };
@@ -300,7 +305,7 @@ async fn an_event_long_before_the_shipment_is_of_another_parcel() {
         ),
         (vec![event("a", -25 * HOUR, None)], doubted(None)),
     ] {
-        let (id, parcel) = shipped(&k, &svc, &user()).await;
+        let (_, parcel) = shipped(&k, &svc, &user()).await;
         assert_eq!(store(&pool, &parcel, answer(events)).await, stored);
         assert_eq!(asked(&pool, &parcel).await, stored == kept(Accepted));
         let marked: bool = sqlx::query_scalar("SELECT doubted_at IS NOT NULL FROM shipping.parcels WHERE id = $1")
@@ -309,13 +314,14 @@ async fn an_event_long_before_the_shipment_is_of_another_parcel() {
             .await
             .unwrap();
         assert_eq!(marked, stored != kept(Accepted));
-        cleanup(&pool, &id).await;
     }
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_order_that_needs_no_answer_stores_none() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_carrier(&k);
     let delivered = || answer(vec![event("end", 1, Delivered)]);
@@ -335,7 +341,7 @@ async fn an_order_that_needs_no_answer_stores_none() {
     assert_eq!(parcels(&pool, &refunded).await, [("T-1".into(), false)]);
 
     let doomed = user();
-    let (id, parcel) = shipped(&k, &svc, &doomed).await;
+    let (_, parcel) = shipped(&k, &svc, &doomed).await;
     let later = shipment(&k, &doomed).await;
     let mut tx = pool.begin().await.unwrap();
     plant_purged_user(&mut tx, &uid(&doomed)).await.unwrap();
@@ -344,15 +350,14 @@ async fn an_order_that_needs_no_answer_stores_none() {
     assert!(!asked(&pool, &parcel).await);
     ship(&svc, &later, "T-1").await;
     assert_eq!(parcels(&pool, &later).await, []);
-    for id in [by_hand, refunded, id, later] {
-        cleanup(&pool, &id).await;
-    }
+    drop_database(&shared, database, pool).await;
 }
 
 /// The order is shipped while its user is being deleted: it waits for the tombstone and makes no parcel.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shipment_behind_an_uncommitted_tombstone_gets_no_parcel() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_carrier(&k);
     let doomed = user();
@@ -368,12 +373,13 @@ async fn a_shipment_behind_an_uncommitted_tombstone_gets_no_parcel() {
     shipping.await.unwrap();
     assert_eq!(stored(&pool, &id).await, Some(("shipped".into(), "T-1".into())));
     assert_eq!(parcels(&pool, &id).await, []);
-    cleanup(&pool, &id).await;
+    drop_database(&shared, database, pool).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_without_a_useful_answer_keeps_what_is_known() {
-    let Some(pool) = test_pool().await else { return };
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
     let k = kit(&pool).await;
     let svc = with_carrier(&k);
     let (id, first) = shipped(&k, &svc, &user()).await;
@@ -423,6 +429,6 @@ async fn a_question_without_a_useful_answer_keeps_what_is_known() {
     };
     assert_eq!(store(&pool, &parcel, unknown).await, kept(InTransit));
     assert_eq!(row().await, (in_transit, true, true, Some(false), None, true));
-
-    cleanup(&pool, &id).await;
+    drop(conn);
+    drop_database(&shared, database, pool).await;
 }
