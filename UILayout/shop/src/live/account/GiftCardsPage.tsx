@@ -10,6 +10,7 @@ import { AddCardForm } from '../giftCardForm';
 import { GIFT_CARDS_PAGE, readCardHistory, useMyCards } from '../giftCards';
 import type { CardMovement, GiftCard } from '../giftCards';
 import { useOrderPages } from '../useOrderPages';
+import { GiftCardSales } from './BoughtCards';
 import { giftCardsText } from './giftCardsText';
 import { OrderList } from './OrderList';
 import { useAccount } from './session';
@@ -70,6 +71,7 @@ export function GiftCardsPage() {
           </section>
         </>
       )}
+      <GiftCardSales userId={userId} guest={guest} />
     </>
   );
 }

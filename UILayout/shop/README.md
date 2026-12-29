@@ -156,6 +156,10 @@ is left and offers only the ways to pay that take it. The order's page has the w
 the card is changed. An order for a company and a subscription take none. Without an answer about the cards, or with gift cards switched off, nothing is said of them; a card that is on an order is always shown. The key needs the five
 operations of `docs/reference/shop.md`, **The storefront key**, Paying with a gift card.
 
+On "Gift cards" (`/account/gift-cards`) a customer with an account also buys a card for somebody (`src/live/giftCardSales.ts`, `src/live/account/BuyCard.tsx`) and leaves for the provider's page. A repeat after a lost answer goes on
+with the same purchase. The form shows only while cards are sold. The cards bought are listed with how each stands (`src/live/account/BoughtCards.tsx`): an unpaid one is asked about for a while and can be paid for, and a sent one that nobody added is
+mailed again. The key needs the five operations of Buying a gift card.
+
 A signed-in customer saves and removes cards on "Payment methods" (`src/live/account/PaymentMethodsPage.tsx`, `/account/payment-methods`). The entry shows only while the
 server can save a card or there is one to remove. Adding shows the server's consent, sends its version along and leaves for the provider's page; whoever comes back has
 `payment_saving` in the query, which leaves the address before anything renders (`src/live/savingReturn.ts`), stays in the session storage of the tab and is asked about until

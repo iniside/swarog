@@ -14,7 +14,7 @@ import { REQUESTS_PAGE } from '../approvals';
 import { approvalText } from '../approvalText';
 import { bulkText } from '../bulkText';
 import { useMayOrder } from '../company';
-import { GIFT_CARDS_PAGE, useMyCards } from '../giftCards';
+import { GIFT_CARDS_PAGE, useCardsOn, useMyCards } from '../giftCards';
 import { invitationPageText } from '../invitationPageText';
 import { POINTS_PAGE, usePoints, wantPoints } from '../loyalty';
 import { useMemberships, wantMemberships } from '../memberships';
@@ -70,7 +70,8 @@ function Pages() {
   const { standing } = usePoints();
   const giftCards = useText(giftCardsText);
   const { userId } = useAccount();
-  const { cards, failed: cardsFailed, reload: reloadCards } = useMyCards(userId, true);
+  const { failed: cardsFailed, reload: reloadCards } = useMyCards(userId, true);
+  const cardsOn = useCardsOn(userId);
   const subscriptions = useText(subscriptionText);
   const { items: subscribed } = useSubscriptions();
   const { token: invited } = useMailLink('invitation');
@@ -91,8 +92,7 @@ function Pages() {
     // With no card provider nobody can have one; what somebody has is always there.
     ...(subscribed && (armed || subscribed.length > 0) ? [{ id: SUBSCRIPTIONS_PAGE, label: subscriptions.title }] : []),
     ...(standing ? [{ id: POINTS_PAGE, label: points.title }] : []),
-    // Null is switched off or not told.
-    ...(cards ? [{ id: GIFT_CARDS_PAGE, label: giftCards.title }] : []),
+    ...(cardsOn ? [{ id: GIFT_CARDS_PAGE, label: giftCards.title }] : []),
     ...(companies.length > 0 ? [{ id: '/account/company', label: people.company }] : []),
     ...(mayOrder ? [{ id: '/account/company/bulk', label: bulk.title }, { id: '/account/company/prices', label: priceTable.title }, { id: REQUESTS_PAGE, label: requests.title }] : []),
     // A way back from the profile, where an address is given or verified first.

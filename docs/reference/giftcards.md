@@ -6,7 +6,7 @@ it. `store` requires the module and it does not know `store`. The plan is
 [2026-12-29-1000-gift-cards-plan.md](../plans/2026-12-29-1000-gift-cards-plan.md).
 
 **What works now.** A signed-in customer adds a card by its code and reads what is on it and what came and went, once gift cards
-are switched on. They are off at the start; an operator switches them on and gives cards away (**The admin**). Once they sell them, a customer buys one for somebody, who gets its code by mail (**Buying**). The shop has no page for that yet. A card can be put on an unpaid order and pays it whole or in part; a refund of the order, whole or in part, gives the card its part back
+are switched on. They are off at the start; an operator switches them on and gives cards away (**The admin**). Once they sell them, a customer buys one for somebody, who gets its code by mail (**Buying**). A card can be put on an unpaid order and pays it whole or in part; a refund of the order, whole or in part, gives the card its part back
 ([shop.md](shop.md), **A gift card on an order**).
 
 | Call, signed in | What it answers | Wire method |
@@ -22,7 +22,7 @@ are switched on. They are off at the start; an operator switches them on and giv
 
 The fields and the words refusals start with are described in `api/giftcards/api/src/lib.rs` and `sales.rs`; amounts are in minor units of the card's
 currency. An error, a 404 of an older process included, is no answer and never "switched off" or "no cards"; a page then leaves the
-cards out. The dev role `dev-storefront` holds the first three, which the shop's checkout and the account's page `#/account/gift-cards` ask.
+cards out. The dev role `dev-storefront` holds them all: the shop's checkout asks the first two and the account's page `#/account/gift-cards` every one.
 
 ## Codes
 
@@ -67,7 +67,9 @@ today to a year ahead (`modules/giftcards/src/selling.rs`, `sending.rs`; the tab
 - **By the operator**, with a reason, on the page of the card (**The sale**, `admin_sale.rs`), before the code is sent or after it, also when
   somebody added the card. Not once an order holds or used money of it, even if that came back, nor after a correction of its balance. **By itself** for a
   `stranded` purchase.
-- One transaction blocks the card, takes its value off in the ledger and writes the return down (`sale_returns`). Then the job asks
+- One transaction blocks the card, takes its value off in the ledger, writes the return down (`sale_returns`) and, when an operator did it, requests a mail
+  to the buyer (`telling.rs`): the number of the card and that the money goes back the way it was paid, and nothing about the recipient. When the
+  buyer has no verified address, `accounts` does not answer or no process takes mails, the sale is taken back all the same and the operator is told that no mail went. Then the job asks
   `payments.refundCharge` under a key of the attempt until it lands, so a lost answer gives nothing back twice. An event of `payments` only makes
   the job ask at once: what `payments` answers is what holds, also when a refund fails after it was made.
 - **Money that went back another way** is not given back again: `payments` says how little is left. While a dispute is open the return waits; after a

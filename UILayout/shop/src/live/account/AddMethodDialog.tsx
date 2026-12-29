@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Checkbox } from '@kovan/ds/components/Choice';
@@ -7,8 +7,8 @@ import { useI18n, useText } from '../../i18n/core';
 import { paymentMethodsText } from '../../i18n/paymentMethods';
 import type { PaymentMethodsText } from '../../i18n/paymentMethods';
 import { useAsync } from '../../lib/useAsync';
-import { leave } from '../checkout/leave';
 import { loadPaymentMethods, PAYMENT_METHODS_PAGE, readConsent, startSaving } from '../paymentMethods';
+import { useLeave } from '../useLeave';
 import { useSaveForm } from './Form';
 import { FormDialog } from './FormDialog';
 import { useAccount } from './session';
@@ -32,25 +32,11 @@ export function AddMethodDialog({ userId, back = PAYMENT_METHODS_PAGE, onClose }
   /** The text that was agreed to: another language or version is asked about anew. */
   const [agreed, setAgreed] = useState<string>();
   const [refused, setRefused] = useState<{ status: number; reason: string }>();
-  const [leaving, setLeaving] = useState(false);
+  const { leaving, go } = useLeave();
   const page = useRef<string>(undefined);
-  const here = useRef(true);
   const text = consent.status === 'ready' ? consent.data : undefined;
   const shown = text && `${lang} ${text.version}`;
   const agrees = shown !== undefined && agreed === shown;
-
-  useEffect(() => {
-    here.current = true;
-    // Back from the provider's page, the browser may show this one as it was left.
-    const restored = (event: PageTransitionEvent) => {
-      if (event.persisted) setLeaving(false);
-    };
-    window.addEventListener('pageshow', restored);
-    return () => {
-      here.current = false;
-      window.removeEventListener('pageshow', restored);
-    };
-  }, []);
 
   const form = useSaveForm({
     check: () => (agrees ? {} : { [AGREE]: x.agreeFirst }),
@@ -58,12 +44,7 @@ export function AddMethodDialog({ userId, back = PAYMENT_METHODS_PAGE, onClose }
       setRefused(undefined);
       page.current = await startSaving(text!, lang, userId, back);
     },
-    saved: () => {
-      // Signed out or gone elsewhere meanwhile: nobody is sent away then.
-      if (!here.current) return;
-      setLeaving(true);
-      leave(page.current!);
-    },
+    saved: () => go(page.current!),
     refused: (status, reason) => {
       setRefused({ status, reason });
       const word = wordOf(x, reason);

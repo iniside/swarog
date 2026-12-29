@@ -1,5 +1,6 @@
 /** The gift cards of the customer (`api/giftcards`: `Card`). A card is a means of payment, not a discount. */
 import { useCallback, useState } from 'react';
+import { create } from 'zustand';
 import { useAsync } from '../lib/useAsync';
 import { isAbsent, Refused, send } from './account/api';
 import { amount } from './orders';
@@ -33,12 +34,25 @@ function toCard(value: unknown): GiftCard {
   return { id, number, currency, balance: balance as number, value: made as number, held: held as number, state: STATES.find((name) => name === state) ?? 'unknown' };
 }
 
-/** Null while gift cards are switched off. */
-export async function readMyCards(as: string): Promise<GiftCard[] | null> {
-  const { cards } = ((await send('GET', '/giftcards/mine', undefined, as)) ?? {}) as { cards?: unknown };
-  if (cards === null) return null;
-  if (!Array.isArray(cards)) throw new Refused(0);
-  return cards.map(toCard);
+interface Told {
+  /** Null while gift cards are switched off. */
+  cards: GiftCard[] | null;
+  /** Whether money is on the cards, told also while they are switched off; undefined from an older server, which never means "no". */
+  moneyOnCards?: boolean;
+}
+
+/** Whether gift cards were on when the server last told `of`. */
+const useLastTold = create<{ of: string; on: boolean }>()(() => ({ of: '', on: false }));
+
+/** For the menu: any page's read counts, and one without an answer changes nothing. */
+export const useCardsOn = (userId: string) => useLastTold(({ of, on }) => of === userId && on);
+
+async function readMyCards(as: string): Promise<Told> {
+  const { cards, money_on_cards: money } = fields(await send('GET', '/giftcards/mine', undefined, as));
+  if (cards !== null && !Array.isArray(cards)) throw new Refused(0);
+  const told = { cards: cards && cards.map(toCard), ...(typeof money === 'boolean' && { moneyOnCards: money }) };
+  useLastTold.setState({ of: as, on: cards !== null });
+  return told;
 }
 
 /** Gives the account the card a code opens. A wrong code is counted at every call, so it is never repeated by itself. */
@@ -75,6 +89,8 @@ export const usable = (card: GiftCard, currency: string) => card.state === 'acti
 export interface MyCards {
   /** Null while they are not known or not to be told about: no answer never reads as "no cards". */
   cards: GiftCard[] | null;
+  /** As the server told it; undefined is not known. */
+  moneyOnCards?: boolean;
   /** The read is under way, got no answer, or this server or its key does not have the call. None of them: `cards` null is switched off. */
   loading: boolean;
   failed: boolean;
@@ -86,7 +102,7 @@ export interface MyCards {
 
 /** The cards of `userId`, read while `ask` is true. */
 export function useMyCards(userId: string, ask: boolean): MyCards {
-  const { reload, ...read } = useAsync(() => (ask ? readMyCards(userId) : Promise.resolve(null)), [userId, ask]);
+  const { reload, ...read } = useAsync(() => (ask ? readMyCards(userId) : Promise.resolve<Told>({ cards: null })), [userId, ask]);
   const [added, setAdded] = useState<{ of: string; cards: GiftCard[] }>({ of: userId, cards: [] });
   const add = useCallback(
     async (code: string) => {
@@ -101,10 +117,11 @@ export function useMyCards(userId: string, ask: boolean): MyCards {
     [userId],
   );
   const mine = added.of === userId ? added.cards : [];
-  const known = ask && read.status === 'ready' ? read.data : null;
+  const { cards: known, moneyOnCards } = ask && read.status === 'ready' ? read.data : { cards: null };
   const absent = read.status === 'error' && isAbsent(read.error);
   return {
     cards: known && [...mine.filter((card) => !known.some(({ id }) => id === card.id)), ...known],
+    moneyOnCards,
     loading: read.status === 'loading',
     failed: read.status === 'error' && !absent,
     absent,

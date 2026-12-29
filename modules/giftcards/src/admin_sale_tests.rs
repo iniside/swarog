@@ -4,8 +4,9 @@ use paymentsevents::{ReversalKind, ReversalState};
 
 use super::*;
 use crate::fake_charges::reversed;
-use crate::fake_pages::shop;
-use crate::test_support::{admin, coded, on_own_database, open, panel, submit, ANN};
+use crate::fake_pages::{buyer, shop, EVA};
+use crate::issuing::tests::mails;
+use crate::test_support::{admin, admin_of, coded, on_own_database, open, panel, submit, ANN};
 
 async fn rows(a: &GiftcardsAdmin, id: &str, card: Option<&str>) -> Vec<Row> {
     match panel(a, id, card, None).await.primitive {
@@ -93,6 +94,53 @@ async fn the_sale_of_a_card_shows_a_dispute_and_what_was_used() {
 
         let (issued, _) = coded(&pool, "1", 100).await;
         assert!(rows(&a, SALE, Some(&issued)).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_buyer_is_told_once_and_nothing_of_the_recipient() {
+    on_own_database(async |pool| {
+        let shop = shop(&pool).await;
+        let away = admin_of(
+            &pool,
+            Err(Error::unavailable("away")),
+            Some("https://shop.example/kovan"),
+        );
+        let a = admin_of(&pool, Ok(buyer(true)), Some("https://shop.example/kovan"));
+        let take = |id: &str| submit(TAKE_BACK, Some(id), 0, "", &[]);
+
+        let id = shop.bought(ANN, 1, 3).await;
+        let (one, other) = tokio::join!(a.invoke(take(&id)), a.invoke(take(&id)));
+        let made = [one.unwrap(), other.unwrap()];
+        let ok =
+            |o: &&InvokeOutcome| matches!(o, InvokeOutcome::Ok { message, .. } if message.ends_with("told by mail."));
+        assert_eq!(made.iter().filter(ok).count(), 1, "{made:?}");
+        let sent = mails(&pool).await;
+        assert_eq!(sent.len(), 1);
+        let card = shop.card_of(&id).await;
+        let number: String = sqlx::query_scalar("SELECT number FROM giftcards.cards WHERE id = $1")
+            .bind(card)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(sent[0].to, "buyer@shop.test");
+        assert!(sent[0].subject.contains(&number) && sent[0].body.contains("50,00 PLN"));
+        for word in [EVA, "Eva", "All the best", "a complaint"] {
+            assert!(!sent[0].body.contains(word), "{word}");
+        }
+
+        // An accounts that does not answer holds no sale up.
+        let id = shop.bought(ANN, 2, 3).await;
+        let taken = away.invoke(take(&id)).await.unwrap();
+        assert!(
+            matches!(&taken, InvokeOutcome::Ok { message, .. } if message.contains("could not be told")),
+            "{taken:?}"
+        );
+        assert_eq!(
+            (shop.money(&id).await.0.as_str(), mails(&pool).await.len()),
+            ("waiting", 1)
+        );
     })
     .await;
 }

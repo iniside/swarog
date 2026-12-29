@@ -1638,7 +1638,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   the secret on Shop → Payment providers → Webhook secret. The hosted page is `/store/pay/fake/{session}`: a GET shows
   it, a POST pays and posts a signed webhook to the store.
 - **Public catalogue reads.** `POST /store/products/list`, `GET /store/products/{id}`, `POST /store/families/list`,
-  `GET /store/families/{id}`, `POST /store/families/cards`, `POST /store/products/by-code`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `POST /opinions/products/{id}/list`, `POST /shipping/lockers/search` and the calls `POST /wishes/alerts/stop` and `POST /companies/invitations/look` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
+  `GET /store/families/{id}`, `POST /store/families/cards`, `POST /store/products/by-code`, `GET /store/delivery-methods`, `POST /store/products/check`, `POST /store/cart/quote`, `GET /store/payment-providers`, `GET /giftcards/selling`, `POST /opinions/products/{id}/list`, `POST /shipping/lockers/search` and the calls `POST /wishes/alerts/stop` and `POST /companies/invitations/look` are `auth = "none"`: they need an `X-Api-Key` but no signed-in user. Every other storefront op is `auth = "user"`. The dev seed (`APIKEYS_DEV_SEED`) has
   the key `dev-key-storefront`, whose role `dev-storefront` allows exactly the operations of **The storefront key** below, for a key that sits in a browser.
   `dev-key-client` does not reach the family reads, the lookup by code, the delivery methods, the product check, the quote, the payment providers, the search for lockers and the cancel: its role's policy is at the 4096-byte cap.
 - **The storefront key.** A real host makes its own role and key on the API keys admin page. The role holds these operations and no others:
@@ -1652,6 +1652,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | Requests for approval | `store.askCompanyApproval`, `store.myCompanyApprovals`, `store.myCompanyApproval`, `store.reviseCompanyApproval`, `store.withdrawCompanyApproval`, `store.companyApprovals`, `store.waitingCompanyApprovals`, `store.companyApproval`, `store.decideCompanyApproval` |
   | Ordering and paying | `store.listDeliveryMethods`, `store.listPaymentProviders`, `store.startCheckout`, `shipping.searchLockers`, `shipping.setAddress`, `store.beginPayment`, `store.myOrders`, `store.getMyOrder`, `store.cancelOrder` |
   | Paying with a gift card | `giftcards.myCards`, `giftcards.addCard`, `giftcards.cardHistory`, `store.putCardOnOrder`, `store.takeCardOffOrder`, `store.payOrderWithCard` |
+  | Buying a gift card | `giftcards.selling`, `giftcards.buyCard`, `giftcards.purchase`, `giftcards.myPurchases`, `giftcards.sendAgain` |
   | The customer's account | `accounts.me`, `accounts.customerProfile`, `accounts.updateCustomerProfile`, `accounts.listSessions`, `accounts.revokeSession`, `accounts.beginDelete`, `accounts.deleteAccount` |
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
@@ -1681,6 +1682,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add the three for points only once every gateway knows the loyalty processes: before that they answer 404 and the page leaves the points out.
   Add the six for gift cards together, and only once every gateway, store and giftcards process runs the release that has them: with
   `giftcards.myCards` alone the checkout offers a card that cannot be put on the order. Without them the pages say nothing about gift cards.
+  Add the five for buying one together, and only once every gateway and giftcards process runs the release that has them: before that the page offers none and lists none.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

@@ -16,6 +16,8 @@ class Shop {
   /** What the gift cards answer: the list, null when switched off, a status when away. */
   cards: ReturnType<typeof gift>[] | null | number = [gift('1', 1000)];
   codes: Record<string, ReturnType<typeof gift>> = {};
+  /** Told beside the cards; an older server leaves it out. */
+  money?: boolean;
   /** The pages of a card's history by their cursor. */
   history: Record<string, object> = {};
   /** The most the store holds on a card, below what the page counted. */
@@ -64,7 +66,7 @@ class Shop {
     if (url === '/store/products/check') return json([{ product_id: 'a', price: 1000, currency: 'EUR', on_sale: true, available: 5 }]);
     if (url === '/store/delivery-methods') return json([{ key: 'courier', names: { en: 'Courier' }, price: 1500, currency: 'EUR', estimated_days: 2 }]);
     if (url === '/store/payment-providers') return json([{ provider: 'stripe', methods: [{ method: 'card' }, { method: 'blik', currency: 'EUR', min_total: 2000 }] }]);
-    if (url === '/giftcards/mine' && method === 'GET') return typeof this.cards === 'number' ? refuse(this.cards) : json({ cards: this.cards });
+    if (url === '/giftcards/mine' && method === 'GET') return typeof this.cards === 'number' ? refuse(this.cards) : json({ cards: this.cards, ...(this.money !== undefined && { money_on_cards: this.money }) });
     if (url.startsWith('/giftcards/') && url.endsWith('/history')) return json(this.history[body.cursor as string] ?? { items: [], next_cursor: '' });
     if (url === '/giftcards/mine') {
       const card = this.codes[body.code as string];
@@ -444,6 +446,7 @@ describe("the account's page", () => {
     shop.cards = [gift('1', 1000)];
     await press('Try again');
     expect(await says('€10.00 left, the card was made with €50.00')).toBeTruthy();
+    expect(menu(), 'the entry comes with the first answer').toBeTruthy();
   });
 
   it('asks a guest for an account instead of a code', async () => {
@@ -455,20 +458,44 @@ describe("the account's page", () => {
   });
 
   it.each([
-    ['what is left and held on open cards', [gift('1', 1000, { held: 500 }), gift('2', 250, { state: 'blocked' }), gift('3', 0, { state: 'closed' })], /^You have €17\.50 on your gift cards\./],
-    ['that they could not be checked', 503, /^We could not check your gift cards\./],
-  ])('warns before the account is deleted: %s', async (_, cards, words) => {
+    ['what is left and held on open cards', [gift('1', 1000, { held: 500 }), gift('2', 250, { state: 'blocked' }), gift('3', 0, { state: 'closed' })], undefined, /^You have €17\.50 on your gift cards\./],
+    ['that there is money while they are switched off', null, true, /^There is money on your gift cards\./],
+    ['that an older server does not tell while they are switched off', null, undefined, /^We could not check your gift cards\./],
+    ['that they could not be checked', 503, undefined, /^We could not check your gift cards\./],
+  ])('warns before the account is deleted: %s', async (_, cards, money, words) => {
     shop.cards = cards;
+    shop.money = money;
     open('/account/delete');
     expect(await says(words)).toBeTruthy();
+    expect((await button('Delete my account')).disabled).toBe(false);
   });
 
-  it.each([404, null, []])('adds nothing about gift cards to the deletion when they answer %j', async (cards) => {
-    shop.cards = cards as Shop['cards'];
+  it('does not let the deletion start before the cards are checked', async () => {
+    let answer = () => {};
+    const real = shop.fetch;
+    const waits = new Promise<void>((done) => (answer = done));
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/giftcards/mine') await waits;
+      return real(url, init);
+    });
     open('/account/delete');
-    await button('Delete my account');
-    await waitFor(() => expect(shop.calls.some(({ route }) => route === 'GET /giftcards/mine')).toBe(true));
-    await act(async () => {});
+    expect(await says('Checking whether you have money on gift cards.')).toBeTruthy();
+    expect((await button('Delete my account')).disabled).toBe(true);
+    answer();
+    expect(await says(/^You have €10\.00/)).toBeTruthy();
+    expect((await button('Delete my account')).disabled).toBe(false);
+  });
+
+  it.each([
+    [404, undefined],
+    [null, false],
+    [[], false],
+  ])('adds nothing about gift cards to the deletion when they answer %j', async (cards, money) => {
+    shop.cards = cards as Shop['cards'];
+    shop.money = money;
+    open('/account/delete');
+    await waitFor(async () => expect((await button('Delete my account')).disabled).toBe(false));
+    expect(shop.calls.some(({ route }) => route === 'GET /giftcards/mine')).toBe(true);
     expect(main().queryByText(/gift cards/)).toBeNull();
   });
 });

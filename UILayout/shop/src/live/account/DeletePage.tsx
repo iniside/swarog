@@ -17,12 +17,15 @@ export function DeletePage() {
   const me = useMe();
   const { moneyIn } = useI18n();
   const { userId } = useAccount();
-  const { cards, failed: cardsUnread } = useMyCards(userId, true);
+  const { cards, moneyOnCards, loading: cardsLoading, failed: cardsFailed, absent: noCards, reload: readCards } = useMyCards(userId, true);
   // What orders not yet paid hold is lost too: it can only come back to a closed card.
   const onCards = new Map<string, number>();
   for (const { state, currency, balance, held } of cards ?? []) {
     if (state !== 'closed' && balance + held > 0) onCards.set(currency, (onCards.get(currency) ?? 0) + balance + held);
   }
+  // A server that does not tell has not said "no".
+  const cardsUnread = cardsFailed || (!cardsLoading && !noCards && cards === null && moneyOnCards === undefined);
+  const cardsWarning = onCards.size > 0 ? text.giftCardsLost([...onCards].map(([currency, sum]) => moneyIn(sum, currency)).join(', ')) : moneyOnCards ? text.giftCardsLostToo : undefined;
   // The server's ticket stands for the first step; `sure` is the second.
   const [ticket, setTicket] = useState('');
   const [sure, setSure] = useState(false);
@@ -89,8 +92,18 @@ export function DeletePage() {
             <li key={point}>{point}</li>
           ))}
         </ul>
-        {onCards.size > 0 && <p className="font-semibold">{text.giftCardsLost([...onCards].map(([currency, sum]) => moneyIn(sum, currency)).join(', '))}</p>}
-        {cardsUnread && <p>{text.giftCardsUnknown}</p>}
+        {cardsLoading && <p role="status">{text.giftCardsChecking}</p>}
+        {cardsWarning && <p className="font-semibold">{cardsWarning}</p>}
+        {cardsUnread && (
+          <>
+            <p className="font-semibold">{text.giftCardsUnknown}</p>
+            {cardsFailed && (
+              <Button variant="secondary" size="sm" className="self-start" onClick={readCards}>
+                {text.giftCardsCheck}
+              </Button>
+            )}
+          </>
+        )}
         {me.status === 'ready' && me.data.guest && <p>{text.guestDeletion}</p>}
       </div>
       {ticket ? (
@@ -102,7 +115,7 @@ export function DeletePage() {
             </p>
           )}
           <div className="flex flex-wrap gap-3">
-            <Button variant="danger" loading={busy} onClick={() => void erase()}>
+            <Button variant="danger" loading={busy} disabled={cardsLoading} onClick={() => void erase()}>
               {text.confirmDeletion}
             </Button>
             <Button variant="ghost" disabled={busy} onClick={restart}>
@@ -111,7 +124,7 @@ export function DeletePage() {
           </div>
         </div>
       ) : (
-        <Button variant="danger" loading={busy} onClick={() => void start()} className="self-start">
+        <Button variant="danger" loading={busy} disabled={cardsLoading} onClick={() => void start()} className="self-start">
           {text.startDeletion}
         </Button>
       )}

@@ -5,7 +5,7 @@
 //! (`adding`, `code`), after `accounts` said that the caller is no guest. All of it says "switched off" until the setting is
 //! on. Cards are made by `making`: the operator gives one away (`issuing`) on the admin's pages (`admin`), where the setting
 //! is too. A person buys one for somebody (`selling`, with a name and a message as `buyers_words` allows them) on a page of `payments`, and the job of `sending` mails its code on the chosen
-//! day. A sale is taken back and its money given back in `returning`. `user.deleted` marks the account, closes its cards (`purge`) and forgets whom it bought cards for. The tables, and the rules each writer of them
+//! day. A sale is taken back and its money given back in `returning`, and `telling` mails the buyer. `user.deleted` marks the account, closes its cards (`purge`) and forgets whom it bought cards for. The tables, and the rules each writer of them
 //! keeps, are described in `schema` and `sales_schema`.
 
 mod adding;
@@ -27,6 +27,7 @@ mod sales_schema;
 mod schema;
 mod selling;
 mod sending;
+mod telling;
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;

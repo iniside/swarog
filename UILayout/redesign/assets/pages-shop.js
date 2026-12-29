@@ -260,7 +260,9 @@ render: () => {
   const WHY = { label: "Why, for the other operators. No personal data belongs here: no name, address or phone number", required: true, value: "", help: "At most 500 characters." };
   const giftForm = (title, ic, note, fields, submit) => UI.modal(`${frag({ module: "giftcards", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon info">${icon(ic)}</div><div><h2>${title}</h2><div class="muted" style="font-size:12px">${note}</div></div></div><div class="modal-body">${UI.form({ actions: false, fields })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('${submit}: done')">${submit}</button></div>`);
   const GIFT_SWITCH = "Switch gift cards on only when every store process runs this version: an older one stops at refunds to cards and asks the payment provider for the whole total. Switched off, customers see no cards, add none and pay with none; what was paid with a card stays paid, and money still goes back to cards.";
+  const GIFT_SELLING = "Customers with a verified email address buy a card for somebody, who gets its code by mail on a chosen day at 9:00 in Warsaw. It needs gift cards that are on and a payment provider. Switched off, nothing new is bought; what was paid before is still sent.";
   const GIFT_FORMS = {
+selling: () => giftForm("Change selling", "edit", GIFT_SELLING, [{ label: "Gift cards are sold", type: "select", typeName: "bool", value: "yes", options: ["yes", "no"] }, { label: "Amounts to choose from", value: "50.00, 100.00, 200.00", help: "In PLN with commas between them, such as 50, 100, 200. Can be empty when a free amount is sold." }, { label: "Smallest free amount", value: "20.00", help: "Both limits empty: only the amounts above are sold." }, { label: "Largest free amount", value: "2000.00" }], "Save"),
 settings: () => giftForm("Change settings", "edit", GIFT_SWITCH, [{ label: "Gift cards are on", type: "select", typeName: "bool", value: "yes", options: ["yes", "no"] }], "Save settings"),
 issue: () => giftForm("Issue a gift card", "plus", "An account has the card at once, without a code. To an email address the code goes by mail, and only there. Otherwise the code is shown to you once, right after this form, and nobody can see it again.", [
   { label: "Who gets it", type: "select", typeName: "enum", value: "an account", options: ["an account", "an email address", "nobody yet, show me the code"] }, { label: "User id", value: "", mono: true, help: "Only for an account. It must be one that can sign in, not a guest." },
@@ -282,6 +284,8 @@ const ledger = list("What came and went", ["When (UTC)", "What", "Amount", "Orde
 const changes = list("Blocked and unblocked", ["When (UTC)", "Operator", "Change", "Why"], c.changes.map(x => [dim(x[0]), x[1], badge(x[2], ""), esc(x[3])]), "The card was never blocked");
 return P.head("Gift card " + esc(c.number), `${c.origin} · made ${c.made} UTC`, badge(c.state, giftTone[c.state])) + `<div class="stack">${state}${facts}${ledger}${changes}</div>`;
   };
+  const giftSelling = () => panel({ c: pg("giftcards", "PropertyList"), title: "Selling", tools: `<button class="btn sm" onclick="PAGES.giftForm('selling')">${icon("edit")} Change selling…</button>`,
+body: `<div style="padding:12px 14px">${props([["Selling", badge("on", "ok")], ["Amounts", "50.00 PLN, 100.00 PLN, 200.00 PLN"], ["Free amount", "20.00 PLN to 2000.00 PLN"], ["Changed (UTC)", dim("2026-12-20 09:05") + " ola"]])}<div class="muted" style="font-size:12px;margin-top:8px">${GIFT_SELLING}</div></div>` });
   P.giftCards = {
 meta: { nav: "gift-cards", crumbs: [shop, ["Gift cards"]] },
 render: () => {
@@ -298,7 +302,7 @@ render: () => {
     body: `<div class="q-counts">${counts}</div>` + table({ searchPlaceholder: "Number of a card, or id of a card or user",
       cols: [{ label: "Number" }, { label: "State" }, { label: "On the card" }, { label: "Made with" }, { label: "Belongs to" }, { label: "Comes from" }, { label: "Made (UTC)" }],
       rows: list.map(c => [`<a href="gift-cards.html?c=${c.id}">${mono(c.number)}</a>`, badge(c.state, giftTone[c.state]), giftLeft(c), m(c.value, S.currency), giftOwner(c), c.origin, dim(c.made)]), total: `${list.length} cards`, page: "1 / 1" }) });
-  return P.head("Gift cards", "Cards customers pay with: what is on them, whose they are, and giving one away.", "") + code + `<div class="stack">${settings}${t}</div>`;
+  return P.head("Gift cards", "Cards customers pay with: what is on them, whose they are, and giving one away.", "") + code + `<div class="stack">${settings}${giftSelling()}${t}</div>`;
 },
   };
 

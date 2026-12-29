@@ -115,6 +115,11 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("giftcards.myCards", "user"),
         ("giftcards.addCard", "user"),
         ("giftcards.cardHistory", "user"),
+        ("giftcards.selling", "none"),
+        ("giftcards.buyCard", "user"),
+        ("giftcards.purchase", "user"),
+        ("giftcards.myPurchases", "user"),
+        ("giftcards.sendAgain", "user"),
         ("accounts.me", "user"),
         ("accounts.customerProfile", "user"),
         ("accounts.updateCustomerProfile", "user"),
@@ -297,19 +302,17 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("giftcards.myCards", STOREFRONT_ONLY),
     ("giftcards.cardHistory", STOREFRONT_ONLY),
     ("giftcards.addCard", STOREFRONT_ONLY),
-    ("giftcards.selling", NO_PAGE_YET),
-    ("giftcards.buyCard", NO_PAGE_YET),
-    ("giftcards.purchase", NO_PAGE_YET),
-    ("giftcards.myPurchases", NO_PAGE_YET),
-    ("giftcards.sendAgain", NO_PAGE_YET),
+    ("giftcards.selling", STOREFRONT_ONLY),
+    ("giftcards.buyCard", STOREFRONT_ONLY),
+    ("giftcards.purchase", STOREFRONT_ONLY),
+    ("giftcards.myPurchases", STOREFRONT_ONLY),
+    ("giftcards.sendAgain", STOREFRONT_ONLY),
     ("loyalty.myPoints", STOREFRONT_ONLY),
     ("loyalty.myHistory", STOREFRONT_ONLY),
     ("loyalty.orderPoints", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";
-
-const NO_PAGE_YET: &str = "no page of the shop asks it yet; dev-key-server reaches it";
 
 const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";
 

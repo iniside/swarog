@@ -3,6 +3,7 @@
 
 use super::card::{or_dash, plain_row, table, wide};
 use super::*;
+use crate::telling;
 use controlplane::Row;
 
 pub(crate) const SALE: &str = "card.sale";
@@ -12,7 +13,7 @@ pub(crate) const REPEAT: &str = "repeat-gift-card-refund";
 
 const TAKE_BACK_NOTE: &str =
     "The card is blocked and emptied at once, also when somebody added it to an account, and then the buyer gets the whole price \
-    back the way it was paid. Only for a card that paid for nothing yet. It cannot be undone.";
+    back the way it was paid and is told by mail. Only for a card that paid for nothing yet. It cannot be undone.";
 const REPEAT_NOTE: &str =
     "The payment provider is asked again for what is not back yet. The buyer never gets more than was paid. If it fails again, \
     look at the payment at the provider first: the bank may have given the money back meanwhile.";
@@ -265,18 +266,36 @@ impl GiftcardsAdmin {
             Ok(reason) => reason,
             Err(wrong) => return Ok(InvokeOutcome::FieldErrors(wrong)),
         };
+        let buyer = telling::buyer_of(&self.pool, &self.contacts, id).await?;
+        let mut tx = self.pool.begin().await.map_err(unavailable)?;
         let outcome: String = sqlx::query_scalar("SELECT giftcards.take_sale_back($1, 'operator', $2, $3)")
             .bind(id)
             .bind(reason)
             .bind(&req.operator)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *tx)
             .await
             .map_err(unavailable)?;
         match outcome.as_str() {
-            "done" => Ok(done(
-                "The card is blocked and empty, and its price goes back to the buyer".to_owned(),
-                None,
-            )),
+            "done" => {
+                let told = match (buyer, &self.shop) {
+                    (Some(buyer), Some(shop)) => telling::taken_back(&mut tx, &self.bus, shop, id, buyer)
+                        .await
+                        .map_err(|e| {
+                            tracing::error!(purchase = id, error = %e, "giftcards: a sale was not taken back");
+                            Error::unavailable("the sale was not taken back, try again in a moment")
+                        })?,
+                    _ => false,
+                };
+                tx.commit().await.map_err(unavailable)?;
+                let told = match told {
+                    true => "The buyer is told by mail.",
+                    false => "The buyer could not be told by mail.",
+                };
+                Ok(done(
+                    format!("The card is blocked and empty, and its price goes back to the buyer. {told}"),
+                    None,
+                ))
+            }
             "already" => Ok(InvokeOutcome::NoOp {
                 message: "This sale was taken back before".to_owned(),
             }),
