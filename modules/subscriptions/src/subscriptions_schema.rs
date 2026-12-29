@@ -12,7 +12,7 @@
 //! - `schedule_ask_at` is when `payments` is to be told next, NULL when there is nothing to tell; until
 //!   `schedule_asking_until` somebody is telling it. `schedule_asks` and `last_error` are of the tries since it last answered.
 //! - `next_delivery` is the day of the first delivery without a period here. The schedule runs some days ahead of it.
-//! - `skip_period` is the number of a period the person does not want, before it is opened.
+//! - `skip_period` is the number of a period the person does not want, before it is opened (`keeping_schema`).
 //! - `obstacle` says since `obstacle_since` why nothing can be delivered, as a card that is gone.
 //! - `skipped` counts the periods without a delivery, `skipped_in_row` those since the last one.
 //!

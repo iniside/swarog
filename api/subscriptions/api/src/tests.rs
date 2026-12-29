@@ -37,6 +37,29 @@ fn only_the_text_is_told_without_a_sign_in_and_every_call_can_be_repeated() {
 }
 
 #[test]
+fn only_the_person_manages_and_every_call_can_be_repeated() {
+    let ops = keeping_rpc::describe().ops;
+    assert_eq!(ops.len(), 6);
+    for op in ops {
+        assert!(op.path.starts_with("/subscriptions/mine"), "{}", op.path);
+        assert_eq!(op.auth, AuthReq::User, "{}", op.method);
+    }
+    for op in keeping_rpc::wire_ops() {
+        assert_eq!(op.retry_mode, RetryMode::OnceAfterReconnect, "{}", op.method);
+    }
+}
+
+/// The change goes to the database as it is written here, where a `null` would empty a wish.
+#[test]
+fn a_change_names_only_what_is_to_be_different() {
+    let change = SubscriptionChange {
+        quantity: Some(3),
+        ..Default::default()
+    };
+    assert_eq!(serde_json::to_value(change).unwrap(), json!({"quantity": 3}));
+}
+
+#[test]
 fn an_offer_has_these_names_on_the_wire() {
     let offer = Offer {
         product_id: "p".into(),

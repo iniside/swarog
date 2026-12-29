@@ -1,7 +1,7 @@
 //! The real subscriptions-svc binary against an empty database of its own, started twice: it migrates, gets ready once it
 //! reaches the edges of its `store`, `payments`, `shipping` and `accounts`, answers over its own edge, as gateway-svc and
-//! admin-svc call it, brings a start that was taken to its schedule in `payments`, and takes the deletion of an account
-//! from the log, one from before its first start too.
+//! admin-svc call it, brings a start that was taken and a later change to its schedule in `payments`, and takes the
+//! deletion of an account from the log, one from before its first start too.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,8 @@ use bus::AnyTx;
 use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Identity, Status};
-use subscriptionsapi::{NewSubscription, Offers, Subscribing, MAX_ASKED_PRODUCTS, NOT_OPEN};
+use paymentsapi::ScheduleState;
+use subscriptionsapi::{Keeping, NewSubscription, Offers, Subscribing, MAX_ASKED_PRODUCTS, NOT_OPEN};
 
 #[path = "../../../modules/subscriptions/src/fake_shop.rs"]
 mod fake_shop;
@@ -178,6 +179,18 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
             let kept = payments.kept.lock().unwrap().clone();
             assert_eq!(kept.len(), 1, "{kept:?}");
             assert_eq!((kept[0].user_id.as_str(), kept[0].first_period), (CAT, 2));
+            let keeping = ctx
+                .registry()
+                .try_require::<dyn Keeping>(subscriptionsapi::keeping_rpc::REGISTRY_KEY)
+                .expect("remote_factories provides the keeping");
+            let cat = || Identity::user(CAT);
+            let id = keeping.my_subscriptions(cat()).await.unwrap().remove(0).subscription.id;
+            keeping.pause_subscription(cat(), id).await.unwrap();
+            let deadline = Instant::now() + BOOT_HANG_GUARD;
+            while payments.stands.lock().unwrap()[0].1.state != ScheduleState::Paused {
+                assert!(Instant::now() < deadline, "not told; log:\n{}", svc.log_text());
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
         } else {
             take_a_start(&pool).await;
             wait_start(&pool, "starting, not answered", &svc).await;
@@ -186,6 +199,10 @@ async fn subscriptions_svc_keeps_an_offer_goes_on_with_a_start_and_marks_a_delet
             delete_account(&pool, BOB).await;
         }
         wait_marked(&pool, &gone, &svc).await;
+        if answers {
+            delete_account(&pool, CAT).await;
+            wait_start(&pool, "ended", &svc).await;
+        }
     }
 
     pool.close().await;

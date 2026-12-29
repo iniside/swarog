@@ -1,5 +1,6 @@
 //! The real monolith against an empty database of its own: it gets ready with the subscriptions module in it, answers
-//! through its front door that nothing can be subscribed to, and its job asks the real `payments` about a start.
+//! through its front door that nothing can be subscribed to, and its job asks the real `payments` about a start and tells it
+//! what a person changes later.
 #![cfg(feature = "subscriptions")]
 
 mod support;
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_monolith_offers_no_subscription_and_ends_a_start_without_a_card() {
+async fn the_monolith_starts_nothing_from_outside_and_brings_changes_to_the_real_schedules() {
     let Some(monolith) = support::Monolith::boot("subscriptions").await else {
         return;
     };
@@ -61,6 +62,54 @@ async fn the_monolith_offers_no_subscription_and_ends_a_start_without_a_card() {
             monolith.server.log_text()
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // With a card it goes on; every change of the person reaches the schedules, and an ended one is never used again.
+    sqlx::query(
+        "INSERT INTO payments.methods (id, user_id, customer_id, saving_id, provider, account, mode, customer_ref, \
+         method_ref, state) VALUES ('card', $1, 'c', 's', 'fake', 'a', 'test', 'c', 'm', 'active')",
+    )
+    .bind(guest["user_id"].as_str().unwrap())
+    .execute(&monolith.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE subscriptions.subscriptions SET state_reason = 'customer'")
+        .execute(&monolith.pool)
+        .await
+        .unwrap();
+    let id: String = sqlx::query_scalar("SELECT id FROM subscriptions.subscriptions")
+        .fetch_one(&monolith.pool)
+        .await
+        .unwrap();
+    for (call, schedules) in [
+        ("resume", "active 3"),
+        ("pause", "paused 3"),
+        ("resume", "active 3"),
+        ("end", "ended"),
+        ("resume", "ended, active 3"),
+    ] {
+        let answer = ask(&format!("/mine/{id}/{call}"), json!({})).await;
+        assert_eq!(answer.0, 200, "{call}: {}", answer.1);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let stand: Option<String> = sqlx::query_scalar(
+                "SELECT string_agg(concat_ws(' ', p.state, CASE WHEN p.state <> 'ended' \
+                 THEN s.next_delivery - p.next_day END), ', ' ORDER BY p.created_at) \
+                 FROM payments.schedules p, subscriptions.subscriptions s",
+            )
+            .fetch_one(&monolith.pool)
+            .await
+            .unwrap();
+            if stand.as_deref() == Some(schedules) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{call}: {stand:?}; log:\n{}",
+                monolith.server.log_text()
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
     monolith.down().await;
 }

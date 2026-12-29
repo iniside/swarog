@@ -549,6 +549,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             subscriptionsapi::subscribing_rpc::describe().ops,
         ),
         (
+            "subscriptionsapi::keeping_rpc",
+            subscriptionsapi::keeping_rpc::route_bindings(),
+            subscriptionsapi::keeping_rpc::wire_ops(),
+            subscriptionsapi::keeping_rpc::body_shapes(),
+            subscriptionsapi::keeping_rpc::describe().ops,
+        ),
+        (
             "loyaltyapi::points_rpc",
             loyaltyapi::points_rpc::route_bindings(),
             loyaltyapi::points_rpc::wire_ops(),

@@ -22,6 +22,10 @@ const METHOD_RATIONALE: &str = "a lookup at payments, which knows a method only 
 
 const CURRENCY_RATIONALE: &str = "only compared with the currency of the price store told: another one is answered as a changed price, and what is stored is the word of store";
 
+const ID_RATIONALE: &str = "a bound parameter compared with the ids of the caller's own subscriptions: anything else is answered as no such subscription, and it is never stored";
+
+const NEXT_DAY_RATIONALE: &str = "exactly ten bytes of digits and hyphens: subscriptions::keeping::check_change answers anything else as Invalid before any statement, and the database reads it as a date, so only a date is ever stored";
+
 const KEY_BASIS: &str = "subscriptions::starting::check_key caps it as the first check of Service::start after the caller's identity, before the database is asked, and admits only ASCII without spaces. The \"subscriptions start key\" CapCase drives Subscribing::start_subscription ITSELF, so at the cap it answers as not open and over it Invalid";
 
 /// The input policy of the subscriptions operations that take text.
@@ -43,7 +47,21 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         cap: subscriptionsapi::MAX_START_KEY_BYTES,
         basis: KEY_BASIS,
     };
+    let change = |field: &str, rationale| {
+        let field = format!("change.{field}");
+        row("subscriptions.changeSubscription", &field, opaque(rationale))
+    };
+    let id_of = |method: &str| row(method, "subscription_id", opaque(ID_RATIONALE));
     vec![
+        id_of("subscriptions.changeSubscription"),
+        change("delivery_method", DELIVERY_RATIONALE),
+        change("address_id", ADDRESS_RATIONALE),
+        change("method_id", METHOD_RATIONALE),
+        change("next_day", NEXT_DAY_RATIONALE),
+        id_of("subscriptions.skipDelivery"),
+        id_of("subscriptions.pauseSubscription"),
+        id_of("subscriptions.resumeSubscription"),
+        id_of("subscriptions.endSubscription"),
         row(
             "subscriptions.listOffers",
             "product_ids",

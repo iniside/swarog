@@ -3,20 +3,25 @@
 //!
 //! The operator prepares the offers (`offers`) on a page of the admin (`admin`). `Offers` tells a visitor what can be
 //! subscribed to (`service`): `store` says what is on sale and `payments` whether anything can be charged. `Subscribing`
-//! starts a subscription (`starting`) after a text (`consent`), with a schedule in `payments`. As long as nobody can do that
-//! (`service::START_OPEN`) the first answers with nothing and the second refuses. `user.deleted` marks the account
-//! (`purge`). The tables, and the rules each writer of them keeps, are described in `schema` and `subscriptions_schema`.
+//! starts a subscription (`starting`) after a text (`consent`), with a schedule in `payments`, and `Keeping` lists and changes
+//! those of a person (`keeping`), of which `payments` is told afterwards (`telling`). As long as nobody can do that
+//! (`service::START_OPEN`) the first answers with nothing and the second refuses. `user.deleted` marks the account and
+//! ends its subscriptions (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`, `subscriptions_schema` and
+//! `keeping_schema`.
 
 mod admin;
 #[doc(hidden)]
 pub mod conformance;
 mod consent;
+mod keeping;
+mod keeping_schema;
 mod offers;
 mod purge;
 mod schema;
 mod service;
 mod starting;
 mod subscriptions_schema;
+mod telling;
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -27,7 +32,7 @@ use lifecycle::{Context, Module};
 use paymentsapi::{Providers, SavedMethods, Schedules};
 use shippingapi::Delivery;
 use storeapi::{RecurringOrders, Storefront};
-use subscriptionsapi::{Offers, Subscribing};
+use subscriptionsapi::{Keeping, Offers, Subscribing};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -76,7 +81,9 @@ impl Module for SubscriptionsModule {
         ctx.registry()
             .provide::<dyn Offers>(subscriptionsapi::offers_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn Subscribing>(subscriptionsapi::subscribing_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn Subscribing>(subscriptionsapi::subscribing_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn Keeping>(subscriptionsapi::keeping_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -127,6 +134,16 @@ impl Module for SubscriptionsModule {
                 })
             },
         );
+        ctx.bus().on_tx(
+            purge::USER_DELETED_ENDS_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    purge::end_person(conn, &e.user_id).await
+                })
+            },
+        );
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::SubscriptionsAdmin::new(svc.clone()));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         for op in subscriptionsapi::offers_rpc::operations(svc.clone()) {
@@ -139,15 +156,22 @@ impl Module for SubscriptionsModule {
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
         }
+        for op in subscriptionsapi::keeping_rpc::operations(svc.clone()) {
+            ctx.contribute(opsapi::SLOT, op.operation);
+            ctx.contribute(opsapi::BINDING_SLOT, op.binding);
+            ctx.contribute(opsapi::LOCAL_SLOT, op.local);
+        }
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
                 subscriptionsrpc::offers_rpc::register_server(server, svc.clone());
-                subscriptionsrpc::subscribing_rpc::register_server(server, svc);
+                subscriptionsrpc::subscribing_rpc::register_server(server, svc.clone());
+                subscriptionsrpc::keeping_rpc::register_server(server, svc);
             }),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, subscriptionsrpc::offers_rpc::describe());
         ctx.contribute(opsapi::DESCRIBE_SLOT, subscriptionsrpc::subscribing_rpc::describe());
+        ctx.contribute(opsapi::DESCRIBE_SLOT, subscriptionsrpc::keeping_rpc::describe());
         Ok(())
     }
 

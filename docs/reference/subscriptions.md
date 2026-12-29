@@ -5,7 +5,7 @@
 is [2026-12-29-0405-shop-subscriptions-plan.md](../plans/2026-12-29-0405-shop-subscriptions-plan.md).
 
 **What works now.** The operator says which products can be subscribed to, on the page **Shop > Subscription offers** of
-the admin. A subscription can be started, but nothing of it is delivered or charged yet. So every start from outside is
+the admin. A subscription can be started and changed, but nothing of it is delivered or charged yet. So every start from outside is
 refused, and every visitor is answered that there is no offer: `START_OPEN` in `modules/subscriptions/src/service.rs` is off.
 
 | Call | What it answers | Wire method |
@@ -14,6 +14,10 @@ refused, and every visitor is answered that there is no offer: `START_OPEN` in `
 | `GET /subscriptions/consents/{language}`, without a sign-in | `version`, `language` (`pl`, `en`) and the `text` a person agrees to at the start | `subscriptions.startConsent` |
 | `POST /subscriptions/price`, signed in, with `product_id`, `quantity` (1 to 10), `delivery_method` | What each delivery costs now: `list_price`, `unit_price` with the discount, `products_total`, `delivery`, `total` | `subscriptions.deliveryPrice` |
 | `POST /subscriptions`, signed in, with `idempotency_key` and `subscription` | 201 with the subscription, see **Starting** | `subscriptions.startSubscription` |
+| `GET /subscriptions/mine`, signed in | The person's subscriptions as they manage them, those that have not ended first, at most 100 | `subscriptions.mySubscriptions` |
+| `POST /subscriptions/mine/{id}/change`, with `seen_version` and `change` | A new quantity, rhythm, delivery method, address, payment method or day of the next delivery | `subscriptions.changeSubscription` |
+| `POST /subscriptions/mine/{id}/skip`, with `number` and `skip` | Skips the open or the next delivery, or takes that back until its day | `subscriptions.skipDelivery` |
+| `POST /subscriptions/mine/{id}/pause`, `/resume`, `/end` | Stops it, has it go on, ends it. `resume` takes one the person ended up again within 30 days | `subscriptions.pauseSubscription`, `resumeSubscription`, `endSubscription` |
 
 Once starting is open, an offer is told while it is switched on, `store` says that the product is on sale and `payments`
 that a provider is armed. A sold-out product keeps its offer. When one of the two does not answer within 5 s, the call is
@@ -51,6 +55,28 @@ can be sent again.
   day is Europe/Warsaw, also when `payments` is set to another.
 - A saved address `shipping` no longer accepts is noticed only when an order is to get it.
 
+## Changing and ending
+
+Every change answers the subscription as it stands then, and can be repeated. The words of the refusals are in
+`api/subscriptions/api/src/keeping.rs`.
+
+- The row of the subscription decides, and a change is complete once it is written there. `payments` is told afterwards
+  by a job (`telling.rs`), which reads the schedule and asks for what differs, until it answers. The schedule is only a
+  clock: a period is opened from the row, by the rules in `keeping_schema.rs`.
+- A change names the version the person saw; of two at once the second is refused. Nothing but a pause or an end is taken
+  while a charge is on its way, and those do not stop that charge. One that is still starting cannot be changed.
+- A new quantity, address or delivery method holds for the open delivery too, which has to be told anew before it is
+  charged. The price is asked at the discount of the start.
+- Months are counted from the wished day of the month: after 28 February comes 31 March for a start on 31 January. A
+  day the person moves a delivery to becomes the wished one. `rhythm_days` tells the next day of each rhythm; sent back
+  as `next_day` with the rhythm, it is the day that holds.
+- A pause and an end give the day of an open delivery back, so resuming in time does not lose it. Days that
+  passed are left out, and the next one is at least three days away.
+- A schedule that ended never starts again, so a subscription taken up again gets a new one.
+- A card `payments` refuses is shown as the obstacle `method_unusable` until another is chosen.
+- With the account its subscriptions end, and the address, the payment method, the start and the agreed text are emptied. A charge
+  on its way goes on; its refund is the matter of `store`.
+
 ## Other modules
 
 Another module asks the same through `subscriptionsapi`. No dev role but the full one holds the operations yet.
@@ -66,5 +92,5 @@ The fleets of `tools/processctl` run `subscriptions-svc` with HTTP on 8113 and i
 ## Data
 
 Schema `subscriptions` (`modules/subscriptions/src/schema.rs`): `offers` (one row per product, changed by version, with who
-changed it last), `subscriptions` and `periods` (`subscriptions_schema.rs` describes their columns) and `purged_users`, the mark `user.deleted` leaves under the
+changed it last), `subscriptions` and `periods` (`subscriptions_schema.rs` describes their columns), `wished_days` (`keeping_schema.rs`) and `purged_users`, the mark `user.deleted` leaves under the
 account's lock. A writer that keeps something for an account takes that lock and checks the mark first.

@@ -1,13 +1,16 @@
 //! `subscriptionsapi` — the subscriptions module's pure, transport-free capability contract: what the shop delivers
-//! again and again, at which discount, and how a person subscribes ([`Subscribing`]). The edge glue lives in `subscriptionsrpc`.
+//! again and again, at which discount, how a person subscribes ([`Subscribing`]) and manages that ([`Keeping`]). The edge glue
+//! lives in `subscriptionsrpc`.
 
 use async_trait::async_trait;
 use opsapi::Error;
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod keeping;
 mod subscribing;
 
+pub use keeping::*;
 pub use subscribing::*;
 
 /// The most products one call of `Offers::list_offers` may name.

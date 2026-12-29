@@ -15,22 +15,22 @@ use crate::offers::{save_offer, Terms};
 use crate::service::Service;
 use crate::tests::{on_own_database, product, service};
 
-const ANN: &str = "ann";
+pub(crate) const ANN: &str = "ann";
 const HOME: &str = "home";
 const CARD: &str = "card";
 
 /// A module that is open, with one product offered every month and every third at 10 % off, and ANN who can subscribe.
-struct Shop {
-    pool: PgPool,
-    svc: Arc<Service>,
+pub(crate) struct Shop {
+    pub(crate) pool: PgPool,
+    pub(crate) svc: Arc<Service>,
     store: Arc<FakeShop>,
-    payments: Arc<FakePayments>,
-    person: Arc<FakePerson>,
-    product: String,
+    pub(crate) payments: Arc<FakePayments>,
+    pub(crate) person: Arc<FakePerson>,
+    pub(crate) product: String,
 }
 
 impl Shop {
-    async fn new(pool: PgPool, open: bool) -> Shop {
+    pub(crate) async fn new(pool: PgPool, open: bool) -> Shop {
         let (svc, store) = service(&pool, open).await;
         let payments = Arc::new(FakePayments::new(ANN, CARD));
         let person = Arc::new(FakePerson::new(HOME));
@@ -56,7 +56,7 @@ impl Shop {
         }
     }
 
-    fn wish(&self) -> NewSubscription {
+    pub(crate) fn wish(&self) -> NewSubscription {
         NewSubscription {
             product_id: self.product.clone(),
             quantity: 2,
@@ -71,7 +71,7 @@ impl Shop {
         }
     }
 
-    async fn start(&self, key: &str, wish: NewSubscription) -> Result<Subscription, Error> {
+    pub(crate) async fn start(&self, key: &str, wish: NewSubscription) -> Result<Subscription, Error> {
         self.svc.start_subscription(Identity::user(ANN), key.into(), wish).await
     }
 
@@ -92,11 +92,11 @@ impl Shop {
             .unwrap()
     }
 
-    async fn text(&self, sql: &'static str) -> String {
+    pub(crate) async fn text(&self, sql: &'static str) -> String {
         sqlx::query_scalar(sql).fetch_one(&self.pool).await.unwrap()
     }
 
-    fn script(&self, script: Script) {
+    pub(crate) fn script(&self, script: Script) {
         *self.payments.script.lock().unwrap() = script;
     }
 

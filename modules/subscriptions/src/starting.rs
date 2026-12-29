@@ -1,6 +1,6 @@
 //! Starting a subscription. The row of the start, one per person and key, decides: what `store`, `shipping`,
 //! `accounts` and `payments` say is asked before it is written, and its schedule in `payments` is started after it, by the
-//! request or by the job ([`run`]), under a reference the row holds. So a repeated start and a lost answer end in one
+//! request or by the job ([`run`], which tells `payments` of later changes too), under a reference the row holds. So a repeated start and a lost answer end in one
 //! subscription with one schedule. Its first period is written with it, and nothing of it is delivered while it is
 //! `starting`.
 
@@ -35,13 +35,13 @@ pub(crate) const CALLER: &str = "subscriptions";
 pub(crate) const DAYS_AHEAD: i32 = 3;
 
 /// The zone the day of a start is of, the one `payments` counts in unless the operator sets another.
-const START_ZONE: &str = "Europe/Warsaw";
+pub(crate) const START_ZONE: &str = "Europe/Warsaw";
 
 /// Longer than [`ASK_TIMEOUT`], so that nobody asks while an answer can still come.
 const LEASE_SECONDS: f64 = 30.0;
 
 const TICK: Duration = Duration::from_secs(5);
-const BATCH: i64 = 20;
+pub(crate) const BATCH: i64 = 20;
 
 /// Why a start that was taken ended, in `state_reason`.
 const ENDED_METHOD: &str = "start_method_unusable";
@@ -90,12 +90,19 @@ enum Begun {
     Stands(Box<Stands>),
 }
 
-fn refused(status: Status, word: &str, why: &str) -> Error {
+pub(crate) fn refused(status: Status, word: &str, why: &str) -> Error {
     Error::new(status, format!("{word}: {why}"))
 }
 
-fn conflict(word: &str, why: &str) -> Error {
+pub(crate) fn conflict(word: &str, why: &str) -> Error {
     refused(Status::Conflict, word, why)
+}
+
+pub(crate) fn too_many() -> Error {
+    conflict(
+        TOO_MANY_SUBSCRIPTIONS,
+        &format!("a person has at most {MAX_SUBSCRIPTIONS_PER_PERSON}"),
+    )
 }
 
 fn account_deleted() -> Error {
@@ -109,13 +116,13 @@ fn method_unusable() -> Error {
     )
 }
 
-fn caller(identity: &Identity) -> Result<&str, Error> {
+pub(crate) fn caller(identity: &Identity) -> Result<&str, Error> {
     identity
         .user_id()
         .ok_or_else(|| Error::invalid("missing user identity"))
 }
 
-fn check_quantity(quantity: i64) -> Result<(), Error> {
+pub(crate) fn check_quantity(quantity: i64) -> Result<(), Error> {
     if (1..=MAX_QUANTITY).contains(&quantity) {
         return Ok(());
     }
@@ -185,22 +192,28 @@ impl Service {
         ))
     }
 
-    async fn offer_of(&self, product_id: &str) -> Result<StoredOffer, Error> {
+    pub(crate) async fn offer_of(&self, product_id: &str) -> Result<StoredOffer, Error> {
         let offers = active_offers(&self.pool, &[product_id.to_owned()]).await;
         let offer = offers.map_err(internal)?.pop();
         offer.ok_or_else(|| conflict(NOT_OFFERED, "the product cannot be subscribed to"))
     }
 
-    /// What `quantity` pieces at the discount of the offer cost now with their delivery.
-    async fn price(&self, offer: &StoredOffer, quantity: i64, delivery_method: &str) -> Result<RecurringPrice, Error> {
+    /// What `quantity` pieces at the discount cost now with their delivery.
+    pub(crate) async fn price(
+        &self,
+        product_id: &str,
+        discount_percent: i64,
+        quantity: i64,
+        delivery_method: &str,
+    ) -> Result<RecurringPrice, Error> {
         let no_delivery = || conflict(NO_DELIVERY, "this delivery method cannot be chosen");
         if !can_be_a_delivery(delivery_method) {
             return Err(no_delivery());
         }
         let cart = RecurringCart {
-            product_id: offer.product_id.clone(),
+            product_id: product_id.to_owned(),
             quantity,
-            discount_percent: offer.discount_percent,
+            discount_percent,
             delivery_method: delivery_method.to_owned(),
         };
         let asked = async { wired(&self.recurring, "store")?.recurring_price(cart).await };
@@ -222,7 +235,7 @@ impl Service {
     }
 
     /// Fails unless the method is the person's and can be charged.
-    async fn check_method(&self, user: &str, method_id: &str) -> Result<(), Error> {
+    pub(crate) async fn check_method(&self, user: &str, method_id: &str) -> Result<(), Error> {
         let asked = async {
             let methods = wired(&self.saved_methods, "payments")?;
             methods.saved_method(method_id.to_owned()).await
@@ -233,7 +246,7 @@ impl Service {
         }
     }
 
-    async fn check_address(&self, identity: &Identity, address_id: &str) -> Result<(), Error> {
+    pub(crate) async fn check_address(&self, identity: &Identity, address_id: &str) -> Result<(), Error> {
         let asked = async {
             let book = wired(&self.delivery, "shipping")?;
             book.my_addresses(identity.clone()).await
@@ -277,7 +290,12 @@ impl Service {
             self.check_armed(),
             self.check_method(user, &new.method_id),
             self.check_address(identity, &new.address_id),
-            self.price(&offer, new.quantity, &new.delivery_method),
+            self.price(
+                &offer.product_id,
+                offer.discount_percent,
+                new.quantity,
+                &new.delivery_method
+            ),
         );
         person?;
         armed?;
@@ -343,10 +361,7 @@ impl Service {
                 return Err(match refused {
                     NotBegun::KeyUsed => conflict(KEY_USED, "the key was used to start something else"),
                     NotBegun::AccountDeleted => account_deleted(),
-                    NotBegun::TooMany => conflict(
-                        TOO_MANY_SUBSCRIPTIONS,
-                        &format!("a person has at most {MAX_SUBSCRIPTIONS_PER_PERSON}"),
-                    ),
+                    NotBegun::TooMany => too_many(),
                 })
             }
         };
@@ -439,7 +454,7 @@ impl Service {
     }
 }
 
-/// The job of the starts, until it is told to stop. A pass that fails or panics is logged and the next one runs.
+/// The job of the starts and of the changes `payments` is told of, until it is told to stop. A pass that fails or panics is logged and the next one runs.
 pub(crate) async fn run(svc: Arc<Service>, mut stop: watch::Receiver<bool>) {
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -449,13 +464,11 @@ pub(crate) async fn run(svc: Arc<Service>, mut stop: watch::Receiver<bool>) {
             _ = stop.changed() => return,
             _ = tick.tick() => {}
         }
-        match std::panic::AssertUnwindSafe(svc.start_due_schedules())
-            .catch_unwind()
-            .await
-        {
+        let pass = async { svc.start_due_schedules().await.and(svc.tell_due_schedules().await) };
+        match std::panic::AssertUnwindSafe(pass).catch_unwind().await {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => tracing::warn!(error = %e.msg, "subscriptions: a pass over the starts failed"),
-            Err(_) => tracing::error!("subscriptions: a pass over the starts panicked"),
+            Ok(Err(e)) => tracing::warn!(error = %e.msg, "subscriptions: a pass over the schedules failed"),
+            Err(_) => tracing::error!("subscriptions: a pass over the schedules panicked"),
         }
     }
 }
@@ -477,7 +490,9 @@ impl Subscribing for Service {
         check_quantity(quantity)?;
         self.check_open()?;
         let offer = self.offer_of(&product_id).await?;
-        let price = self.price(&offer, quantity, &delivery_method).await?;
+        let price = self
+            .price(&offer.product_id, offer.discount_percent, quantity, &delivery_method)
+            .await?;
         Ok(DeliveryPrice {
             currency: price.currency,
             discount_percent: offer.discount_percent,
@@ -501,4 +516,4 @@ impl Subscribing for Service {
 
 #[cfg(test)]
 #[path = "starting_tests.rs"]
-mod tests;
+pub(crate) mod tests;
