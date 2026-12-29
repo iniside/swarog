@@ -1,4 +1,4 @@
-import { Bell, BellRing, Bot, Building2, Gift, Home, LogOut, MapPin, Package, Repeat, Settings2, Sparkles, UserRound } from 'lucide-react';
+import { Bell, BellRing, Bot, Building2, CreditCard, Gift, Home, LogOut, MapPin, Package, Repeat, Settings2, Sparkles, UserRound } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { AccountNav } from '@kovan/ds/components/Account';
@@ -8,6 +8,7 @@ import { Avatar } from '@kovan/ds/components/Feedback';
 import { useToast } from '@kovan/ds/components/Overlay';
 import { useT, useText } from '../../i18n';
 import { accountText } from '../../i18n/account';
+import { paymentMethodsText } from '../../i18n/paymentMethods';
 import { emit } from '../../state/hood';
 import { useSession } from '../../state/session';
 import { useSignInAs } from '../../features/account/auth';
@@ -46,6 +47,7 @@ function SignedOutPrompt() {
 
 export function AccountLayout() {
   const x = useText(accountText);
+  const payments = useText(paymentMethodsText);
   const { b2b } = useT();
   const customer = useSession((s) => s.customer);
   const signOut = useSession((s) => s.signOut);
@@ -65,6 +67,7 @@ export function AccountLayout() {
     ['gift-cards', s.giftCards, icon(<Gift className="size-4" />), 'main'],
     ['agent', s.agent, icon(<Bot className="size-4" />), 'main'],
     ['addresses', s.addresses, icon(<MapPin className="size-4" />), 'settings'],
+    ['payment-methods', payments.title, icon(<CreditCard className="size-4" />), 'settings'],
     ['profile', s.profile, icon(<Settings2 className="size-4" />), 'settings'],
     ['notifications', s.notifications, icon(<Bell className="size-4" />), 'settings'],
   ];

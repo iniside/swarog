@@ -69,6 +69,17 @@ export interface Subscription {
   skipped?: number;
 }
 
+export interface SavedCard {
+  id: string;
+  brand: string;
+  last_four: string;
+  expiry_month: number;
+  expiry_year: number;
+  state: 'active' | 'expired';
+  /** How many repeated payments use it. */
+  schedules: number;
+}
+
 export type GiftCardState = 'active' | 'scheduled' | 'spent';
 
 export interface GiftCardEntry {
@@ -132,6 +143,10 @@ export interface AccountApi {
   subscriptions(customer_id: string): Promise<Subscription[]>;
   startSubscription(customer_id: string, input: { product_id: string; interval_months: number }): Promise<Subscription>;
   updateSubscription(customer_id: string, id: string, patch: Partial<Pick<Subscription, 'interval_months' | 'state' | 'next_at' | 'skipped' | 'quantity'>>): Promise<Subscription>;
+  savedCards(customer_id: string): Promise<SavedCard[]>;
+  /** What the provider's page would do: the card typed there is saved. */
+  saveCard(customer_id: string): Promise<SavedCard>;
+  removeCard(customer_id: string, id: string): Promise<void>;
   giftCards(customer_id: string): Promise<GiftCard[]>;
   buyGiftCard(customer_id: string, input: GiftCardPurchase): Promise<GiftCard>;
   checkGiftCard(code: string): Promise<{ code: string; balance: number } | null>;

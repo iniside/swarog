@@ -11,6 +11,7 @@ import { Profile } from '../pages/account/Profile';
 import { Register } from '../pages/account/Register';
 import { Reset } from '../pages/account/Reset';
 import { SignIn } from '../pages/account/SignIn';
+import { PaymentMethods } from '../pages/account/PaymentMethods';
 import { Subscriptions } from '../pages/account/Subscriptions';
 import { MyAgent } from '../pages/agent/MyAgent';
 import { Approvals } from '../pages/b2b/Approvals';
@@ -86,6 +87,7 @@ export const routes: RouteObject[] = [
           { path: 'orders/:id/return', element: <ReturnRequest /> },
           { path: 'returns/:id', element: <RefundStatus /> },
           { path: 'loyalty', element: <Loyalty /> },
+          { path: 'payment-methods', element: <PaymentMethods /> },
           { path: 'subscriptions', element: <Subscriptions /> },
           { path: 'alerts', element: <Alerts /> },
           { path: 'gift-cards', element: <GiftCards /> },

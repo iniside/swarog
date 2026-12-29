@@ -59,6 +59,11 @@ export const accountStates: DemoState[] = [
     signIn();
     mockControl.fault = 'empty';
   }),
+  state('account-payment-methods', 'Payment methods', 'Metody płatności', '/account/payment-methods'),
+  state('account-payment-methods-empty', 'Payment methods: none yet', 'Metody płatności: brak', '/account/payment-methods', () => {
+    signIn();
+    mockControl.fault = 'empty';
+  }),
   state('account-alerts', 'Alerts', 'Powiadomienia', '/account/alerts', () => {
     signIn();
     watchSomething(false);

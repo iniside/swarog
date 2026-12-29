@@ -334,7 +334,7 @@ export async function getShipment(id: string, as: string): Promise<LiveShipment 
  * The address to go to for `to`: a path on our own origin (the fake provider's page) or an absolute
  * http(s) URL. Resolved as the browser would, so what reads like a path and leads elsewhere is refused.
  */
-function payPage(to: unknown): string | undefined {
+export function payPage(to: unknown): string | undefined {
   if (typeof to !== 'string') return undefined;
   const absolute = /^https?:\/\//i.test(to);
   if (!absolute && !to.startsWith('/')) return undefined;

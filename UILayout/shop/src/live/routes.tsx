@@ -18,6 +18,7 @@ import { OrdersPage } from './account/OrdersPage';
 import { PasswordPage } from './account/PasswordPage';
 import { RequestsPage } from './account/RequestsPage';
 import { SessionsPage } from './account/SessionsPage';
+import { PaymentMethodsPage } from './account/PaymentMethodsPage';
 import { PriceTablePage } from './account/PriceTablePage';
 import { ProfilePage } from './account/ProfilePage';
 import { Register } from './account/Register';
@@ -85,6 +86,7 @@ export const routes: RouteObject[] = [
           { path: 'alerts', element: <AlertsPage /> },
           { path: 'profile', element: <ProfilePage /> },
           { path: 'addresses', element: <AddressesPage /> },
+          { path: 'payment-methods', element: <PaymentMethodsPage /> },
           { path: 'sessions', element: <SessionsPage /> },
           { path: 'password', element: <PasswordPage /> },
           { path: 'delete', element: <DeletePage /> },

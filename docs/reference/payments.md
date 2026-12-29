@@ -101,6 +101,11 @@ Disputes, refunds made at the provider and payments paid later are moves of the 
 - **The event** `payments.method_changed` (`paymentsevents`) tells of a saved method once.
 - An open saving keeps the provider's account from being changed.
 
+**In the live shop** the page is `/account/payment-methods` (`UILayout/shop/src/live/account/PaymentMethodsPage.tsx`). Its entry in the account
+menu shows only while a provider is armed or there is a card to remove. The person comes back to it in any tab; it asks about the saving at once
+and then seven times more within about 80 s, and again on a button, a reload or when the tab is looked at again. A brand it has no name for is a
+"card". The origin of the shop has to be among the return addresses.
+
 ## Methods out of use
 
 `modules/payments/src/methods.rs`, with the functions of `methods_schema.rs`. Each way tells `payments.method_changed` once:

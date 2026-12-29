@@ -6,6 +6,7 @@ import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { PageBoundary } from '../../app/PageBoundary';
 import { NotFound, StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
+import { paymentMethodsText } from '../../i18n/paymentMethods';
 import { useAsync } from '../../lib/useAsync';
 import { alertText } from '../alertText';
 import { REQUESTS_PAGE } from '../approvals';
@@ -15,6 +16,7 @@ import { useMayOrder } from '../company';
 import { invitationPageText } from '../invitationPageText';
 import { useMemberships, wantMemberships } from '../memberships';
 import { orderText } from '../orderText';
+import { PAYMENT_METHODS_PAGE, usePaymentMethods, wantPaymentMethods } from '../paymentMethods';
 import { peopleText } from '../peopleText';
 import { priceTableText } from '../priceTableText';
 import { useMailLink } from './mailLink';
@@ -56,10 +58,13 @@ function Pages() {
   const priceTable = useText(priceTableText);
   const requests = useText(approvalText);
   const invitation = useText(invitationPageText);
+  const payments = useText(paymentMethodsText);
+  const { armed, methods = [] } = usePaymentMethods();
   const { token: invited } = useMailLink('invitation');
   const { pathname } = useLocation();
   // A failed read is tried again on the next page.
   useEffect(wantMemberships, [pathname]);
+  useEffect(wantPaymentMethods, [pathname]);
   const path = pathname.replace(/\/$/, '');
   const items = [
     { id: '/account', label: text.overview },
@@ -71,6 +76,7 @@ function Pages() {
     { id: '/account/alerts', label: alerts.title },
     { id: '/account/profile', label: text.profile },
     { id: '/account/addresses', label: text.addresses },
+    ...(armed || methods.length > 0 ? [{ id: PAYMENT_METHODS_PAGE, label: payments.title }] : []),
     { id: '/account/sessions', label: security.sessions },
     { id: '/account/password', label: security.password },
     { id: '/account/delete', label: security.deletion },

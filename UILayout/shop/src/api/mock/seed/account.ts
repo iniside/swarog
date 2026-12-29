@@ -1,4 +1,4 @@
-import type { AlertTargets, GiftCard, LoyaltyAccount, NotificationSettings, Profile, SavedAddress, Subscription, Tier } from '../../contract/account';
+import type { AlertTargets, GiftCard, LoyaltyAccount, NotificationSettings, Profile, SavedAddress, SavedCard, Subscription, Tier } from '../../contract/account';
 import type { Text } from '../../contract/catalog';
 import { families } from './catalog';
 
@@ -112,6 +112,15 @@ export function seedSubscriptions(customer_id: string, now: number): Subscriptio
     { id: 's-1', family_id: 'care-oil', product_id: oil.product_id, quantity: 1, interval_months: 3, next_at: now + 9 * DAY, unit_price: subPrice(oil.price), state: 'active', started_at: now - 200 * DAY },
     { id: 's-2', family_id: 'sharpening', product_id: sharp.product_id, quantity: 2, interval_months: 6, next_at: now + 41 * DAY, unit_price: subPrice(sharp.price), state: 'active', started_at: now - 150 * DAY },
     { id: 's-3', family_id: 'care-oil', product_id: small.product_id, quantity: 1, interval_months: 2, next_at: now + 70 * DAY, unit_price: subPrice(small.price), state: 'paused', started_at: now - 330 * DAY },
+  ];
+}
+
+export function seedSavedCards(customer_id: string, now: number): SavedCard[] {
+  if (customer_id !== 'c-anna') return [];
+  const year = new Date(now).getFullYear();
+  return [
+    { id: 'pm-1', brand: 'visa', last_four: '1881', expiry_month: 8, expiry_year: year + 2, state: 'active', schedules: 2 },
+    { id: 'pm-2', brand: 'mastercard', last_four: '4444', expiry_month: 3, expiry_year: year - 1, state: 'expired', schedules: 0 },
   ];
 }
 

@@ -139,6 +139,11 @@ reviews operations shows none of it. While the server follows a parcel the page 
 news, when a button goes on. The server must list the app's
 origin in `STORE_RETURN_ORIGINS`. What the storefront key needs is in `docs/reference/shop.md`.
 
+A signed-in customer saves and removes cards on "Payment methods" (`src/live/account/PaymentMethodsPage.tsx`, `/account/payment-methods`). The entry shows only while the
+server can save a card or there is one to remove. Adding shows the server's consent, sends its version along and leaves for the provider's page; whoever comes back has
+`payment_saving` in the query, which leaves the address before anything renders (`src/live/savingReturn.ts`), stays in the session storage of the tab and is asked about until
+the saving has ended, for about a minute and a half at a time. Both builds share the words (`src/i18n/paymentMethods.ts`).
+
 The live build uses `useI18n` (`src/i18n/core.ts`), which has no default currency. `tests/live-graph.test.ts` fails
 when the live entry reaches a mock module or the mock demo's PLN money.
 
@@ -205,6 +210,7 @@ Features the backend does not have yet are marked **Planned** in the event strea
 | `/account/returns/:id` | Refund status |
 | `/account/loyalty` | Points and tiers |
 | `/account/subscriptions` | Subscriptions (care oil, sharpening) |
+| `/account/payment-methods` | Saved cards: add after the consent, remove with the warning about repeated payments |
 | `/account/alerts` | Back-in-stock, price-drop and drop-waitlist alerts |
 | `/account/gift-cards` | Gift cards: balance, buy, send on a date |
 | `/account/agent` | My agent: connection, budget and limits, approvals, activity |

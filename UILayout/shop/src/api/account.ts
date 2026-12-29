@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AccountApi, AlertTargets, AuthApi, GiftCard, LoyaltyAccount, NotificationSettings, Profile, SavedAddress, Subscription } from './contract/account';
+import type { AccountApi, AlertTargets, AuthApi, GiftCard, LoyaltyAccount, NotificationSettings, Profile, SavedAddress, SavedCard, Subscription } from './contract/account';
 import { findVariantSync } from './catalog';
 import { respond } from './mock/control';
 import { ApiError } from './error';
@@ -13,6 +13,7 @@ import {
   seedLoyalty,
   seedNotifications,
   seedProfile,
+  seedSavedCards,
   seedSubscriptions,
 } from './mock/seed/account';
 import { giftCardBalances } from '../state/cart';
@@ -25,6 +26,7 @@ export interface AccountRecord {
   notifications: NotificationSettings;
   loyalty: LoyaltyAccount;
   subscriptions: Subscription[];
+  savedCards: SavedCard[];
   giftCards: GiftCard[];
   alerts: AlertTargets;
 }
@@ -44,6 +46,7 @@ function seed(customer_id: string): AccountRecord {
     notifications: seedNotifications(customer_id),
     loyalty: seedLoyalty(customer_id, now),
     subscriptions: seedSubscriptions(customer_id, now),
+    savedCards: seedSavedCards(customer_id, now),
     giftCards: seedGiftCards(customer_id, now),
     alerts: seedAlertTargets(now),
   };
@@ -73,9 +76,10 @@ export function resetAccount(customer_id: string) {
 
 const NONE_ADDRESSES: SavedAddress[] = [];
 const NONE_SUBSCRIPTIONS: Subscription[] = [];
+const NONE_SAVED_CARDS: SavedCard[] = [];
 const NONE_GIFT_CARDS: GiftCard[] = [];
 const NONE_LOYALTY: LoyaltyAccount = { balance: 0, year_points: 0, history: [], vouchers: [] };
-const faultEmpty = new Set<unknown>([NONE_ADDRESSES, NONE_SUBSCRIPTIONS, NONE_GIFT_CARDS, NONE_LOYALTY]);
+const faultEmpty = new Set<unknown>([NONE_ADDRESSES, NONE_SUBSCRIPTIONS, NONE_SAVED_CARDS, NONE_GIFT_CARDS, NONE_LOYALTY]);
 
 export function isFaultEmpty(value: unknown) {
   return faultEmpty.has(value);
@@ -198,6 +202,17 @@ export const accountApi: AccountApi = {
       const sub = record.subscriptions.find((s) => s.id === subId);
       if (!sub) throw new ApiError('NotFound', subId);
       return sub;
+    }),
+  savedCards: (id) => respond(() => accountRecord(id).savedCards, NONE_SAVED_CARDS),
+  saveCard: (id) =>
+    respond(() => {
+      const card: SavedCard = { id: nextId('pm'), brand: 'visa', last_four: '4242', expiry_month: 12, expiry_year: new Date(clock.now()).getFullYear() + 3, state: 'active', schedules: 0 };
+      useAccount.getState().patch(id, (r) => ({ savedCards: [card, ...r.savedCards] }));
+      return card;
+    }),
+  removeCard: (id, cardId) =>
+    respond(() => {
+      useAccount.getState().patch(id, (r) => ({ savedCards: r.savedCards.filter((c) => c.id !== cardId) }));
     }),
   giftCards: (id) => respond(() => accountRecord(id).giftCards, NONE_GIFT_CARDS),
   buyGiftCard: (id, input) =>
