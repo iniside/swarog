@@ -7,6 +7,7 @@ use controlplane::decode_money;
 use storeapi::RefundRefusal;
 
 use super::order_cards::share_cell;
+use super::refund_extras::{RefundableExtras, FIELD_EXTRAS, REFUND_ORDER_AMOUNT};
 use super::*;
 use crate::partial_refunds::{NotAsked, PartialRefundRequest, PartialRefundState};
 use crate::refund_problems::{OpenProblems, RefundProblem, SettleOutcome, MAX_SETTLE_NOTE_BYTES};
@@ -30,7 +31,8 @@ const LOOK_UP_DEADLINE: Duration = Duration::from_secs(8);
 const MAX_OPEN_TEXT_BYTES: usize = 3_000;
 
 const LIST_NOTE: &str = "A parked refund keeps its amount taken until the provider says what became of it. Refunds of \
-                         an amount are on the newest refund of each order.";
+                         an amount are on the newest refund of each order; the first one of an order with extras is on \
+                         the order.";
 
 const PARTIALS_SQL: &str = "\
 SELECT r.id, r.order_id, n.number, r.lines_amount + r.delivery_amount, r.currency, r.state, \
@@ -63,7 +65,7 @@ type PartialRow = (
     Option<String>,
 );
 
-/// The order behind one of its partial refunds, with what is left to refund, what the provider returned
+/// The order itself, or the one behind the partial refund, with what is left to refund, what the provider returned
 /// outside the store, and what of the payment at the provider and of the gift card beside it is left.
 const ORDER_OF_REFUND_SQL: &str = "\
 SELECT o.id, n.number, o.currency, \
@@ -71,10 +73,10 @@ SELECT o.id, n.number, o.currency, \
        COALESCE((SELECT t.outside_amount FROM store.returned_payments t \
                   WHERE t.provider = o.paid_provider AND t.payment_ref = o.payment_ref), 0), \
        p.provider_left, p.card_left \
-  FROM store.partial_refunds r JOIN store.orders o ON o.id = r.order_id \
+  FROM store.orders o \
   LEFT JOIN LATERAL store.left_of_parts(o.id, '') p ON true \
   LEFT JOIN store.order_numbers n ON n.order_id = o.id \
- WHERE r.id = $1";
+ WHERE o.id = CASE WHEN $2 THEN $1 ELSE (SELECT r.order_id FROM store.partial_refunds r WHERE r.id = $1) END";
 
 struct RefundedOrder {
     id: String,
@@ -84,22 +86,25 @@ struct RefundedOrder {
     outside: i64,
     /// Of the payment at the provider and of the card beside it; without a card there is none of these.
     parts: Option<(i64, i64)>,
+    extras: Option<RefundableExtras>,
 }
 
-pub(super) fn refund_actions() -> [ActionDecl; 3] {
+pub(super) fn refund_actions() -> [ActionDecl; 4] {
+    let refund_amount = |id: &str, point: ActionPoint, order: i32| ActionDecl {
+        danger: true,
+        prepare: true,
+        ..action(
+            id,
+            point,
+            "Refund an amount…",
+            "coins",
+            order,
+            Then::Form(form(Vec::new(), "Refund")),
+        )
+    };
     [
-        ActionDecl {
-            danger: true,
-            prepare: true,
-            ..action(
-                REFUND_AMOUNT,
-                ActionPoint::TableRow(PARTIALS.to_string()),
-                "Refund an amount…",
-                "coins",
-                10,
-                Then::Form(form(Vec::new(), "Refund")),
-            )
-        },
+        refund_amount(REFUND_AMOUNT, ActionPoint::TableRow(PARTIALS.to_string()), 10),
+        refund_amount(REFUND_ORDER_AMOUNT, ActionPoint::QueueRow(ORDERS.to_string()), 30),
         action(
             LOOK_UP_REFUND,
             ActionPoint::TableRow(PARTIALS.to_string()),
@@ -122,17 +127,20 @@ pub(super) fn refund_actions() -> [ActionDecl; 3] {
     ]
 }
 
-/// An amount as typed, in units with at most two decimals, as minor units.
+/// An amount above zero as typed, in units with at most two decimals, as minor units.
 pub(crate) fn minor_units(raw: &str) -> Option<i64> {
+    typed_units(raw).filter(|n| *n > 0)
+}
+
+/// As [`minor_units`], and zero too.
+pub(super) fn typed_units(raw: &str) -> Option<i64> {
     let (whole, cents) = raw.trim().split_once('.').unwrap_or((raw.trim(), ""));
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     if whole.is_empty() || !digits(whole) || !digits(cents) || cents.len() > 2 {
         return None;
     }
     let minor = whole.parse::<i64>().ok()?.checked_mul(100)?;
-    minor
-        .checked_add(format!("{cents:0<2}").parse().ok()?)
-        .filter(|n| *n > 0)
+    minor.checked_add(format!("{cents:0<2}").parse().ok()?)
 }
 
 fn problem_line(p: &RefundProblem) -> String {
@@ -183,7 +191,10 @@ fn open_text(problems: &[RefundProblem]) -> String {
     if problems.is_empty() {
         return "Nothing is open any more; saving only clears the flag.".to_string();
     }
-    let mut out = problems.iter().map(problem_line).collect::<Vec<_>>().join("\n");
+    shortened(problems.iter().map(problem_line).collect::<Vec<_>>().join("\n"))
+}
+
+pub(super) fn shortened(mut out: String) -> String {
     if out.len() > MAX_OPEN_TEXT_BYTES {
         out.truncate(out.floor_char_boundary(MAX_OPEN_TEXT_BYTES));
         out.push('…');
@@ -258,15 +269,24 @@ impl StoreAdmin {
         Ok(body)
     }
 
-    async fn order_of_refund_row(&self, refund_id: &str) -> Result<RefundedOrder, Error> {
+    /// The order the action `by` refunds an amount of: its item is the order or one of its partial refunds.
+    async fn order_to_refund(&self, by: &str, item: &str) -> Result<RefundedOrder, Error> {
         type OrderOfRefund = (String, Option<String>, String, i64, i64, Option<i64>, Option<i64>);
+        let by_order = by == REFUND_ORDER_AMOUNT;
         let row: Option<OrderOfRefund> = sqlx::query_as(ORDER_OF_REFUND_SQL)
-            .bind(refund_id)
+            .bind(item)
+            .bind(by_order)
             .fetch_optional(&self.svc.pool)
             .await
             .map_err(internal)?;
         let (id, number, currency, left, outside, at_provider, on_card) =
-            row.ok_or_else(|| Error::not_found("store: no such partial refund"))?;
+            row.ok_or_else(|| Error::not_found("store: no such order or partial refund"))?;
+        let extras = self.refundable_extras(&id).await?;
+        if by_order && extras.is_none() {
+            return Err(Error::conflict(
+                "store: an order without extras is refunded by amount only beside a partial refund",
+            ));
+        }
         Ok(RefundedOrder {
             name: number.unwrap_or_else(|| id.clone()),
             id,
@@ -274,11 +294,12 @@ impl StoreAdmin {
             left,
             outside,
             parts: at_provider.zip(on_card).filter(|(_, on_card)| *on_card > 0),
+            extras,
         })
     }
 
-    pub(super) async fn refund_amount_form(&self, item: Option<&str>) -> Result<FormSpec, Error> {
-        let order = self.order_of_refund_row(refund_item(item)?).await?;
+    pub(super) async fn refund_amount_form(&self, by: &str, item: Option<&str>) -> Result<FormSpec, Error> {
+        let order = self.order_to_refund(by, refund_item(item)?).await?;
         if order.left <= 0 {
             return Err(Error::conflict("store: nothing is left to refund on this order"));
         }
@@ -299,7 +320,7 @@ impl StoreAdmin {
                 money(on_card, &order.currency)
             ),
         };
-        let fields = vec![
+        let mut fields = vec![
             Field {
                 kind: FieldKind::Money(vec![order.currency.clone()]),
                 help: Some(format!("At most {}.{parts}", money(order.left, &order.currency))),
@@ -312,11 +333,16 @@ impl StoreAdmin {
                 ..string_field("request_id", "Request id")
             },
         ];
+        let mut sold = String::new();
+        if let Some(extras) = &order.extras {
+            fields.insert(1, extras.field(&order.currency));
+            sold = extras.note(&order.currency);
+        }
         Ok(FormSpec {
             title: Some(format!("Refund an amount of order {}", order.name)),
             note: Some(format!(
                 "The amount names no products, and the parcel and the ERP order stay as they are. One form is one \
-                 refund, also when it is sent twice.{outside}"
+                 refund, also when it is sent twice.{outside}{sold}"
             )),
             reason: ReasonReq::Optional,
             reason_label: Some("Why".to_string()),
@@ -333,7 +359,9 @@ impl StoreAdmin {
             .as_deref()
             .filter(|r| !r.is_empty())
             .ok_or_else(|| Error::invalid("store: a refund needs the request id of its form"))?;
-        let order = self.order_of_refund_row(refund_item(req.item.as_deref())?).await?;
+        let order = self
+            .order_to_refund(&req.action, refund_item(req.item.as_deref())?)
+            .await?;
         if req
             .entity
             .as_ref()
@@ -341,12 +369,9 @@ impl StoreAdmin {
         {
             return Err(Error::invalid("store: the refund belongs to another order"));
         }
-        let refused = |words: String| {
-            Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
-                FIELD_SUM.to_string(),
-                words,
-            )])))
-        };
+        let wrong =
+            |field: &str, words: String| Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(field.to_string(), words)])));
+        let refused = |words: String| wrong(FIELD_SUM, words);
         let Ok((typed, currency)) = decode_money(req.input.get(FIELD_SUM).map_or("", String::as_str)) else {
             return refused("Enter the amount".to_string());
         };
@@ -356,12 +381,18 @@ impl StoreAdmin {
         let Some(amount) = minor_units(&typed) else {
             return refused("Enter an amount above zero with at most two decimals, such as 19.00".to_string());
         };
+        let extras = order.extras.as_ref();
+        let extras_amount = match extras.map(|e| e.typed(&req.input, amount, &currency)).transpose() {
+            Ok(extras_amount) => extras_amount,
+            Err(words) => return wrong(FIELD_EXTRAS, words),
+        };
         let request = PartialRefundRequest {
             order_id: order.id,
             key: format!("{KEY_PREFIX}{request_id}"),
             lines: Vec::new(),
             lines_amount: amount,
             delivery_amount: 0,
+            extras_amount,
         };
         let shown = money(amount, &currency);
         match self.svc.request_partial_refund(&request).await {

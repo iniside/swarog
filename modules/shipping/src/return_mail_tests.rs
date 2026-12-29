@@ -122,7 +122,9 @@ async fn settled_on_card(
             card_share: on_card.map(|[lines_amount, delivery_amount]| CardShare {
                 lines_amount,
                 delivery_amount,
+                extras_amount: None,
             }),
+            extras_amount: None,
         };
         k.svc.on_refund_settled(&mut tx, &e).await.unwrap();
         tx.commit().await.unwrap();

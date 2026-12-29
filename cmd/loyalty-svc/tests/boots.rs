@@ -320,6 +320,7 @@ async fn give_a_part_back(pool: &sqlx::PgPool, order: &str) {
         delivery_amount: 0,
         lines: Vec::new(),
         card_share: None,
+        extras_amount: None,
     };
     emit(pool, &storeevents::PARTIAL_REFUND_SETTLED, &part).await;
 }

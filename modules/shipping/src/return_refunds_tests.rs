@@ -132,6 +132,7 @@ pub(crate) async fn settle(k: &Kit, order_id: &str, key: &str, outcome: PartialR
             delivery_amount: 20,
             lines: Vec::new(),
             card_share: None,
+            extras_amount: None,
         };
         k.svc.on_refund_settled(&mut tx, &e).await.unwrap();
         tx.commit().await.unwrap();

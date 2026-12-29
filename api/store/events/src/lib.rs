@@ -110,6 +110,9 @@ pub struct RefundedPieces {
 pub struct CardShare {
     pub lines_amount: i64,
     pub delivery_amount: i64,
+    /// As that of the refund: the part of this `lines_amount` for extras.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras_amount: Option<i64>,
 }
 
 /// A partial refund was made or has failed: one event each time it becomes one of the two, in that order. The
@@ -132,6 +135,10 @@ pub struct PartialRefundSettled {
     pub lines: Vec<RefundedPieces>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_share: Option<CardShare>,
+    /// The part of `lines_amount` that is for extras of the lines, such as an engraving, and not for the goods; absent when
+    /// there is none and from an older store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras_amount: Option<i64>,
 }
 
 /// A paid order was marked `out_of_stock`: the shop cannot send all of it now. One event per order, when it is
@@ -259,7 +266,11 @@ fn sample_delivery(erp_ref: Option<String>) -> Delivery {
     }
 }
 
-fn sample_part(outcome: PartialRefundOutcome, card_share: Option<CardShare>) -> serde_json::Value {
+fn sample_part(
+    outcome: PartialRefundOutcome,
+    card_share: Option<CardShare>,
+    extras_amount: Option<i64>,
+) -> serde_json::Value {
     serde_json::to_value(PartialRefundSettled {
         refund_id: "refund-1".to_string(),
         key: "key-1".to_string(),
@@ -271,6 +282,7 @@ fn sample_part(outcome: PartialRefundOutcome, card_share: Option<CardShare>) -> 
         delivery_amount: 1_900,
         lines: vec![RefundedPieces { index: 0, quantity: 1 }],
         card_share,
+        extras_amount,
     })
     .expect("PartialRefundSettled serializes to json")
 }
@@ -300,7 +312,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
         (
             "store.partial_refund_settled",
             1,
-            sample_part(PartialRefundOutcome::Made, None),
+            sample_part(PartialRefundOutcome::Made, None, None),
         ),
         (
             "store.partial_refund_settled",
@@ -310,7 +322,22 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 Some(CardShare {
                     lines_amount: 999,
                     delivery_amount: 0,
+                    extras_amount: None,
                 }),
+                None,
+            ),
+        ),
+        (
+            "store.partial_refund_settled",
+            1,
+            sample_part(
+                PartialRefundOutcome::Failed,
+                Some(CardShare {
+                    lines_amount: 2_999,
+                    delivery_amount: 0,
+                    extras_amount: Some(500),
+                }),
+                Some(2_500),
             ),
         ),
         (

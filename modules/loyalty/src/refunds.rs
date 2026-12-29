@@ -65,7 +65,7 @@ pub(crate) async fn on_partial_refund_settled(conn: &mut PgConnection, e: &Parti
     if !open(conn, OPEN_SQL, &e.order_id).await? {
         return Ok(());
     }
-    let given_back = lines_given_back(e);
+    let given_back = goods_given_back(e);
     sqlx::query(PART_SQL)
         .bind(&e.refund_id)
         .bind(&e.order_id)
@@ -77,11 +77,15 @@ pub(crate) async fn on_partial_refund_settled(conn: &mut PgConnection, e: &Parti
     settle(conn, &e.order_id).await
 }
 
-/// What of the lines the customer has back; `None` when nothing. Of a failed refund it is the share on a gift card.
-fn lines_given_back(e: &PartialRefundSettled) -> Option<i64> {
+/// What of the goods the customer has back; `None` when nothing. Extras earned no points. Of a failed refund it is the share on
+/// a gift card.
+fn goods_given_back(e: &PartialRefundSettled) -> Option<i64> {
     match e.outcome {
-        PartialRefundOutcome::Made => Some(e.lines_amount),
-        PartialRefundOutcome::Failed => e.card_share.as_ref().map(|share| share.lines_amount),
+        PartialRefundOutcome::Made => Some(e.lines_amount - e.extras_amount.unwrap_or(0)),
+        PartialRefundOutcome::Failed => {
+            let share = e.card_share.as_ref();
+            share.map(|share| share.lines_amount - share.extras_amount.unwrap_or(0))
+        }
     }
 }
 

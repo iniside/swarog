@@ -17,7 +17,7 @@ use crate::vat::tests::Kit;
 use crate::{PaidOutcome, ReversalOutcome, VerifiedReversal};
 
 /// With the tables of the events, which a paid order writes.
-async fn kit() -> Option<Kit> {
+pub(crate) async fn kit() -> Option<Kit> {
     let k = Kit::new().await?;
     let plane = asyncevents::Plane::new(k.pool.clone(), testdb::dsn().to_string()).unwrap();
     plane.migrate().await.unwrap();

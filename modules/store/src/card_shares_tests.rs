@@ -33,6 +33,7 @@ fn part(p: &Placed, lines_amount: i64, delivery_amount: i64) -> PartialRefundReq
         lines: Vec::new(),
         lines_amount,
         delivery_amount,
+        extras_amount: None,
     }
 }
 
@@ -201,6 +202,28 @@ async fn a_part_the_provider_never_made_gives_the_card_nothing_and_frees_its_sha
     k.close().await;
 }
 
+async fn never_made(k: &Kit, refund: &PartialRefund) {
+    let failed = "UPDATE store.partial_refunds SET state = 'failed' WHERE id = $1";
+    sqlx::query(failed).bind(&refund.id).execute(&k.pool).await.unwrap();
+}
+
+/// The provider made its part of a refund that was taken as failed.
+async fn found_made(k: &Kit, p: &Placed, refund: &PartialRefund, amount: i64) {
+    let made = RefundRequest {
+        order_id: p.id.clone(),
+        payment_ref: sqlx::query_scalar("SELECT payment_ref FROM store.orders WHERE id = $1")
+            .bind(&p.id)
+            .fetch_one(&k.pool)
+            .await
+            .unwrap(),
+        amount,
+        currency: "PLN".into(),
+        idempotency_key: refund.id.clone(),
+    };
+    k.fake.make_part(&made).await.unwrap();
+    k.svc().look_up_parked_refund(&refund.id).await.unwrap();
+}
+
 /// The newer refund gave the card all of it, so giftcards refuses the share of the older one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_share_a_newer_refund_took_does_not_count_twice() {
@@ -211,8 +234,7 @@ async fn a_share_a_newer_refund_took_does_not_count_twice() {
     ask(&k, &p, DUE - 1_000).await;
     providers(&k, &p).await;
     let older = ask(&k, &p, 1_800).await;
-    let never_made = "UPDATE store.partial_refunds SET state = 'failed' WHERE id = $1";
-    sqlx::query(never_made).bind(&older.id).execute(&k.pool).await.unwrap();
+    never_made(&k, &older).await;
     let newer = ask(&k, &p, 1_000 + PART).await;
     providers(&k, &p).await;
     give_back(&k, &p).await;
@@ -220,19 +242,7 @@ async fn a_share_a_newer_refund_took_does_not_count_twice() {
     k.fake.fail_refund(&newer.id, "the account is closed").await.unwrap();
     assert_eq!(k.order(&p).await.refunded_in_parts, Some(DUE - 1_000 + PART));
 
-    let made = RefundRequest {
-        order_id: p.id.clone(),
-        payment_ref: sqlx::query_scalar("SELECT payment_ref FROM store.orders WHERE id = $1")
-            .bind(&p.id)
-            .fetch_one(&k.pool)
-            .await
-            .unwrap(),
-        amount: 1_000,
-        currency: "PLN".into(),
-        idempotency_key: older.id.clone(),
-    };
-    k.fake.make_part(&made).await.unwrap();
-    k.svc().look_up_parked_refund(&older.id).await.unwrap();
+    found_made(&k, &p, &older, 1_000).await;
     cards.go(Goes::GivesBack(GiveBackAnswer::TooMuch { left: 0 }));
     give_back(&k, &p).await;
     assert_eq!(returns(&k, &p).await, [row("refused", 800), row("returned", PART)]);
@@ -414,8 +424,8 @@ async fn a_refund_an_older_store_put_off_is_taken_under_the_same_key() {
     };
     let p = mixed_heard(&k).await;
     run(&k, "INSERT INTO store.order_deliveries (order_id, method_key, name_pl, name_en, price) VALUES ($1, 'c', 'K', 'C', 1500)", &p).await;
-    let older = "CREATE OR REPLACE FUNCTION store.request_partial_refund(p_order text, p_key text, p_idx integer[], \
-                 p_quantity bigint[], p_lines_amount bigint, p_delivery_amount bigint, OUT outcome text, OUT refund_id text, \
+    let older = "CREATE OR REPLACE FUNCTION store.request_partial_refund_with_extras(p_order text, p_key text, p_idx integer[], \
+                 p_quantity bigint[], p_lines_amount bigint, p_delivery_amount bigint, p_extras_amount bigint, OUT outcome text, OUT refund_id text, \
                  OUT refund_state text) LANGUAGE sql AS $fn$ SELECT 'gift_card', NULL::text, NULL::text $fn$";
     sqlx::query(older).execute(&k.pool).await.unwrap();
     let returned = part(&p, TOTAL - 1_500, 1_500);
@@ -451,5 +461,101 @@ async fn a_refund_an_older_store_put_off_is_taken_under_the_same_key() {
         told(&k, &p).await,
         [("made".into(), Value::Null), ("made".into(), split)]
     );
+    k.close().await;
+}
+
+/// Makes the order one of a piece for 500 with a wrap for 4 500.
+async fn dressed(k: &Kit, p: &Placed) {
+    let piece = "UPDATE store.order_lines SET unit_price = 500 WHERE order_id = $1";
+    let wrap = "INSERT INTO store.order_line_extras (order_id, idx, extra_key, name_pl, name_en, price, vat_rate_bp, no_return) \
+                SELECT order_id, idx, 'wrap', 'P', 'W', 4500, 2300, false FROM store.order_lines WHERE order_id = $1";
+    run(k, piece, p).await;
+    run(k, wrap, p).await;
+}
+
+fn for_extras(p: &Placed, amount: i64) -> PartialRefundRequest {
+    PartialRefundRequest {
+        extras_amount: Some(amount),
+        ..part(p, amount, 0)
+    }
+}
+
+async fn above_the_extras(k: &Kit, p: &Placed, amount: i64) {
+    let answer = k.svc().request_partial_refund(&for_extras(p, amount)).await;
+    let reason = RefundRefusal::LinesAmount;
+    assert!(
+        matches!(answer, Err(NotAsked::Refused { reason: r, .. }) if r == reason),
+        "{amount}: {answer:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_share_on_the_card_is_goods_first_and_then_extras_whatever_becomes_of_the_rest() {
+    let Some((k, _)) = with_card(PART).await else { return };
+    let p = mixed_heard(&k).await;
+    dressed(&k, &p).await;
+
+    let first = ask(&k, &p, DUE + 800).await;
+    above_the_extras(&k, &p, 1_001).await;
+    providers(&k, &p).await;
+    give_back(&k, &p).await;
+    k.fake.fail_refund(&first.id, "the account is closed").await.unwrap();
+    // 300 of the extras stay on the card.
+    above_the_extras(&k, &p, 4_201).await;
+    // The provider holds it after all.
+    for sql in [
+        "UPDATE store.fake_partial_refunds SET state = 'made' WHERE refund_id IN (SELECT id FROM store.partial_refunds WHERE order_id = $1)",
+        "UPDATE store.partial_refunds SET state = 'parked' WHERE order_id = $1",
+    ] {
+        run(&k, sql, &p).await;
+    }
+    k.svc().look_up_parked_refund(&first.id).await.unwrap();
+    above_the_extras(&k, &p, 1_001).await;
+    k.svc().request_partial_refund(&for_extras(&p, 1_000)).await.unwrap();
+
+    let log = events(&k.pool, "store.partial_refund_settled", &p.id).await;
+    let said: Vec<_> = log
+        .iter()
+        .map(|e| (&e["outcome"], &e["extras_amount"], &e["card_share"]))
+        .collect();
+    let share = json!({"lines_amount": 800, "delivery_amount": 0, "extras_amount": 300});
+    let extras = json!(3_500);
+    let [made, failed] = [json!("made"), json!("failed")];
+    assert_eq!(
+        said,
+        [
+            (&made, &extras, &share),
+            (&failed, &extras, &share),
+            (&made, &extras, &share)
+        ]
+    );
+    k.close().await;
+}
+
+/// Two failed, one of them with all of the card, and an older one is found made: giftcards refuses its share.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extras_of_a_share_a_newer_refund_took_do_not_count_twice() {
+    let Some((k, cards)) = with_card(PART).await else {
+        return;
+    };
+    let p = mixed_heard(&k).await;
+    dressed(&k, &p).await;
+    let ask_extras = async |amount| k.svc().request_partial_refund(&for_extras(&p, amount)).await.unwrap();
+    let first = ask_extras(1_200).await;
+    providers(&k, &p).await;
+    let older = ask_extras(DUE - 1_200 + 800).await;
+    never_made(&k, &older).await;
+    k.fake.fail_refund(&first.id, "the account is closed").await.unwrap();
+    // 500 for the goods and 1 300 for extras go to the card.
+    let newer = ask(&k, &p, TOTAL).await;
+    providers(&k, &p).await;
+    give_back(&k, &p).await;
+    assert_eq!(cards.left(CARD), PART);
+    k.fake.fail_refund(&newer.id, "the account is closed").await.unwrap();
+    found_made(&k, &p, &older, DUE - 1_200).await;
+    assert_eq!(k.order(&p).await.refunded_in_parts, Some(TOTAL - 1_200));
+    above_the_extras(&k, &p, 1_201).await;
+    ask_extras(1_200).await;
+    above_the_rest(&k, &p, 1).await;
     k.close().await;
 }

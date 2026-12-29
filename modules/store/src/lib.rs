@@ -525,6 +525,7 @@ impl Module for StoreModule {
             .sql(card_returns::CARD_RETURNS_TABLES_DDL)
             .sql(charge_returns::FAILED_RETURNS_DDL)
             .sql(card_shares::CARD_SHARES_FUNCTIONS_DDL)
+            .sql(partial_refunds::extras::REFUND_EXTRAS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_FUNCTIONS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)
             .sql(refunds::REFUND_FUNCTIONS_DDL)

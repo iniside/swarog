@@ -54,7 +54,7 @@ pub enum RefundRefusal {
     NoSuchLine,
     /// More pieces of a line than are left to refund.
     Quantity,
-    /// More than the named pieces cost.
+    /// More than the named pieces cost with their extras not yet given back.
     LinesAmount,
     /// More than is left of the delivery price.
     DeliveryAmount,

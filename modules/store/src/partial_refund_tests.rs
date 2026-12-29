@@ -38,6 +38,7 @@ pub(crate) fn ask(o: &Order, lines: &[(i32, i64)], lines_amount: i64, delivery_a
             .collect(),
         lines_amount,
         delivery_amount,
+        extras_amount: None,
     }
 }
 

@@ -57,6 +57,7 @@ impl Service {
             lines: named,
             lines_amount,
             delivery_amount,
+            extras_amount: None,
         };
         match self.request_partial_refund(&request).await {
             Ok(refund) => Ok(PartialRefundAnswer::Accepted {

@@ -2,6 +2,7 @@
 
 use super::delivery::vat_label;
 use super::order_cards::{wholly_by_card, OrderCard, RETURN_CARD};
+use super::refund_extras::REFUND_ORDER_AMOUNT;
 use super::refunds::ORDER_KIND;
 use super::*;
 use serde::Deserialize;
@@ -130,7 +131,20 @@ SELECT (SELECT count(DISTINCT order_id) FROM store.order_attention), \
        count(*) FILTER (WHERE state IN ('refunded', 'chargeback', 'cancelled')) \
   FROM store.orders";
 
-const ORDERS_SQL: &str = "\
+/// The extras of `store.orders o` as [`SoldExtra`]s, by line, price and key; `NULL` for an order without one.
+macro_rules! sold_extras_json {
+    () => {
+        "(SELECT json_agg(json_build_object('line', format('%s × %s', l.quantity, l.external_ref), 'quantity', l.quantity, \
+                                            'name', x.name_en, 'price', x.price, 'vat_rate_bp', x.vat_rate_bp, 'text', x.text) \
+                          ORDER BY x.idx, x.price, x.extra_key COLLATE \"C\") \
+            FROM store.order_line_extras x JOIN store.order_lines l ON l.order_id = x.order_id AND l.idx = x.idx \
+           WHERE x.order_id = o.id)"
+    };
+}
+pub(super) use sold_extras_json;
+
+const ORDERS_SQL: &str = concat!(
+    "\
 SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || o.payment_ref AS payment, \
        (SELECT format('handled %s by %s: %s', to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
                       s.operator, s.note) \
@@ -167,11 +181,10 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
        ARRAY(SELECT l.unit_price FROM store.order_line_list_prices p \
                JOIN store.order_lines l ON l.order_id = p.order_id AND l.idx = p.idx \
               WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_to, \
-       (SELECT json_agg(json_build_object('line', format('%s × %s', l.quantity, l.external_ref), 'quantity', l.quantity, \
-                                          'name', x.name_en, 'price', x.price, 'vat_rate_bp', x.vat_rate_bp, 'text', x.text) \
-                        ORDER BY x.idx, x.price, x.extra_key COLLATE \"C\") \
-          FROM store.order_line_extras x JOIN store.order_lines l ON l.order_id = x.order_id AND l.idx = x.idx \
-         WHERE x.order_id = o.id) AS extras, \
+",
+    sold_extras_json!(),
+    " AS extras, \
+       EXISTS (SELECT 1 FROM store.partial_refunds r WHERE r.order_id = o.id) AS refunded_in_part, \
        ARRAY(SELECT v.rate_bp FROM store.order_lines l \
                LEFT JOIN store.order_line_vat_rates v ON v.order_id = l.order_id AND v.idx = l.idx \
               WHERE l.order_id = o.id ORDER BY l.idx) AS line_rates, \
@@ -209,16 +222,17 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
    AND ($3::text IS NULL OR (o.created_at, o.id) < \
         (SELECT c.created_at, c.id FROM store.orders c WHERE c.id = $3)) \
    AND (NOT $5 OR (o.state = 'paid' AND sc.choice = 'wait')) \
- ORDER BY o.created_at DESC, o.id DESC LIMIT $4";
+ ORDER BY o.created_at DESC, o.id DESC LIMIT $4"
+);
 
 /// An extra of an order line, whose pieces and product `line` names.
 #[derive(Deserialize)]
-struct SoldExtra {
+pub(super) struct SoldExtra {
     line: String,
     quantity: i64,
     name: String,
     /// For one piece.
-    price: i64,
+    pub(super) price: i64,
     vat_rate_bp: i32,
     /// `Some("")` once the account that wrote it is deleted.
     text: Option<String>,
@@ -229,7 +243,7 @@ impl SoldExtra {
         self.price * self.quantity
     }
 
-    fn cell(&self, currency: &str) -> Cell {
+    pub(super) fn cell(&self, currency: &str) -> Cell {
         let text_of = match self.text.as_deref() {
             None => String::new(),
             Some("") => ", its text went with the account".to_string(),
@@ -282,6 +296,8 @@ struct OrderRow {
     set_to: Vec<i64>,
     /// By line, price and key.
     extras: Option<Json<Vec<SoldExtra>>>,
+    /// Some partial refund was asked for, whatever became of it.
+    refunded_in_part: bool,
     /// Of every line, in the same order: its VAT rate and its sum.
     line_rates: Vec<Option<i32>>,
     line_sums: Vec<i64>,
@@ -766,6 +782,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         set_from,
         set_to,
         extras,
+        refunded_in_part,
         line_rates,
         line_sums,
         delivery_rate,
@@ -876,6 +893,9 @@ fn order_item_row(r: OrderRow) -> QueueItem {
     }
     if reasons.iter().any(|r| r == "refund_failed") {
         actions.push(SETTLE_PROBLEMS.to_string());
+    }
+    if matches!(state.as_str(), "paid" | "fulfilled") && !refunded_in_part && extras.iter().any(|e| e.price > 0) {
+        actions.push(REFUND_ORDER_AMOUNT.to_string());
     }
     if card.as_ref().is_some_and(|c| c.waits_for_operator(&state)) {
         actions.push(RETURN_CARD.to_string());

@@ -85,6 +85,7 @@ async fn the_card_s_part_is_shown_with_the_order_and_in_the_refund_dialogs() {
         lines: Vec::new(),
         lines_amount: 2_000,
         delivery_amount: 0,
+        extras_amount: None,
     };
     k.svc().request_partial_refund(&first).await.unwrap();
     providers(&k).await;
@@ -129,6 +130,7 @@ async fn the_share_of_a_refund_that_failed_is_not_shown_as_on_its_way() {
         lines: Vec::new(),
         lines_amount: 4_000,
         delivery_amount: 0,
+        extras_amount: None,
     };
     let refund = k.svc().request_partial_refund(&whole).await.unwrap();
     providers(&k).await;

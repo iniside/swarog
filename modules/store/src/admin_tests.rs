@@ -162,6 +162,7 @@ async fn the_refund_buttons_refuse_an_order_refunded_in_part() {
         lines: Vec::new(),
         lines_amount: 1,
         delivery_amount: 0,
+        extras_amount: None,
     };
     w.svc.request_partial_refund(&part).await.unwrap();
     let err = a.invoke(call(REFUND, Some(&o.id), &[])).await.unwrap_err();

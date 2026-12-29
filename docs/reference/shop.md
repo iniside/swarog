@@ -1403,6 +1403,12 @@ The store's worker sends them (`modules/store/src/partial_refund_worker.rs`):
   refunded and a later whole refund count it, all by `store.refunded_in_parts` and `store.card_left`. `store.refund_on_card`
   splits the share: the lines first, then the delivery. Shares above what the card paid count once: a refund that failed and is found made
   later may meet a newer one that took its share, and `giftcards` refuses the second.
+- **For extras.** A caller can say with `extras_amount` what part of `lines_amount` is for extras: at most those of the order not yet given
+  back and, with named pieces, those of the pieces. The goods of named pieces take at most their price. A caller that does not say it, as every
+  call of `PartialRefunds`, gets the goods first and then the extras; what is above both is refused with named pieces, and without them is as for
+  an order without extras. The part is fixed with the request in `store.partial_refund_extras` (`modules/store/src/refund_extras.rs`), and a
+  repeated key compares what was said, or that nothing was. `store.left_of_lines` tells what is left, `store.extras_of_refund` how much of
+  a share on a gift card is for extras, the goods first. The event tells both in `extras_amount`, absent when there is none.
 - It never changes the order's state and emits no `store.order_refunded`. Each time it becomes `done` or `failed` the same
   transaction emits `store.partial_refund_settled` with `outcome` `made` or `failed`, so one made and failed later gives two
   events, in that order. The optional `card_share` tells what of the amounts goes to the gift card; of a `failed` one it stays there. A `parked` one gives none, also when a failed refund is taken back: a consumer then sees `failed` and,
@@ -1445,7 +1451,8 @@ providers make partial refunds ([store-stripe](store-stripe.md), Partial refunds
 **On the Orders page** (`modules/store/src/admin_refunds.rs`, role operator or admin) the panel "Partial refunds" lists them, parked ones
 first, and finds them by order id or number:
 
-- *Refund an amount…*, on the newest refund of an order with something left. It names no products. The key is the id of the open form, so
+- *Refund an amount…*, on the newest refund of an order with something left, and in the queue on a paid order with extras that has no
+  partial refund yet. For an order whose extras cost something the form lists them and asks for the part for extras. It names no products. The key is the id of the open form, so
   a form sent twice is one refund. A refusal ends the form, because its key stays refused; a new form has a new key. On an order with a
   gift card the form tells how much the provider gives back first and how much can go to the card.
 - *Look up at the provider*, on a parked refund. It sends nothing.

@@ -548,6 +548,7 @@ async fn an_order_short_of_stock_is_refunded_with_its_card() {
         lines: vec![RefundLine { idx: 0, quantity: 1 }],
         lines_amount: TOTAL,
         delivery_amount: 0,
+        extras_amount: None,
     };
     let user_id = chosen.who.user_id().unwrap();
     let answer = k

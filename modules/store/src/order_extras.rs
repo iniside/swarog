@@ -224,4 +224,4 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "order_extras_read_tests.rs"]
-mod read_tests;
+pub(crate) mod read_tests;

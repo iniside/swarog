@@ -48,6 +48,8 @@ mod price_lists;
 mod products;
 #[path = "admin_promo.rs"]
 mod promo;
+#[path = "admin_refund_extras.rs"]
+mod refund_extras;
 #[path = "admin_refunds.rs"]
 mod refunds;
 #[path = "admin_sets.rs"]
@@ -65,6 +67,7 @@ use payouts::{
 };
 use price_lists::{price_list_actions, ASSIGNED, CHANGE_LIST, GIVE_LIST, LISTS, PRICE_LISTS_PAGE};
 use promo::{promo_actions, EDIT_PROMO, NEW_PROMO, PROMO, PROMO_PAGE};
+use refund_extras::REFUND_ORDER_AMOUNT;
 use refunds::{refund_actions, LOOK_UP_REFUND, PARTIALS, REFUND_AMOUNT, SETTLE_PROBLEMS};
 use sets::{set_actions, CHANGE_SETTING, EDIT_SET, NEW_SET, SETS, SETS_PAGE, SET_SETTING};
 
@@ -871,7 +874,7 @@ impl Provider for StoreAdmin {
                 Ok(done(format!("Refund of {payment_ref} requested")))
             }
             REFUND_BY_REF => self.refund_by_ref(&req).await,
-            REFUND_AMOUNT => self.refund_amount(&req).await,
+            REFUND_AMOUNT | REFUND_ORDER_AMOUNT => self.refund_amount(&req).await,
             LOOK_UP_REFUND => self.look_up_refund(req.item.as_deref()).await,
             SETTLE_PROBLEMS => self.settle_problems(&req).await,
             RETURN_CARD => self.return_card(&req).await,
@@ -907,7 +910,9 @@ impl Provider for StoreAdmin {
             EDIT_SET => self.set_edit_form(req.item.as_deref()).await.map(Then::Form),
             CHANGE_SETTING => self.setting_change_form(req.item.as_deref()).await.map(Then::Form),
             CHANGE_METHOD_CHOICE => self.method_choice_form(req.item.as_deref()).await.map(Then::Form),
-            REFUND_AMOUNT => self.refund_amount_form(req.item.as_deref()).await.map(Then::Form),
+            by @ (REFUND_AMOUNT | REFUND_ORDER_AMOUNT) => {
+                self.refund_amount_form(by, req.item.as_deref()).await.map(Then::Form)
+            }
             SETTLE_PROBLEMS => self
                 .settle_problems_form(order_item(req.item.as_deref())?)
                 .await

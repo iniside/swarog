@@ -145,7 +145,7 @@ pub(crate) async fn whole(conn: &mut PgConnection, order: &str, reason: RefundRe
 
 /// A partial refund, told apart by `name` within its order.
 pub(crate) async fn part(conn: &mut PgConnection, order: &str, name: &str, outcome: PartialRefundOutcome, amount: i64) {
-    part_with_share(conn, order, name, outcome, amount, None).await;
+    part_with_extras(conn, order, name, outcome, [amount, 0], None).await;
 }
 
 /// The same with the share of its lines on a gift card.
@@ -157,6 +157,20 @@ pub(crate) async fn part_with_share(
     amount: i64,
     on_card: Option<i64>,
 ) {
+    let on_card = on_card.map(|amount| [amount, 0]);
+    part_with_extras(conn, order, name, outcome, [amount, 0], on_card).await;
+}
+
+/// The same, each amount with its part for extras.
+pub(crate) async fn part_with_extras(
+    conn: &mut PgConnection,
+    order: &str,
+    name: &str,
+    outcome: PartialRefundOutcome,
+    [amount, extras]: [i64; 2],
+    on_card: Option<[i64; 2]>,
+) {
+    let part = |extras: i64| (extras > 0).then_some(extras);
     let e = PartialRefundSettled {
         refund_id: format!("{order}/{name}"),
         key: name.into(),
@@ -167,10 +181,12 @@ pub(crate) async fn part_with_share(
         lines_amount: amount,
         delivery_amount: 0,
         lines: Vec::new(),
-        card_share: on_card.map(|lines_amount| CardShare {
+        card_share: on_card.map(|[lines_amount, extras]| CardShare {
             lines_amount,
             delivery_amount: 7,
+            extras_amount: part(extras),
         }),
+        extras_amount: part(extras),
     };
     on_partial_refund_settled(conn, &e).await.unwrap();
 }

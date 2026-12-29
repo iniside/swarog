@@ -577,6 +577,7 @@ async fn a_partial_refund_that_stands_or_money_returned_outside_refuses_the_choi
         lines: Vec::new(),
         lines_amount: 10,
         delivery_amount: 0,
+        extras_amount: None,
     };
     k.svc().request_partial_refund(&part).await.unwrap();
     for state in ["pending", "sent", "parked", "done"] {

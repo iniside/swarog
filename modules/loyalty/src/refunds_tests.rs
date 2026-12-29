@@ -5,7 +5,9 @@ use storeevents::{PartialRefundOutcome, RefundReason};
 use testdb::test_pool;
 
 use crate::earning::on_order_paid;
-use crate::test_support::{begin, line, order, part, part_with_share, pay, points, row, set, uuid, whole};
+use crate::test_support::{
+    begin, line, order, part, part_with_extras, part_with_share, pay, points, row, set, uuid, whole,
+};
 use PartialRefundOutcome::{Failed, Made};
 
 async fn year_points(conn: &mut PgConnection, user: &str) -> i64 {
@@ -97,6 +99,26 @@ async fn a_part_made_failed_and_made_again_follows_its_last_outcome() {
         .await
         .unwrap();
     assert_eq!(kinds, ["earned", "taken_back", "given_back", "taken_back"]);
+}
+
+#[tokio::test]
+async fn the_part_for_extras_takes_no_points_back() {
+    let Some(mut tx) = begin().await else { return };
+    set(&mut tx, |s| s.enabled = true).await;
+    let ann = uuid(&mut tx).await;
+    let (order, _) = pay(&mut tx, &ann, 100).await;
+    part_with_extras(&mut tx, &order, "wrap", Made, [900, 900], None).await;
+    assert_eq!(points(&mut tx, &order).await, [100]);
+    for _ in 0..2 {
+        part_with_extras(&mut tx, &order, "1", Made, [5_900, 900], Some([3_000, 200])).await;
+    }
+    assert_eq!(points(&mut tx, &order).await, [100, -50]);
+    part_with_extras(&mut tx, &order, "1", Failed, [5_900, 900], Some([3_000, 200])).await;
+    assert_eq!(
+        points(&mut tx, &order).await,
+        [100, -50, 22],
+        "28 zł of goods stay on the card"
+    );
 }
 
 #[tokio::test]

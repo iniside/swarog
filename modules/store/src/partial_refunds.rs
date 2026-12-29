@@ -1,4 +1,4 @@
-//! Partial refunds: asked for under a key and kept within what the order paid. `store.request_partial_refund`
+//! Partial refunds: asked for under a key and kept within what the order paid. `store.request_partial_refund_with_extras`
 //! decides under the order's lock; `store.queue_refund` (`refunds.rs`) refuses a whole refund beside one.
 //! `partial_refund_worker.rs` sends them and records the provider's word.
 
@@ -11,6 +11,9 @@ use storeapi::{RefundRefusal, MAX_CART_LINES, MAX_IDEMPOTENCY_KEY_BYTES};
 
 use crate::partial_refund_events::tell_settled_on;
 use crate::service::{internal, Service};
+
+#[path = "refund_extras.rs"]
+pub(crate) mod extras;
 
 /// `id` is the refund's id at the provider. `pending` was never sent, `sent` may have reached the provider,
 /// `parked` waits for an operator with its outcome unknown. Only `failed` gives its money and pieces back, but for what
@@ -65,8 +68,10 @@ pub(crate) const DUE_INDEX_DDL: &str =
                                         WHERE state IN ('pending', 'sent')";
 
 pub(crate) const PARTIAL_REFUND_FUNCTIONS_DDL: &str = r#"
-CREATE OR REPLACE FUNCTION store.request_partial_refund(
+-- p_extras_amount is the part of p_lines_amount for extras, or NULL from a caller that does not say it.
+CREATE OR REPLACE FUNCTION store.request_partial_refund_with_extras(
 	p_order text, p_key text, p_idx integer[], p_quantity bigint[], p_lines_amount bigint, p_delivery_amount bigint,
+	p_extras_amount bigint,
 	OUT outcome text, OUT refund_id text, OUT refund_state text
 )
 LANGUAGE plpgsql VOLATILE AS $fn$
@@ -76,6 +81,9 @@ DECLARE
 	v_no    store.partial_refund_refusals%ROWTYPE;
 	v_spent numeric;
 	v_delivery_spent numeric;
+	v_goods  numeric;
+	v_extras_left numeric;
+	v_extras bigint;
 BEGIN
 	-- The checks are statements of their own after the lock: one statement would check on a snapshot older than it.
 	SELECT o.* INTO v_order FROM store.orders o WHERE o.id = p_order FOR NO KEY UPDATE;
@@ -90,6 +98,8 @@ BEGIN
 	IF FOUND THEN
 		IF v_old.order_id = p_order AND v_old.lines_amount = p_lines_amount
 		   AND v_old.delivery_amount = p_delivery_amount
+		   AND (SELECT x.extras_amount FROM store.partial_refund_extras x WHERE x.refund_id = v_old.id AND x.said)
+		       IS NOT DISTINCT FROM p_extras_amount
 		   AND ARRAY(SELECT l.idx FROM store.partial_refund_lines l WHERE l.refund_id = v_old.id ORDER BY l.idx) = p_idx
 		   AND ARRAY(SELECT l.quantity FROM store.partial_refund_lines l WHERE l.refund_id = v_old.id ORDER BY l.idx) = p_quantity
 		THEN
@@ -106,6 +116,8 @@ BEGIN
 	IF FOUND THEN
 		outcome := CASE WHEN v_no.order_id = p_order AND v_no.idx = p_idx AND v_no.quantity = p_quantity
 		                 AND v_no.lines_amount = p_lines_amount AND v_no.delivery_amount = p_delivery_amount
+		                 AND (SELECT x.extras_amount FROM store.partial_refund_refusal_extras x WHERE x.request_key = p_key)
+		                     IS NOT DISTINCT FROM p_extras_amount
 		                THEN v_no.reason ELSE 'key_used' END;
 		RETURN;
 	END IF;
@@ -143,9 +155,20 @@ BEGIN
 			outcome := 'quantity';
 			EXIT checks;
 		END IF;
-		IF cardinality(p_idx) > 0 AND p_lines_amount > (
-		       SELECT sum(l.unit_price * u.qty) FROM unnest(p_idx, p_quantity) AS u(i, qty)
-		         JOIN store.order_lines l ON l.order_id = p_order AND l.idx = u.i) THEN
+
+		SELECT f.goods_left, f.extras_left INTO v_goods, v_extras_left FROM store.left_of_lines(p_order) f;
+		IF cardinality(p_idx) > 0 THEN
+			SELECT sum(l.unit_price * u.qty), LEAST(v_extras_left, sum(u.qty * COALESCE((
+			       SELECT sum(x.price) FROM store.order_line_extras x WHERE x.order_id = p_order AND x.idx = u.i), 0)))
+			  INTO v_goods, v_extras_left
+			  FROM unnest(p_idx, p_quantity) AS u(i, qty) JOIN store.order_lines l ON l.order_id = p_order AND l.idx = u.i;
+		END IF;
+		IF p_extras_amount > v_extras_left THEN
+			outcome := 'extras_amount';
+			EXIT checks;
+		END IF;
+		v_extras := COALESCE(p_extras_amount, LEAST(GREATEST(p_lines_amount - v_goods, 0), v_extras_left));
+		IF cardinality(p_idx) > 0 AND p_lines_amount - v_extras > v_goods THEN
 			outcome := 'lines_amount';
 			EXIT checks;
 		END IF;
@@ -166,8 +189,12 @@ BEGIN
 		VALUES (p_key, p_order, v_order.paid_provider, v_order.payment_ref, p_lines_amount, p_delivery_amount, v_order.currency)
 		RETURNING r.id, r.state INTO refund_id, refund_state;
 		INSERT INTO store.partial_refund_lines (refund_id, idx, quantity)
-		SELECT request_partial_refund.refund_id, u.i, u.qty FROM unnest(p_idx, p_quantity) AS u(i, qty);
-		PERFORM store.plan_card_share(request_partial_refund.refund_id);
+		SELECT request_partial_refund_with_extras.refund_id, u.i, u.qty FROM unnest(p_idx, p_quantity) AS u(i, qty);
+		IF v_extras > 0 OR p_extras_amount IS NOT NULL THEN
+			INSERT INTO store.partial_refund_extras (refund_id, extras_amount, said)
+			VALUES (request_partial_refund_with_extras.refund_id, v_extras, p_extras_amount IS NOT NULL);
+		END IF;
+		PERFORM store.plan_card_share(request_partial_refund_with_extras.refund_id);
 		outcome := 'asked';
 		RETURN;
 	END checks;
@@ -175,12 +202,24 @@ BEGIN
 	-- An earlier attempt of this request may still be on its way: the key keeps it refused when the limits free up.
 	INSERT INTO store.partial_refund_refusals (request_key, order_id, idx, quantity, lines_amount, delivery_amount, reason)
 	VALUES (p_key, p_order, p_idx, p_quantity, p_lines_amount, p_delivery_amount, outcome);
+	IF p_extras_amount IS NOT NULL THEN
+		INSERT INTO store.partial_refund_refusal_extras (request_key, extras_amount) VALUES (p_key, p_extras_amount);
+	END IF;
 END
+$fn$;
+
+CREATE OR REPLACE FUNCTION store.request_partial_refund(
+	p_order text, p_key text, p_idx integer[], p_quantity bigint[], p_lines_amount bigint, p_delivery_amount bigint,
+	OUT outcome text, OUT refund_id text, OUT refund_state text
+)
+LANGUAGE sql VOLATILE AS $fn$
+	SELECT r.outcome, r.refund_id, r.refund_state
+	  FROM store.request_partial_refund_with_extras(p_order, p_key, p_idx, p_quantity, p_lines_amount, p_delivery_amount, NULL) r
 $fn$;
 "#;
 
-const REQUEST_SQL: &str =
-    "SELECT outcome, refund_id, refund_state FROM store.request_partial_refund($1, $2, $3, $4, $5, $6)";
+const REQUEST_SQL: &str = "\
+SELECT outcome, refund_id, refund_state FROM store.request_partial_refund_with_extras($1, $2, $3, $4, $5, $6, $7)";
 
 const STOP_FOR_CHARGEBACK_SQL: &str = "\
 UPDATE store.partial_refunds SET state = 'failed', generation = generation + 1, updated_at = now(), \
@@ -195,7 +234,7 @@ pub(crate) struct RefundLine {
 }
 
 /// Amounts are minor units of the order's currency. With no `lines`, `lines_amount` is bound only by what is
-/// left of the payment.
+/// left of the payment. `extras_amount` is the part of `lines_amount` for extras; without it the goods come first.
 #[derive(Clone, Debug)]
 pub(crate) struct PartialRefundRequest {
     pub(crate) order_id: String,
@@ -203,6 +242,7 @@ pub(crate) struct PartialRefundRequest {
     pub(crate) lines: Vec<RefundLine>,
     pub(crate) lines_amount: i64,
     pub(crate) delivery_amount: i64,
+    pub(crate) extras_amount: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,7 +271,7 @@ pub(crate) fn parse_state(s: &str) -> Result<PartialRefundState, Error> {
     })
 }
 
-/// The refusal behind an outcome of `store.request_partial_refund`, and its words.
+/// The refusal behind an outcome of `store.request_partial_refund_with_extras`, and its words.
 pub(crate) fn parse_refusal(outcome: &str) -> Result<(RefundRefusal, &'static str), Error> {
     Ok(match outcome {
         "key_used" => (RefundRefusal::KeyUsed, "the refund key was used for another request"),
@@ -249,6 +289,10 @@ pub(crate) fn parse_refusal(outcome: &str) -> Result<(RefundRefusal, &'static st
         "lines_amount" => (
             RefundRefusal::LinesAmount,
             "the amount is above the price of the refunded pieces",
+        ),
+        "extras_amount" => (
+            RefundRefusal::LinesAmount,
+            "the amount for extras is above what is left of them",
         ),
         "delivery_amount" => (
             RefundRefusal::DeliveryAmount,
@@ -310,6 +354,9 @@ fn check_request(r: &PartialRefundRequest) -> Result<(), NotAsked> {
     if r.lines_amount < 0 || r.delivery_amount < 0 || (r.lines_amount == 0 && r.delivery_amount == 0) {
         return malformed("a refund needs an amount above zero".into());
     }
+    if r.extras_amount.is_some_and(|e| e < 0 || e > r.lines_amount) {
+        return malformed("the amount for extras is a part of the amount for the lines".into());
+    }
     Ok(())
 }
 
@@ -329,6 +376,7 @@ pub(crate) async fn request_partial_refund_on(
         .bind(lines.iter().map(|l| l.quantity).collect::<Vec<_>>())
         .bind(request.lines_amount)
         .bind(request.delivery_amount)
+        .bind(request.extras_amount)
         .fetch_one(conn)
         .await
         .map_err(|e| NotAsked::Unclear(internal(e)))?;
