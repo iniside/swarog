@@ -15,6 +15,7 @@ use crate::catalog::{decode_cursor, is_uuid_text, resolve_limit};
 use crate::order_cards::BY_CARD;
 use crate::order_choices::{mismatched, parse_decision};
 use crate::order_company::CompanyColumns;
+use crate::order_extras::{line_extras_json, LineExtraRow};
 use crate::recurring_charges::CHARGED;
 use crate::service::{caller, internal, Service};
 use crate::vat::{breakdown, net_of, net_of_delivery, Taxed};
@@ -112,14 +113,17 @@ const ATTENTION_SQL: &str = concat!(
     " FROM store.order_attention WHERE order_id = ANY ($1)"
 );
 
-const LINES_SQL: &str = "\
-SELECT l.order_id, l.idx, l.product_id, l.kind, l.external_ref, l.title, l.quantity, l.unit_price, p.list_price, \
-       s.set_id, s.list_price AS price_before_set, v.rate_bp AS vat_rate_bp \
+const LINES_SQL: &str = concat!(
+    "SELECT l.order_id, l.idx, l.product_id, l.kind, l.external_ref, l.title, l.quantity, l.unit_price, p.list_price, \
+       s.set_id, s.list_price AS price_before_set, v.rate_bp AS vat_rate_bp, ",
+    line_extras_json!(),
+    " AS extras \
   FROM store.order_lines l \
   LEFT JOIN store.order_line_list_prices p ON p.order_id = l.order_id AND p.idx = l.idx \
   LEFT JOIN store.order_line_sets s ON s.order_id = l.order_id AND s.idx = l.idx \
   LEFT JOIN store.order_line_vat_rates v ON v.order_id = l.order_id AND v.idx = l.idx \
- WHERE l.order_id = ANY ($1) ORDER BY l.order_id, l.idx";
+ WHERE l.order_id = ANY ($1) ORDER BY l.order_id, l.idx"
+);
 
 #[derive(sqlx::FromRow)]
 struct OrderRow {
@@ -184,6 +188,20 @@ struct LineRow {
     set_id: Option<String>,
     price_before_set: Option<i64>,
     vat_rate_bp: Option<i32>,
+    extras: Option<Json<Vec<LineExtraRow>>>,
+}
+
+impl LineRow {
+    fn take_extras(&mut self) -> Vec<LineExtraRow> {
+        self.extras.take().map(|extras| extras.0).unwrap_or_default()
+    }
+}
+
+/// What the extras of an order come to.
+#[derive(Default)]
+struct ExtrasOf {
+    total: Option<i64>,
+    taxed: Vec<Taxed>,
 }
 
 fn parse_state(s: &str) -> Result<OrderState, Error> {
@@ -231,7 +249,8 @@ pub(crate) async fn event_lines_on(
     Ok(line_rows_on(conn, &[order_id])
         .await?
         .into_iter()
-        .map(|l| storeevents::Line {
+        .map(|mut l| storeevents::Line {
+            extras: l.take_extras().into_iter().map(LineExtraRow::of_event).collect(),
             index: l.idx as u32,
             product_id: l.product_id,
             kind: l.kind,
@@ -239,7 +258,6 @@ pub(crate) async fn event_lines_on(
             external_ref: l.external_ref,
             quantity: l.quantity,
             unit_price: l.unit_price,
-            extras: Vec::new(),
         })
         .collect())
 }
@@ -253,7 +271,15 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
         .map_err(internal)?;
     let mut lines: HashMap<String, Vec<OrderLine>> = HashMap::new();
     let mut taxed: HashMap<String, Vec<Taxed>> = HashMap::new();
-    for l in line_rows_on(conn, order_ids).await? {
+    let mut beside: HashMap<String, ExtrasOf> = HashMap::new();
+    for mut l in line_rows_on(conn, order_ids).await? {
+        let extras = l.take_extras();
+        if !extras.is_empty() {
+            let of_order = beside.entry(l.order_id.clone()).or_default();
+            let sum: i64 = extras.iter().map(|e| e.price * l.quantity).sum();
+            *of_order.total.get_or_insert(0) += sum;
+            of_order.taxed.extend(extras.iter().filter_map(|e| e.taxed(l.quantity)));
+        }
         let of_order = taxed.entry(l.order_id.clone()).or_default();
         of_order.push((l.vat_rate_bp, l.unit_price * l.quantity));
         lines.entry(l.order_id).or_default().push(OrderLine {
@@ -269,7 +295,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             price_before_set: l.price_before_set,
             net_price: None,
             net_total: None,
-            extras: Vec::new(),
+            extras: extras.into_iter().map(LineExtraRow::of_order).collect(),
         });
     }
     let flags: Vec<(String, String, String)> = sqlx::query_as(ATTENTION_SQL)
@@ -288,6 +314,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
     for row in rows {
         let mut lines = lines.remove(&row.id).unwrap_or_default();
         let taxed = taxed.remove(&row.id).unwrap_or_default();
+        let extras = beside.remove(&row.id).unwrap_or_default();
         let taxed_delivery = row.delivery_price.map(|price| (row.delivery_vat_rate_bp, price));
         let company = row.company.company();
         if company.is_some() {
@@ -297,7 +324,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             }
         }
         let delivery_net = taxed_delivery.filter(|_| company.is_some()).and_then(net_of_delivery);
-        let vat = breakdown(taxed, taxed_delivery);
+        let vat = breakdown(taxed.into_iter().chain(extras.taxed), taxed_delivery);
         let mut attention = attention.remove(&row.id).unwrap_or_default();
         attention.sort_by_key(|a| a.reason);
         let delivery = row
@@ -355,7 +382,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             currency: row.currency,
             total: row.total,
             lines_total: Some(lines.iter().map(|l| l.unit_price * l.quantity).sum()),
-            extras_total: None,
+            extras_total: extras.total,
             lines,
             delivery,
             number: row.number,

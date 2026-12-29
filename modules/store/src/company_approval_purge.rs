@@ -1,4 +1,5 @@
-//! What people wrote about requests for approval goes: with their account, and some time after a request ended.
+//! What people wrote about requests for approval goes: with their account, and some time after a request ended. The texts of
+//! the extras in their orders go with the account too.
 
 use sqlx::PgConnection;
 
@@ -14,9 +15,9 @@ const KEEP_TEXTS: std::time::Duration = std::time::Duration::from_secs(90 * 24 *
 /// The requests one fire empties; a larger backlog drains over several fires.
 pub(crate) const REQUESTS_PER_FIRE: i64 = 256;
 
-/// Withdraws the open requests of the account, empties what it wrote and leaves a mark that stops a late write.
+/// Withdraws the open requests of the account, empties what it wrote, in its orders too, and leaves a mark that stops a late write.
 pub(crate) async fn purge_user(conn: &mut PgConnection, user_id: &str) -> Result<(), bus::Error> {
-    sqlx::query("SELECT store.purge_approvals_of($1)")
+    sqlx::query("SELECT store.purge_texts_of($1)")
         .bind(user_id)
         .execute(conn)
         .await

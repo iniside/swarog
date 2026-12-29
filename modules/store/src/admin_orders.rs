@@ -3,6 +3,9 @@
 use super::delivery::vat_label;
 use super::refunds::ORDER_KIND;
 use super::*;
+use serde::Deserialize;
+use sqlx::types::Json;
+
 use crate::vat::{breakdown, Taxed};
 
 /// The payment a refund of an order takes: the order's own payment while it is paid, else
@@ -156,6 +159,11 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
        ARRAY(SELECT l.unit_price FROM store.order_line_list_prices p \
                JOIN store.order_lines l ON l.order_id = p.order_id AND l.idx = p.idx \
               WHERE p.order_id = o.id AND p.list_price <> l.unit_price ORDER BY p.idx) AS cut_to, \
+       (SELECT json_agg(json_build_object('line', format('%s × %s', l.quantity, l.external_ref), 'quantity', l.quantity, \
+                                          'name', x.name_en, 'price', x.price, 'vat_rate_bp', x.vat_rate_bp, 'text', x.text) \
+                        ORDER BY x.idx, x.price, x.extra_key COLLATE \"C\") \
+          FROM store.order_line_extras x JOIN store.order_lines l ON l.order_id = x.order_id AND l.idx = x.idx \
+         WHERE x.order_id = o.id) AS extras, \
        ARRAY(SELECT v.rate_bp FROM store.order_lines l \
                LEFT JOIN store.order_line_vat_rates v ON v.order_id = l.order_id AND v.idx = l.idx \
               WHERE l.order_id = o.id ORDER BY l.idx) AS line_rates, \
@@ -185,6 +193,38 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
         (SELECT c.created_at, c.id FROM store.orders c WHERE c.id = $3)) \
    AND (NOT $5 OR (o.state = 'paid' AND sc.choice = 'wait')) \
  ORDER BY o.created_at DESC, o.id DESC LIMIT $4";
+
+/// An extra of an order line, whose pieces and product `line` names.
+#[derive(Deserialize)]
+struct SoldExtra {
+    line: String,
+    quantity: i64,
+    name: String,
+    /// For one piece.
+    price: i64,
+    vat_rate_bp: i32,
+    /// `Some("")` once the account that wrote it is deleted.
+    text: Option<String>,
+}
+
+impl SoldExtra {
+    fn total(&self) -> i64 {
+        self.price * self.quantity
+    }
+
+    fn cell(&self, currency: &str) -> Cell {
+        let text_of = match self.text.as_deref() {
+            None => String::new(),
+            Some("") => ", its text went with the account".to_string(),
+            Some(written) => format!(", text: {written}"),
+        };
+        let Self { line, name, .. } = self;
+        text(
+            CellKind::Text,
+            format!("{line}: {name} {}{text_of}", money(self.total(), currency)),
+        )
+    }
+}
 
 #[derive(sqlx::FromRow)]
 struct OrderRow {
@@ -223,6 +263,8 @@ struct OrderRow {
     set_lines: Vec<String>,
     set_from: Vec<i64>,
     set_to: Vec<i64>,
+    /// By line, price and key.
+    extras: Option<Json<Vec<SoldExtra>>>,
     /// Of every line, in the same order: its VAT rate and its sum.
     line_rates: Vec<Option<i32>>,
     line_sums: Vec<i64>,
@@ -700,6 +742,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         set_lines,
         set_from,
         set_to,
+        extras,
         line_rates,
         line_sums,
         delivery_rate,
@@ -745,10 +788,21 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         total_cell.more.extend(lowered(set_lines, set_from, set_to));
         total_cell.more.extend(lowered(cut_lines, cut_from, cut_to));
     }
+    let extras = extras.map(|extras| extras.0).unwrap_or_default();
+    if !extras.is_empty() {
+        let sum: i64 = extras.iter().map(SoldExtra::total).sum();
+        total_cell
+            .more
+            .push(text(CellKind::Mono, format!("extras {}", money(sum, &currency))));
+        total_cell.more.extend(extras.iter().map(|e| e.cell(&currency)));
+    }
     total_cell
         .more
         .extend(recurring_percent.map(|percent| text(CellKind::Text, format!("subscription -{percent}%"))));
-    let taxed = line_rates.into_iter().zip(line_sums);
+    // A free extra has no part in the VAT, as in the order's answer.
+    let taxed_extras = extras.iter().filter(|e| e.price > 0);
+    let taxed_extras = taxed_extras.map(|e| (Some(e.vat_rate_bp), e.total()));
+    let taxed = line_rates.into_iter().zip(line_sums).chain(taxed_extras);
     let taxed_delivery: Option<Taxed> = delivery_price.map(|price| (delivery_rate, price));
     if let Some(vat) = breakdown(taxed, taxed_delivery) {
         let mono = |value: String| text(CellKind::Mono, value);

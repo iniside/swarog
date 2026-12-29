@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use opsapi::Error;
 use serde::Deserialize;
 use sqlx::PgConnection;
-use storeapi::{CartLine, Order, EXTRA_TEXT_MISSING};
+use storeapi::{CartLine, LocalText, Order, OrderLineExtra, EXTRA_TEXT_MISSING};
 
 use crate::cart_products::OrderableCart;
 use crate::cart_rule::PaidPieces;
 use crate::extra_offers::extras_for::{judge, written, ExtraOffer};
 use crate::orders::folded;
 use crate::service::internal;
+use crate::vat::Taxed;
 
 /// Written with the order; a later change of an offer changes no order. `price` is for one piece of the line. `text` is
 /// `NULL` for an extra without one and `''` once the account that wrote it is deleted. `extra_key` has no foreign key to
@@ -32,6 +33,72 @@ CREATE TABLE IF NOT EXISTS store.order_line_extras (
 	CONSTRAINT order_line_extras_line_fkey FOREIGN KEY (order_id, idx) REFERENCES store.order_lines (order_id, idx)
 );
 "#;
+
+pub(crate) const ORDER_EXTRAS_FUNCTIONS_DDL: &str = r#"
+-- The account is gone: store.purge_approvals_of leaves its mark, and the texts of the extras in its orders are emptied. That
+-- function takes the lock of the account first, so a checkout with a text has committed it or is refused.
+CREATE OR REPLACE FUNCTION store.purge_texts_of(p_user text) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $fn$
+BEGIN
+	PERFORM store.purge_approvals_of(p_user);
+	UPDATE store.order_line_extras x SET text = '' FROM store.orders o
+	 WHERE o.user_id = p_user AND x.order_id = o.id AND x.text <> '';
+END
+$fn$;
+"#;
+
+/// The extras of `store.order_lines l` as [`LineExtraRow`]s, by price and key; `NULL` for a line without one.
+macro_rules! line_extras_json {
+    () => {
+        "(SELECT json_agg(json_build_object('key', x.extra_key, 'names', json_build_object('pl', x.name_pl, 'en', x.name_en), \
+                                            'price', x.price, 'vat_rate_bp', x.vat_rate_bp, 'erp_ref', x.erp_ref, \
+                                            'no_return', x.no_return, 'text', x.text) \
+                          ORDER BY x.price, x.extra_key COLLATE \"C\") \
+            FROM store.order_line_extras x WHERE x.order_id = l.order_id AND x.idx = l.idx)"
+    };
+}
+pub(crate) use line_extras_json;
+
+/// An extra as the order keeps it with a line.
+#[derive(Deserialize)]
+pub(crate) struct LineExtraRow {
+    key: String,
+    pub(crate) names: LocalText,
+    /// For one piece.
+    pub(crate) price: i64,
+    vat_rate_bp: i32,
+    erp_ref: Option<String>,
+    no_return: bool,
+    /// `Some("")` once the account that wrote it is deleted.
+    pub(crate) text: Option<String>,
+}
+
+impl LineExtraRow {
+    /// For the VAT of a document with `quantity` pieces of the line. A free extra has no part in it.
+    pub(crate) fn taxed(&self, quantity: i64) -> Option<Taxed> {
+        (self.price > 0).then_some((Some(self.vat_rate_bp), self.price * quantity))
+    }
+
+    pub(crate) fn of_order(self) -> OrderLineExtra {
+        OrderLineExtra {
+            key: self.key,
+            names: self.names,
+            unit_price: self.price,
+            text: self.text.filter(|text| !text.is_empty()),
+            no_return: self.no_return,
+        }
+    }
+
+    /// A removed text is still told as written, so nobody makes the piece without it.
+    pub(crate) fn of_event(self) -> storeevents::LineExtra {
+        storeevents::LineExtra {
+            key: self.key,
+            unit_price: self.price,
+            erp_ref: self.erp_ref,
+            has_text: self.text.is_some(),
+        }
+    }
+}
 
 const STORE_SQL: &str = "\
 INSERT INTO store.order_line_extras \
@@ -127,20 +194,25 @@ pub(crate) struct KeptExtra {
     text: Option<String>,
 }
 
-/// Whether the order has the asked lines. Neighbouring lines of one product with the same extras and texts are one.
+/// Whether the order has the asked lines. Neighbouring lines of one product with the same extras and texts are one. Once
+/// the texts are removed with their account, any text is that of the order.
 pub(crate) fn same_lines(order: &Order, kept: &[KeptExtra], asked: &[CartLine]) -> bool {
+    let removed = kept.iter().any(|e| e.text.as_deref() == Some(""));
+    let compared = |text: Option<String>| text.map(|text| if removed { String::new() } else { text });
     let sorted = |mut extras: Vec<_>| {
         extras.sort_unstable();
         extras
     };
     let made = order.lines.iter().map(|l| {
         let of_line = kept.iter().filter(|e| e.idx == l.index);
-        let extras = of_line.map(|e| (e.key.as_str(), e.text.clone())).collect();
+        let extras = of_line.map(|e| (e.key.as_str(), compared(e.text.clone()))).collect();
         ((l.product_id.as_str(), sorted(extras)), l.quantity)
     });
     let asked = asked.iter().map(|l| {
         let extras = l.extras.iter();
-        let extras = extras.map(|e| (e.key.as_str(), written(e.text.as_deref()))).collect();
+        let extras = extras
+            .map(|e| (e.key.as_str(), compared(written(e.text.as_deref()))))
+            .collect();
         ((l.product_id.as_str(), sorted(extras)), l.quantity)
     });
     folded(made) == folded(asked)
@@ -148,4 +220,8 @@ pub(crate) fn same_lines(order: &Order, kept: &[KeptExtra], asked: &[CartLine]) 
 
 #[cfg(test)]
 #[path = "order_extras_tests.rs"]
-mod tests;
+pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "order_extras_read_tests.rs"]
+mod read_tests;

@@ -551,6 +551,7 @@ impl Module for StoreModule {
             .sql(order_choices::ORDER_CHOICES_FUNCTIONS_DDL)
             .sql(company_approval_tables::APPROVAL_TABLES_DDL)
             .sql(company_approval_tables::APPROVAL_FUNCTIONS_DDL)
+            .sql(order_extras::ORDER_EXTRAS_FUNCTIONS_DDL)
             .sql(recurring::RECURRING_TABLES_DDL)
             .sql(recurring::RECURRING_FUNCTIONS_DDL)
             .sql(recurring_charges::RECURRING_CHARGES_DDL)

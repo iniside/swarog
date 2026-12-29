@@ -344,7 +344,7 @@ the buyer sends, follows and orders requests, and managers decide on the page of
 - **Who reads.** Managers and accountants read all requests of the company with `decision.decided_by`; everybody else gets `company_approvals_not_allowed` (403),
   whether the company exists or not.
 - **What goes** (`modules/store/src/company_approval_purge.rs`). `user.deleted` (`store.user-deleted.v1`) withdraws the open requests of the account, empties the notes and
-  comments it wrote and leaves its id in `store.purged_users`, after which it sends and decides nothing. The `store-reservations` fire empties the notes and
+  comments it wrote, empties the texts of the extras in its orders and leaves its id in `store.purged_users`, after which it sends and decides nothing. The `store-reservations` fire empties the notes and
   comments of requests that ended 90 days ago, 256 requests at a time. An emptied text is stored as `''` and read as none; a repeated key with an emptied note
   still answers its request.
 - **Event.** `store.company_approval_changed` with the ids, the revision and the state, in the transaction that stores a first or a new revision. A repeated key
@@ -710,8 +710,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 
 An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. It belongs to a line of the cart and is no
 product. An operator keeps the extras on Shop → Extras (role operator or admin; `modules/store/src/admin_extras.rs`), in the table
-`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): the order's answer, refunds,
-mails, the event for the ERP order and the shop page do not count extras. The page says so.
+`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): refunds, returns, mails and
+the shop page do not count extras. The page says so.
 
 | Setting | Rule |
 |---|---|
@@ -818,6 +818,11 @@ mails, the event for the ERP order and the shop page do not count extras. The pa
   - A repeat is the same request only with the same extras and texts, in any order within a line. The offers are looked at after the search for
     the earlier order, so an extra switched off or priced anew since does not refuse a repeat.
   - A checkout with a text first takes the lock of the purge of deleted accounts, before the products, and is a 403 for a deleted account.
+  - The order answers the `extras` of each line by price and then by key (`key`, `names`, `unit_price`, `text`, `no_return`) and their sum in
+    `extras_total`, 0 when all were free and absent for an order without extras. `lines_total` stays the goods; `vat` counts each extra at its own rate.
+  - The operator's Orders page writes the sum of the extras under the total, and under it each extra with its pieces, its price for them and its text.
+  - `user.deleted` empties the texts (`store.purge_texts_of`): stored as `''`, answered as none. The event of an order paid later still says
+    `has_text`, so the ERP order waits instead of leaving without the text. A repeated key then takes any text for that of the order.
 - `GET /store/payment-providers` (`store.listPaymentProviders`, no user) answers the names `begin_payment` takes now, such as
   `[{"provider": "stripe"}]`. A provider without its secrets is left out and no reason is given. It needs no user because the
   customer chooses how to pay before "Order and pay" makes a guest. With several store replicas it speaks for the one that answers (SWG-528).

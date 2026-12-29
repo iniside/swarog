@@ -7,10 +7,15 @@ use testdb::test_pool;
 use super::*;
 use crate::admin::tests::{admin, mismatch, pending_order, query, table};
 use crate::checkout_code_tests::cart;
+use crate::company_approval_purge::purge_user;
+use crate::extra_offers::tests::put;
+use crate::extra_offers::ExtraSettings;
 use crate::order_cards::tests::put_card;
 use crate::order_company::tests::{bistro, keep};
+use crate::order_extras::tests::no_text;
 use crate::order_tests::{cleanup, fed_product, level, line, order, paid_order, payment, user, wired, Wired};
 use crate::payment_methods::tests::Kit as Payments;
+use crate::quote::extras_tests::{extra, on, with};
 use crate::recurring::tests::{opened, wanted};
 use crate::recurring_charges::tests::World;
 use crate::tests::{unique, DB_LOCK};
@@ -164,6 +169,47 @@ async fn an_order_shows_the_company_it_is_for_and_its_vat() {
     let cells = listed(&a, &unrated.id, "pending", false).await.expect("listed").cells;
     assert_eq!(shown(&cells[1]), [unrated.user_id.as_str()], "a private order");
     assert_eq!(shown(&cells[5]), total[..2], "the courier had no rate");
+    k.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_shows_its_extras_with_their_texts_and_counts_them() {
+    let Some(k) = Kit::new().await else { return };
+    k.courier_rate(1, Some(2_300)).await;
+    let (svc, a) = (k.s.svc(), admin(k.s.svc(), &k.pool, None));
+    let knife = k.product("knife", 4_000, Some(2_300)).await;
+    let wrap = ExtraSettings {
+        name_en: "Gift wrap".into(),
+        ..no_text(900)
+    };
+    put(svc, "engraving", None, &on(4_900)).await;
+    put(svc, "wrap", None, &wrap).await;
+    let lines = [with(&knife, 2, &[extra("engraving", Some("Ala")), extra("wrap", None)])];
+    let request = k.shown(&lines).await;
+    let made = k.buy(&user(), &request).await.unwrap();
+
+    // 98.00, the goods and the courier's 19.00 at 23 %, 18.00 at 8 %.
+    let mut total = [
+        "215.00 XTS",
+        "lines 80.00 XTS",
+        "extras 116.00 XTS",
+        "2 × knife: Gift wrap 18.00 XTS",
+        "2 × knife: Engraving 98.00 XTS, text: Ala",
+        "net 176.83 XTS",
+        "VAT 23.00 %: 36.84 XTS",
+        "VAT 8.00 %: 1.33 XTS",
+    ];
+    let cells = listed(&a, &made.id, "pending", false).await.expect("listed").cells;
+    assert_eq!(shown(&cells[5]), total);
+    let vat = made.vat.expect("every rate is known");
+    assert_eq!((vat.net, vat.vat), (17_683, 3_684 + 133));
+
+    purge_user(&mut k.pool.acquire().await.unwrap(), &made.user_id)
+        .await
+        .unwrap();
+    total[4] = "2 × knife: Engraving 98.00 XTS, its text went with the account";
+    let cells = listed(&a, &made.id, "pending", false).await.expect("listed").cells;
+    assert_eq!(shown(&cells[5]), total);
     k.close().await;
 }
 

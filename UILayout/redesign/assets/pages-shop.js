@@ -120,7 +120,7 @@ render: () => {
         cols: [{ label: "Order" }, { label: "User" }, { label: "State" }, { label: "Needs attention" }, { label: "Total", num: true }, { label: "Payment" }, { label: "Created" }, { label: "" }],
         rows: list.map(o => [mono(o.id), UI.userCell(o.user), badge(o.state, orderTone[o.state]),
           o.attention.map(a => badge(reasonLabel[a.reason], reasonTone[a.reason]) + sub("since " + a.since)).join("") + (o.choice ? badge(choiceLabel(o), "info") + sub("chosen " + o.chosenAt) : "") || dash,
-          `<span class="mono">${m(o.total, o.currency)}</span>`, o.ref ? `<span class="tag">${o.provider}:${o.ref}</span>` + (o.method ? sub("paid by " + o.method) : "") : (S.mismatches.find(x => x.order === o.id) && !after ? none("unpaid; mismatch payment below") : none("no payment")),
+          `<span class="mono">${m(o.total, o.currency)}</span>` + (o.sums || []).map(t => sub(esc(t))).join(""), o.ref ? `<span class="tag">${o.provider}:${o.ref}</span>` + (o.method ? sub("paid by " + o.method) : "") : (S.mismatches.find(x => x.order === o.id) && !after ? none("unpaid; mismatch payment below") : none("no payment")),
           dim(o.at), ordActions(o)]),
         total: `${list.length} orders`, page: "1 / 1" }) : UI.stateBlock("empty", { title: "Nothing in this state", detail: "No order needs attention.", icon: "check", actions: "" })) + waitNote });
   const mp = panel({ c: pg("store", "DataTable"), flush: true, title: "Payment mismatches", meta: String(mism.length),
@@ -162,7 +162,7 @@ render: () => {
   };
 
   // ---------- store: extras ----------
-  const extrasClosed = "no extra can be switched on yet, because orders, refunds, mails, the ERP order and the shop page do not count extras in this release";
+  const extrasClosed = "no extra can be switched on yet, because refunds, returns, mails and the shop page do not count extras in this release";
   const extrasNote = `An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. A customer adds it to the product in the cart. You can set extras up now, but ${extrasClosed}.`;
   P.extraForm = key => {
 const e = S.extras.find(x => x.key === key);

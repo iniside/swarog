@@ -23,7 +23,7 @@ DATA.shop = (() => {
   ];
   const orders = [
 { id: "o-7d31", user: "NightOwl_77", source: "erp", state: "pending", total: 48900, currency: CUR, provider: "", ref: "", at: "2026-12-20 18:20", note: "reservation expires in 14 min", attention: [] },
-{ id: "o-7c08", user: "MiraVoss", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_9a1e", at: "2026-12-20 17:41", attention: [] },
+{ id: "o-7c08", user: "MiraVoss", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_9a1e", at: "2026-12-20 17:41", sums: ["lines 270.00 PLN", "extras 49.00 PLN", "1 × KVN-PAN-26: Gift wrap 9.00 PLN", "1 × KVN-PAN-26: Engraving 40.00 PLN, text: Ala"], attention: [] },
 { id: "o-7b52", user: "kestrel", source: "erp", state: "refunded", total: 12900, currency: CUR, provider: "fake", ref: "pay_fk_8d20", at: "2026-12-19 11:05", choice: "refund", chosenAt: "2026-12-20 10:10", attention: [] },
 { id: "o-7a90", user: "Volkhv", source: "own", state: "paid", total: 10000, currency: CUR, provider: "fake", ref: "pay_fk_77c3", at: "2026-12-20 09:12", choice: "wait", chosenAt: "2026-12-20 11:40", attention: [{ reason: "out_of_stock", since: "2026-12-20 09:12" }] },
 { id: "o-79e4", user: "MiraVoss", source: "erp", state: "paid", total: 62000, currency: CUR, provider: "fake", ref: "pay_fk_5b2e", at: "2026-12-19 22:48", attention: [{ reason: "paid_after_cancel", since: "2026-12-19 23:31" }] },

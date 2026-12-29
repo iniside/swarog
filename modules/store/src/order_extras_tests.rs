@@ -15,7 +15,7 @@ use crate::product_sets::tests as sets;
 use crate::quote::extras_tests::{extra, on, with};
 use crate::vat::tests::Kit;
 
-fn no_text(price: i64) -> ExtraSettings {
+pub(crate) fn no_text(price: i64) -> ExtraSettings {
     ExtraSettings {
         text_max: None,
         no_return: false,
@@ -40,14 +40,14 @@ type Row = (
 
 impl Kit {
     /// The request with the total its quote shows.
-    async fn shown(&self, lines: &[CartLine]) -> CheckoutRequest {
+    pub(crate) async fn shown(&self, lines: &[CartLine]) -> CheckoutRequest {
         let method = Some(self.s.courier.as_str());
         let quoted = quote(&self.s, lines, None, method).await.unwrap();
         assert!(quoted.lines.iter().all(|l| l.refused_extras.is_empty()));
         cart(lines, None, method, quoted.total)
     }
 
-    async fn buy(&self, who: &Identity, request: &CheckoutRequest) -> Result<Order, opsapi::Error> {
+    pub(crate) async fn buy(&self, who: &Identity, request: &CheckoutRequest) -> Result<Order, opsapi::Error> {
         self.s.svc().checkout(who.clone(), request.clone()).await
     }
 

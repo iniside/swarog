@@ -14,8 +14,7 @@ use crate::service::{internal, Service};
 /// Whether an operator can switch an extra on. While it is closed no customer can be sold one.
 pub(crate) const SWITCH_IS_OPEN: bool = false;
 pub(crate) const SWITCH_CLOSED: &str =
-    "no extra can be switched on yet, because orders, refunds, mails, the ERP order and the shop page do not count extras in \
-     this release";
+    "no extra can be switched on yet, because refunds, returns, mails and the shop page do not count extras in this release";
 
 pub(crate) const MAX_EXTRA_OFFERS: usize = 50;
 pub(crate) const MAX_EXTRA_NAME_BYTES: usize = 80;
