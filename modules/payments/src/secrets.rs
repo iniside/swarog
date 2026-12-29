@@ -55,10 +55,11 @@ pub(crate) enum Saved {
 /// operator; no row when nothing is. A key of another account replaces the old one, and what is open under the old
 /// one could never be looked up again.
 ///
-/// Every table with savings, charges, refunds or removals that wait for the provider is asked here. A writer of such a row
+/// Every table with savings, payment pages, charges, refunds or removals that wait for the provider is asked here. A writer of such a row
 /// holds the provider's row of `payments.secrets` `FOR SHARE`, at the version it read the account from: then either
 /// this question sees the row or the writer sees the new version. A payout that is being read is no such row: nothing
-/// of ours is under way with it, and it is read on when a key of its account is back.
+/// of ours is under way with it, and it is read on when a key of its account is back. A page counts until three days after
+/// its time, so that one the provider never ends does not hold the account for good.
 pub(crate) const OPEN_ELSEWHERE_SQL: &str = concat!(
     "\
 SELECT what FROM ( \
@@ -69,6 +70,9 @@ SELECT what FROM ( \
   UNION ALL \
   SELECT 'a charge that has not ended', provider, account, mode FROM payments.charges \
    WHERE state IN ('waiting', 'needs_customer') \
+  UNION ALL \
+  SELECT 'a payment page that has not ended', provider, account, mode FROM payments.pages \
+   WHERE state IN ('opening', 'open') AND expires_at > now() - interval '3 days' \
   UNION ALL \
   SELECT 'a refund that has not ended', c.provider, c.account, c.mode \
     FROM payments.refunds r JOIN payments.charges c ON c.id = r.charge_id WHERE r.state = 'waiting' \

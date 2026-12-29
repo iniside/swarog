@@ -19,6 +19,7 @@ known, the pretended one and Stripe. A charge can be cancelled and, once it is p
 | `GET /payments/methods`, signed in | `methods`: the caller's, the newest first, each with `id`, `brand`, `last_four`, expiry, `state` (`active`, `expired`) and `schedules`, how many schedules that have not ended use it. An older process leaves `schedules` out, which never means none | `payments.myMethods` |
 | `DELETE /payments/methods/{id}`, signed in | 204: the method is out of use at once. Again is no error; one of somebody else is a 404 | `payments.removeMethod` |
 | No route, for another module: `paymentsapi::SavedMethods` | the method of an id with owner, provider, `state` (`active`, `expired`, `removed`), brand and last four digits; `None` when there never was one | `payments.savedMethod` |
+| No route, for another module: `paymentsapi::Pages` | a payment on the provider's page without a saved card, see **Payment pages** | `payments.openPage`, `payments.pageByKey`, `payments.closePage` |
 | No route, for another module: `paymentsapi::Payouts` | a payout by its id, and its lines page by page, see **Payouts**; and a pretended payout made on request | `payments.payout`, `payments.payoutLines`, `payments.pretend` |
 
 Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route. Charges and schedules have no route:
@@ -40,7 +41,7 @@ The store keeps its own providers and secrets, so a Stripe key both use is enter
 **Account and mode.** The provider tells whose key it is, and its account and mode (test or live) are sealed in one value
 with the secrets. Nothing is sent or looked up under another account or mode than it was kept with. A key of another account or
 mode needs all secrets entered again and replaces the old account, so it is refused while something is still open under
-the old one: `OPEN_ELSEWHERE_SQL` in `modules/payments/src/secrets.rs` answers that. Open pages, removals, charges without an end and deleted accounts that still have a customer there count. Secrets of the same account are always taken. Methods saved
+the old one: `OPEN_ELSEWHERE_SQL` in `modules/payments/src/secrets.rs` answers that. Open pages of savings and, until three days after their time, of payments, removals, charges without an end and deleted accounts that still have a customer there count. Secrets of the same account are always taken. Methods saved
 under the old account cannot be used until a key of it is entered again; the page says so before the change.
 
 **Secrets that do not open**, after the key was changed or when this version cannot read them, are all asked for again
@@ -53,6 +54,8 @@ lost for the module too and only a lookup finds it.
 - **Its page**, `/payments/pretended/{saving}`, says in Polish or English that it pretends, asks for no card number and has a
   button per card, one for a refused saving and one to give up. Each sends the person to the return address the saving was
   started with and nowhere else. The page is open for a day.
+- **Its page to pay on**, at the same place, has a button to pay, one to pay after half a minute without a decision, one to be declined, after
+  which the page stays open, and one to give up, which leaves it open too (`modules/payments/src/fake_paying.rs`).
 - **Its cards** behave in one way later:
 
 | Last four | A charge |
@@ -307,6 +310,33 @@ drawn.
 An open charge that a signed webhook told to be paid, with its mark, amount and currency, can be **taken as paid** by an admin with a reason
 while no lookup is answered, as when the provider's account is closed: it would stay open and keep the account from being replaced.
 
+## Payment pages
+
+`modules/payments/src/pages.rs`. Another module has a person pay once on the provider's page, without a saved card, by
+`paymentsapi::Pages`. Only the pretended provider has such pages so far; with Stripe the answer is `not_offered` and nothing is kept.
+
+| Call | What it answers |
+|---|---|
+| `payments.openPage` with `caller`, `key`, `user_id`, `amount` (minor units), `currency`, `title`, `email`, `language` (`pl`, `en`), `return_url` (at an origin the operator listed) | `page`: the page under the key, opened now or before, with its `id`, `state` and, while it can be paid, `url`; or `other_contents`, `account_deleted`, `not_offered`, and then nothing is kept. 503 while no provider is armed or it did not answer |
+| `payments.pageByKey` with `caller`, `key` | the page after a question to the provider while it is open, or none |
+| `payments.closePage` with `caller`, `key` | `ended`: it is certain, and `state` tells how, `paid` included; `asked`: the provider has not confirmed it, or a payment on it is being decided; or `no_such_page` |
+
+- **A paid page is a charge.** In one transaction the page becomes `paid`, an ordinary `succeeded` charge is written under the same caller and key
+  with the page's id, and `payments.charge_changed` tells it. Refunds, disputes and payouts know no difference. The charge has an empty
+  `method_id`. The page's id is the mark on the payment from the start.
+- **One key is a page or a charge**, whichever comes first; the other one is `other_contents`.
+- **States**: `open`, `paid`, `closed`, `expired` (12 hours after the first call), `not_opened` (the provider refused, or never answered in that time).
+  Only `paid` is told by an event and never changes: money that comes after another end, or after the deletion of the account, still becomes a
+  charge, and the caller decides whether it goes back.
+- **A lost answer** is a 503. The same call opens the same page, as the provider is asked under the same key with the same contents.
+- **The job** asks about each page that has not ended after a minute, then in growing steps up to an hour. A webhook only makes a page due,
+  and one of a paid payment waits until the charge is there. So does one of a refund or a dispute that comes first.
+- **A deleted account** has its pages closed (a subscription of its own).
+- **Personal data.** The email goes to the provider and is kept only until the page is open or has ended. The `title` stays, so it has none.
+- **The operator** sees the open pages and those with attention on **Economy → Charges**, with nothing to press: `too_long` (three days
+  after its time), `other_payment` (paid with another amount) and `key_taken` (an older process made a charge under the key). For the last two
+  no charge is made and the money goes back at the provider by hand.
+
 ## Money that goes back
 
 `modules/payments/src/refunds.rs`, with the sums in `refunds_schema.rs`. The caller asks for a refund with `payments.refundCharge`, of a charge that
@@ -435,6 +465,6 @@ admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `refunds`, `disputes`, `charge_returns` (`modules/payments/src/refunds_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `payouts`, `payout_lines` (`modules/payments/src/payouts_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `refunds`, `disputes`, `charge_returns` (`modules/payments/src/refunds_schema.rs`), `pages` (`modules/payments/src/pages_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `payouts`, `payout_lines` (`modules/payments/src/payouts_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

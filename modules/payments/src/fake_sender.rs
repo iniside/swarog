@@ -10,12 +10,17 @@ use crate::secrets::load_secrets;
 use crate::webhooks::Webhooks;
 
 /// A key is forgotten after a day and a page is over then. A saving stays while a webhook, a waiting fact
-/// or a saving of the module without an end speaks of it: somebody still asks how it stands.
+/// or a saving of the module without an end speaks of it: somebody still asks how it stands. A page to pay on stays while the module
+/// has something to ask about it.
 const FORGET_SQL: &str = "\
 WITH keys AS ( \
   DELETE FROM payments.fake_keys WHERE made_at < now() - interval '1 day' \
 ), events AS ( \
   DELETE FROM payments.fake_events WHERE sent_at < now() - interval '90 days' \
+), pages AS ( \
+  DELETE FROM payments.fake_pages g WHERE g.expires_at < now() - interval '90 days' \
+     AND NOT EXISTS (SELECT FROM payments.pages w \
+                      WHERE w.id = g.page_id AND w.provider = $1 AND w.next_ask_at < 'infinity') \
 ) \
 DELETE FROM payments.fake_savings s WHERE s.created_at < now() - interval '1 day' AND s.expires_at <= now() \
    AND NOT EXISTS (SELECT FROM payments.fake_events e \

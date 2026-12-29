@@ -253,3 +253,39 @@ async fn a_removal_is_given_up_without_a_provider() {
     let warned = actions().into_iter().find(|a| a.id == GIVE_UP).unwrap();
     assert!(matches!(warned.then, Then::Confirm(c) if c.body.contains("may remain")));
 }
+
+/// A page that needs the operator says why, without the email; the charge of a paid one says where it was paid.
+#[tokio::test]
+async fn a_payment_page_is_shown_until_it_is_a_charge() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool, Card::Good).await;
+    let admin = page(&w);
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO payments.pages (caller, key, user_id, amount, currency, title, email, language, provider, account, mode, \
+           state, page_ref, expires_at, next_ask_at, attention) \
+         VALUES ($1, 'k', $2, 1299, 'PLN', 'Gift card', 'ann@mail.example', 'en', $1, 'a', 'test', 'open', 'r', now(), now(), \
+           'other_payment') RETURNING id",
+    )
+    .bind(w.name)
+    .bind(&w.user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let shown = async || {
+        let rows = rows(&admin, pages_page::PAGES, None).await;
+        rows.into_iter().find(|r| r.item.as_ref() == Some(&id))
+    };
+    let row = shown().await.expect("the page is listed");
+    assert!(row.highlight && row.actions.is_empty());
+    assert!(row.cells[2].value.contains("not with what it asked for"), "{row:?}");
+    assert!(!format!("{row:?}").contains("ann@mail.example"));
+
+    sqlx::query("SELECT payments.page_paid($1, $1)")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(shown().await.is_none());
+    let charges = rows(&admin, CHARGES, Some(&w.user)).await;
+    assert!(charges[0].cells[2].value.contains("Paid on a page"), "{charges:?}");
+}

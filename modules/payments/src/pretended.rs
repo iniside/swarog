@@ -16,7 +16,7 @@ use crate::border::*;
 /// The header a webhook is signed in, as `t=<secs>,v1=<hex>`.
 pub(crate) const SIGNATURE_HEADER: &str = "pretended-signature";
 
-/// Where the page of a saving is, without its reference.
+/// Where the pages are, without their references.
 pub(crate) const PAGE_PREFIX: &str = "/payments/pretended";
 
 const CALL_LIMIT: Duration = Duration::from_secs(10);
@@ -111,7 +111,7 @@ enum SavingWord {
 }
 
 #[derive(Deserialize)]
-struct Payment {
+pub(crate) struct Payment {
     r#ref: String,
     charge_id: Option<String>,
     amount: i64,
@@ -265,7 +265,7 @@ fn read<T: DeserializeOwned>(text: &str) -> Result<T, ProviderError> {
 }
 
 /// Whether a person can be sent back to `url`: an absolute http(s) address with nothing in it that needs quoting.
-fn can_return_to(url: &str) -> bool {
+pub(crate) fn can_return_to(url: &str) -> bool {
     let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
     url.len() <= MAX_RETURN_URL_BYTES
         && rest.is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
@@ -480,6 +480,22 @@ impl PaymentProvider for Pretended {
 
     async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, ProviderError> {
         self.lines_of(payout_ref, after).await
+    }
+
+    fn offers_pages(&self) -> bool {
+        true
+    }
+
+    async fn open_page(&self, request: &PayPageRequest) -> Result<OpenedPage, ProviderError> {
+        self.open_pay_page(request).await
+    }
+
+    async fn page_state(&self, page_ref: &str) -> Result<PayPageState, ProviderError> {
+        self.pay_page_state(page_ref, false).await
+    }
+
+    async fn close_page(&self, page_ref: &str) -> Result<PayPageState, ProviderError> {
+        self.pay_page_state(page_ref, true).await
     }
 
     fn read_webhook(

@@ -5,7 +5,7 @@
 //! them can be used. A person saves a card on the provider's page (`savings`, asked about by `savings_job`) after agreeing
 //! to a text (`consent`), and removes it again (`methods`, `removals`); an operator ends a removal the provider
 //! never answers (`given_up`). Another module charges a saved card once per key, can cancel the charge
-//! (`charges`) and gives its money back (`charges::refunds`), and is told when the next period of a schedule is due (`schedules`). What a provider paid out is read line by line (`payouts`), and another module asks for it (`payout_lookup`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe
+//! (`charges`) and gives its money back (`charges::refunds`), has a person pay on the provider's page without a saved card (`pages`), and is told when the next period of a schedule is due (`schedules`). What a provider paid out is read line by line (`payouts`), and another module asks for it (`payout_lookup`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe
 //! (`stripe`). The secrets of a provider are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. A provider tells what happened by webhooks
 //! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted`
@@ -21,6 +21,7 @@ mod consent;
 mod facts;
 mod fake;
 mod fake_page;
+mod fake_paying;
 mod fake_payouts;
 mod fake_schema;
 mod fake_sender;
@@ -28,6 +29,8 @@ mod given_up;
 mod job;
 mod methods;
 mod methods_schema;
+mod pages;
+mod pages_schema;
 mod payout_lookup;
 mod payouts;
 mod payouts_schema;
@@ -56,7 +59,7 @@ use accountsapi::Contacts;
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use opsapi::Error;
-use paymentsapi::{Charges, Methods, ProviderStatus, Providers, SavedMethods, Schedules};
+use paymentsapi::{Charges, Methods, Pages, ProviderStatus, Providers, SavedMethods, Schedules};
 use sealing::Kek;
 
 use crate::charges::Charging;
@@ -65,6 +68,7 @@ use crate::fake::Fake;
 use crate::fake_sender::FakeSender;
 use crate::job::Job;
 use crate::methods::Lookup;
+use crate::pages::Paging;
 use crate::payout_lookup::PayoutLookup;
 use crate::payouts::Payouts;
 use crate::registry::Registry;
@@ -93,6 +97,7 @@ pub struct PaymentsModule {
     registry: OnceLock<Arc<Registry>>,
     savings: OnceLock<Arc<Savings>>,
     charging: OnceLock<Arc<Charging>>,
+    paging: OnceLock<Arc<Paging>>,
     scheduling: OnceLock<Arc<Scheduling>>,
     jobs: Mutex<Vec<Job>>,
     jobs_died: Arc<AtomicBool>,
@@ -119,6 +124,13 @@ impl PaymentsModule {
 
     fn charging(&self) -> Arc<Charging> {
         self.charging
+            .get()
+            .expect("payments.register must run before init")
+            .clone()
+    }
+
+    fn paging(&self) -> Arc<Paging> {
+        self.paging
             .get()
             .expect("payments.register must run before init")
             .clone()
@@ -184,6 +196,12 @@ impl Module for PaymentsModule {
             .map_err(|_| anyhow::anyhow!("payments.register ran twice"))?;
         ctx.registry()
             .provide::<dyn Charges>(paymentsapi::charges_rpc::REGISTRY_KEY, charging);
+        let paging = Arc::new(Paging::new(self.registry(), ctx.bus().clone()));
+        self.paging
+            .set(paging.clone())
+            .map_err(|_| anyhow::anyhow!("payments.register ran twice"))?;
+        ctx.registry()
+            .provide::<dyn Pages>(paymentsapi::pages_rpc::REGISTRY_KEY, paging);
         let scheduling = Arc::new(Scheduling::new(self.registry(), ctx.bus().clone()));
         self.scheduling
             .set(scheduling.clone())
@@ -237,6 +255,12 @@ impl Module for PaymentsModule {
             edge::EdgeReg::new(move |server| paymentsrpc::charges_rpc::register_server(server, charging)),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::charges_rpc::describe());
+        let paging = self.paging();
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| paymentsrpc::pages_rpc::register_server(server, paging)),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::pages_rpc::describe());
         let scheduling = self.scheduling();
         ctx.contribute(
             edge::EDGE_SLOT,
@@ -287,6 +311,16 @@ impl Module for PaymentsModule {
                 })
             },
         );
+        ctx.bus().on_tx(
+            purge::USER_DELETED_PAGES_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    pages::forget_person(conn, &e.user_id).await
+                })
+            },
+        );
         ctx.mount(fake_page::router(self.registry().pool.clone()));
         let provider: Arc<dyn controlplane::Provider> =
             Arc::new(admin::PaymentsAdmin::new(self.registry(), self.charging()));
@@ -325,6 +359,7 @@ impl Module for PaymentsModule {
             webhooks: self.webhooks(),
         };
         let (savings, charging, scheduling) = (self.savings(), self.charging(), self.scheduling());
+        let paging = self.paging();
         let payouts = Payouts {
             registry: registry.clone(),
             bus: ctx.bus().clone(),
@@ -335,6 +370,7 @@ impl Module for PaymentsModule {
             Job::spawn("webhooks", died.clone(), move |stop| worker::run(facts, sender, stop)),
             Job::spawn("savings", died.clone(), move |stop| savings_job::run(savings, stop)),
             Job::spawn("charges", died.clone(), move |stop| charges::run(charging, stop)),
+            Job::spawn("pages", died.clone(), move |stop| pages::run(paging, stop)),
             Job::spawn("schedules", died.clone(), move |stop| schedules::run(scheduling, stop)),
             Job::spawn("removals", died.clone(), move |stop| removals::run(removals, stop)),
             Job::spawn("payouts", died.clone(), move |stop| payouts::run(payouts, stop)),

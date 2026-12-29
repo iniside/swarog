@@ -8,15 +8,15 @@ use crate::border::{PaymentProvider, SavingPage, SavingRequest, SavingState};
 use crate::pretended::Pretended;
 use crate::test_support::{migrated, unique};
 
-const RETURN_URL: &str = "https://shop.test/account/#/payment?a=1&b=2";
+pub(crate) const RETURN_URL: &str = "https://shop.test/account/#/payment?a=1&b=2";
 
-struct Browser {
-    pool: PgPool,
-    provider: Pretended,
+pub(crate) struct Browser {
+    pub(crate) pool: PgPool,
+    pub(crate) provider: Pretended,
 }
 
 impl Browser {
-    async fn new(pool: PgPool) -> Browser {
+    pub(crate) async fn new(pool: PgPool) -> Browser {
         migrated(&pool).await;
         let provider = Pretended::new(pool.clone(), "sixteen-letters!");
         Browser { pool, provider }
@@ -46,12 +46,18 @@ impl Browser {
         (status, location, String::from_utf8(body.to_vec()).unwrap())
     }
 
-    async fn show(&self, url: &str) -> (StatusCode, String) {
+    pub(crate) async fn show(&self, url: &str) -> (StatusCode, String) {
         let (status, _, body) = self.ask(Request::get(url).body(Body::empty()).unwrap()).await;
         (status, body)
     }
 
-    async fn press(&self, url: &str, body: String) -> (StatusCode, Option<String>) {
+    /// What the page shows after a button that does not lead away.
+    pub(crate) async fn pressed(&self, url: &str, body: &'static str) -> String {
+        let request = Request::post(url).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        self.ask(request.body(Body::from(body)).unwrap()).await.2
+    }
+
+    pub(crate) async fn press(&self, url: &str, body: String) -> (StatusCode, Option<String>) {
         let request = Request::post(url).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
         let (status, location, _) = self.ask(request.body(Body::from(body)).unwrap()).await;
         (status, location)

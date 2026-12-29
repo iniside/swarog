@@ -1,6 +1,6 @@
 //! `paymentsapi` — the payments module's pure, transport-free capability contract: whether real money can be
 //! charged here at all, how a person saves, sees and removes a payment method, and how another module charges one
-//! ([`Charges`]), is told when the next period is due ([`Schedules`]) and asks what a provider paid out ([`Payouts`]). The edge glue lives in `paymentsrpc`.
+//! ([`Charges`]) or has one paid on the provider's page ([`Pages`]), is told when the next period is due ([`Schedules`]) and asks what a provider paid out ([`Payouts`]). The edge glue lives in `paymentsrpc`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -8,10 +8,12 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod charges;
+mod pages;
 mod payouts;
 mod schedules;
 
 pub use charges::*;
+pub use pages::*;
 pub use payouts::*;
 pub use schedules::*;
 
@@ -38,7 +40,7 @@ pub trait Providers: Send + Sync {
 pub const MAX_METHODS_PER_PERSON: i64 = 10;
 /// How many savings a person may start in an hour.
 pub const MAX_SAVINGS_PER_HOUR: i64 = 10;
-/// Byte cap on the `return_url` of a saving.
+/// Byte cap on the `return_url` of a saving or a payment page.
 pub const MAX_RETURN_URL_BYTES: usize = 1900;
 /// The query parameter with the id of the saving in the address a person comes back to.
 pub const SAVING_PARAMETER: &str = "payment_saving";

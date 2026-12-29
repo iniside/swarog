@@ -28,11 +28,12 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Whether a charge is held here under the provider `$1`, the account `$2` and the mode `$3`, by our id `$4` (null
 /// when it is not known) or by the provider's reference `$5`. The id counts from before the provider is first asked,
-/// so also while the reference is not known yet.
+/// so also while the reference is not known yet. A payment page, open or ended, is a charge that is not made yet.
 pub(crate) const HELD_CHARGE_SQL: &str = "\
 SELECT EXISTS ( \
   SELECT FROM payments.charges \
-   WHERE provider = $1 AND account = $2 AND mode = $3 AND (id = $4 OR payment_ref = $5))";
+   WHERE provider = $1 AND account = $2 AND mode = $3 AND (id = $4 OR payment_ref = $5)) \
+    OR EXISTS (SELECT FROM payments.pages WHERE id = $4 AND provider = $1 AND account = $2 AND mode = $3)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Received {

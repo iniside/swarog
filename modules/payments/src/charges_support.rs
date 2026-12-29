@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use super::Charging;
 use crate::border::*;
 use crate::facts::{self, Facts, Taking};
+use crate::pages::Paging;
 use crate::pretended::{Card, Pretended};
 use crate::purge::purge_user;
 use crate::registry::tests::{account, kek, set, KEK_A};
@@ -34,12 +35,14 @@ pub(crate) enum Fate {
     Pending,
     NotSent,
     Stuck,
+    /// It worked, and the answer is lost on its way back.
+    AnswerLost,
 }
 
 impl Fate {
     fn error(self) -> ProviderError {
         match self {
-            Fate::RequestLost => ProviderError::Unclear("lost on its way".into()),
+            Fate::RequestLost | Fate::AnswerLost => ProviderError::Unclear("lost on its way".into()),
             Fate::Refused | Fate::MadeBefore | Fate::Disputed | Fate::Pending => {
                 ProviderError::Refused("not like this".into())
             }
@@ -58,6 +61,10 @@ pub(crate) struct Between {
     pub(crate) refund_fates: Mutex<VecDeque<Fate>>,
     /// The ids of the refunds that were asked for, once per request.
     pub(crate) refunds_sent: Mutex<Vec<String>>,
+    pub(crate) pages_sent: Mutex<Vec<PayPageRequest>>,
+    pub(crate) page_fates: Mutex<VecDeque<Fate>>,
+    /// Has no payment pages.
+    pub(crate) no_pages: AtomicBool,
     /// Answers no lookup.
     pub(crate) away: AtomicBool,
     /// Holds the answer to a charge until `answer`, and tells `made` before.
@@ -149,6 +156,37 @@ impl PaymentProvider for Between {
     async fn disputes_of(&self, payment_ref: &str) -> Result<Vec<HeldDispute>, ProviderError> {
         self.fake.disputes_of(payment_ref).await
     }
+    fn offers_pages(&self) -> bool {
+        !self.no_pages.load(Ordering::SeqCst)
+    }
+    async fn open_page(&self, request: &PayPageRequest) -> Result<OpenedPage, ProviderError> {
+        self.pages_sent.lock().unwrap().push(request.clone());
+        let fate = self.page_fates.lock().unwrap().pop_front();
+        if let Some(fate) = fate {
+            if matches!(fate, Fate::AnswerLost) {
+                self.fake.open_page(request).await?;
+            }
+            return Err(fate.error());
+        }
+        let answer = self.fake.open_page(request).await;
+        if self.holds.load(Ordering::SeqCst) {
+            self.made.notify_one();
+            self.answer.notified().await;
+        }
+        answer
+    }
+    async fn page_state(&self, page_ref: &str) -> Result<PayPageState, ProviderError> {
+        match self.away.load(Ordering::SeqCst) {
+            true => Err(ProviderError::NotSent("away".into())),
+            false => self.fake.page_state(page_ref).await,
+        }
+    }
+    async fn close_page(&self, page_ref: &str) -> Result<PayPageState, ProviderError> {
+        match self.away.load(Ordering::SeqCst) {
+            true => Err(ProviderError::NotSent("away".into())),
+            false => self.fake.close_page(page_ref).await,
+        }
+    }
     async fn remove_method(&self, _: &str) -> Result<(), ProviderError> {
         unreachable!()
     }
@@ -218,6 +256,9 @@ pub(crate) async fn world(pool: &PgPool, card: Card) -> World {
         find_fates: Mutex::default(),
         refund_fates: Mutex::default(),
         refunds_sent: Mutex::default(),
+        pages_sent: Mutex::default(),
+        page_fates: Mutex::default(),
+        no_pages: AtomicBool::new(false),
         away: AtomicBool::new(false),
         holds: AtomicBool::new(false),
         holds_find: AtomicBool::new(false),
@@ -244,6 +285,8 @@ fn charging(pool: &PgPool, name: &'static str, provider: &Arc<Between>) -> Arc<C
             name,
             provider: provider.clone(),
         })],
+        current_setting: format!("{name}/current"),
+        origins_setting: format!("{name}/origins"),
         ..Registry::built_in(pool.clone(), Some(kek(KEK_A)))
     };
     let transport = asyncevents::testing::transport(pool.clone());
@@ -255,6 +298,11 @@ impl World {
     /// Another process, or this one after a restart.
     pub(crate) fn another(&self) -> Arc<Charging> {
         charging(&self.pool, self.name, &self.provider)
+    }
+
+    /// The payment pages of the same process.
+    pub(crate) fn paging(&self) -> Arc<Paging> {
+        Arc::new(Paging::new(self.charging.registry.clone(), self.charging.bus.clone()))
     }
 
     /// Enters a key of the test account `id` over the version `seen`.

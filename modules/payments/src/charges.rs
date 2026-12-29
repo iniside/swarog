@@ -46,7 +46,7 @@ const SEND_HOURS: i32 = 72;
 /// After this time a charge the provider does not decide goes to the operator.
 const TOO_LONG_HOURS: i32 = 72;
 
-const MAKE_SQL: &str = "SELECT payments.make_charge_once($1, $2, $3, $4, $5, $6, $7, $8)::text";
+const MAKE_SQL: &str = "SELECT payments.make_charge_beside_pages($1, $2, $3, $4, $5, $6, $7, $8)::text";
 
 const READ_SQL: &str = "SELECT (to_jsonb(c) || jsonb_build_object('back', payments.charge_back(c)))::text FROM payments.charges c WHERE caller = $1 AND key = $2";
 
@@ -80,7 +80,7 @@ const END_SQL: &str = "SELECT payments.end_open_charge($1, $2, $3, $4, $5)::text
 
 const LATE_SQL: &str = "SELECT payments.charge_paid_late($1, $2)::text";
 
-const TOLD_SQL: &str = "SELECT payments.take_told_charge($1, $2, $3, $4, $5, $6, $7, $8)::text";
+const TOLD_SQL: &str = "SELECT payments.take_told_payment($1, $2, $3, $4, $5, $6, $7, $8)::text";
 
 const FORGET_SQL: &str = "SELECT payments.forget_charges($1)";
 
@@ -279,6 +279,10 @@ pub(crate) fn is_name(text: &str, max: usize) -> bool {
     (1..=max).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_graphic())
 }
 
+pub(crate) fn is_currency(text: &str) -> bool {
+    text.len() == 3 && text.bytes().all(|b| b.is_ascii_uppercase())
+}
+
 fn is_statement(text: &str) -> bool {
     (1..=MAX_STATEMENT_BYTES).contains(&text.len())
         && text
@@ -300,7 +304,7 @@ fn check(new: &NewCharge) -> Result<(), Error> {
     if !(1..=MAX_CHARGE_AMOUNT).contains(&new.amount) {
         return refused(format!("amount is from 1 to {MAX_CHARGE_AMOUNT}"));
     }
-    if new.currency.len() != 3 || !new.currency.bytes().all(|b| b.is_ascii_uppercase()) {
+    if !is_currency(&new.currency) {
         return refused("currency is three capital letters".into());
     }
     if !is_statement(&new.statement) {
@@ -311,7 +315,7 @@ fn check(new: &NewCharge) -> Result<(), Error> {
     Ok(())
 }
 
-fn words(error: ProviderError) -> String {
+pub(crate) fn words(error: ProviderError) -> String {
     match error {
         ProviderError::Refused(why) => format!("refused: {why}"),
         ProviderError::NotSent(why) => format!("not sent: {why}"),
@@ -320,7 +324,7 @@ fn words(error: ProviderError) -> String {
     }
 }
 
-fn other_payment(held: &HeldCharge) -> String {
+pub(crate) fn other_payment(held: &HeldCharge) -> String {
     let HeldCharge {
         payment_ref,
         amount,
@@ -354,7 +358,7 @@ fn reason_word(reason: DeclineReason) -> &'static str {
     }
 }
 
-fn read<'a, T: Deserialize<'a>>(answer: &'a str) -> Result<T, Error> {
+pub(crate) fn read<'a, T: Deserialize<'a>>(answer: &'a str) -> Result<T, Error> {
     serde_json::from_str(answer).map_err(internal)
 }
 
@@ -736,6 +740,12 @@ async fn emit(bus: &Bus, conn: &mut PgConnection, row: Row, change: ChargeChange
     bus.emit_tx(AnyTx::new(conn), &CHARGE_CHANGED, &row.changed(change))
         .await
         .map_err(internal)
+}
+
+/// Tells of the charge a paid page has become, a row of `payments.charges`, in the transaction that wrote it.
+pub(crate) async fn tell_paid(bus: &Bus, conn: &mut PgConnection, charge: serde_json::Value) -> Result<(), Error> {
+    let row: Row = serde_json::from_value(charge).map_err(internal)?;
+    emit(bus, conn, row, ChargeChange::Succeeded).await
 }
 
 async fn tell_late(bus: &Bus, conn: &mut PgConnection, row: Row) -> Result<(), Error> {

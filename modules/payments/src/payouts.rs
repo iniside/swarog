@@ -90,7 +90,7 @@ const SEEN_SQL: &str = "\
 SELECT count(*) FROM payments.payout_lines WHERE payout_id = $1 AND reading = $2 AND line_ref = ANY ($3)";
 
 /// The lines `$2` of the payout `$1`. A charge is told by its payment, and by our mark only while its payment is not
-/// known: a second payment under the mark is not the charge's.
+/// known: a second payment under the mark is not the charge's. A paid page whose charge is not made yet has the id its charge will have.
 const LINES_SQL: &str = "\
 INSERT INTO payments.payout_lines AS o \
   (payout_id, line_ref, reading, kind, provider_kind, amount, fee, net, own_amount, own_currency, payment_ref, refund_ref, \
@@ -102,10 +102,14 @@ SELECT p.id, l.line_ref, p.reading, l.kind, l.provider_kind, l.amount, l.fee, l.
          line_ref text, kind text, provider_kind text, amount bigint, fee bigint, net bigint, own_amount bigint, \
          own_currency text, payment_ref text, refund_ref text, charge_id text, made_at bigint) \
   LEFT JOIN LATERAL ( \
-       SELECT c.id, c.caller, c.key FROM payments.charges c \
+       SELECT c.id, c.caller, c.key, c.payment_ref FROM payments.charges c \
         WHERE (c.provider, c.account, c.mode) = (p.provider, p.account, p.mode) \
           AND (c.payment_ref = l.payment_ref OR (c.id = l.charge_id AND c.payment_ref IS NULL)) \
-        ORDER BY c.payment_ref NULLS LAST LIMIT 1) c ON true \
+        UNION ALL \
+       SELECT g.id, g.caller, g.key, NULL FROM payments.pages g \
+        WHERE (g.provider, g.account, g.mode) = (p.provider, p.account, p.mode) AND g.id = l.charge_id \
+          AND g.state <> 'paid' \
+        ORDER BY payment_ref NULLS LAST LIMIT 1) c ON true \
  WHERE p.id = $1 \
 ON CONFLICT ON CONSTRAINT payout_lines_pkey DO UPDATE \
    SET reading = excluded.reading, kind = excluded.kind, provider_kind = excluded.provider_kind, amount = excluded.amount, \

@@ -19,6 +19,12 @@ pub(crate) const USER_DELETED_CHARGES_SUB: bus::SubscriptionSpec = bus::Subscrip
     start: bus::StartPosition::Genesis,
 };
 
+/// Closes the payment pages of the account.
+pub(crate) const USER_DELETED_PAGES_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "payments.user-deleted-pages.v1",
+    start: bus::StartPosition::Genesis,
+};
+
 pub(crate) async fn purge_user(conn: &mut PgConnection, user_id: &str) -> Result<(), bus::Error> {
     sqlx::query("SELECT payments.purge_user($1)")
         .bind(user_id)

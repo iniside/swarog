@@ -80,6 +80,7 @@ struct Shown {
     caller: String,
     key: String,
     user_id: String,
+    method_id: String,
     amount: i64,
     currency: String,
     provider: String,
@@ -119,6 +120,9 @@ impl Shown {
         let mut known: Vec<String> = Vec::new();
         if let Some(attention) = &self.attention {
             known.push(attention_text(attention));
+        }
+        if self.method_id.is_empty() {
+            known.push("Paid on a page of the provider.".into());
         }
         if self.state == "needs_customer" {
             known.push("The bank wants the customer. The module that charges has to cancel it.".into());
@@ -353,20 +357,25 @@ pub(super) fn page() -> PageDecl {
         id: PAGE.to_owned(),
         title: "Charges".to_owned(),
         subtitle:
-            "What other modules charged saved payment methods with, and what is still to be removed at a provider."
+            "What other modules charged saved payment methods with or had paid on a page, and what is still to be removed at a provider."
                 .to_owned(),
         head_actions: Vec::new(),
         tiles: Vec::new(),
-        layout: Layout::Stack([CHARGES, refunds_page::REFUNDS, REMOVALS].map(str::to_owned).to_vec()),
+        layout: Layout::Stack(
+            [CHARGES, pages_page::PAGES, refunds_page::REFUNDS, REMOVALS]
+                .map(str::to_owned)
+                .to_vec(),
+        ),
         params: Vec::new(),
     }
 }
 
-pub(super) fn contributions() -> [ContributionDecl; 3] {
+pub(super) fn contributions() -> [ContributionDecl; 4] {
     [
         (CHARGES, 0, "Charges"),
-        (refunds_page::REFUNDS, 1, "Open refunds"),
-        (REMOVALS, 2, "Open removals"),
+        (pages_page::PAGES, 1, "Payment pages"),
+        (refunds_page::REFUNDS, 2, "Open refunds"),
+        (REMOVALS, 3, "Open removals"),
     ]
     .map(|(id, order, title)| ContributionDecl {
         id: id.to_owned(),
@@ -507,6 +516,7 @@ impl PaymentsAdmin {
     pub(super) async fn charges_panel(&self, req: &PanelQuery) -> Result<Option<PanelBody>, Error> {
         match req.contribution.as_str() {
             CHARGES => self.charges_table(req).await.map(Some),
+            pages_page::PAGES => self.pages_table().await.map(Some),
             refunds_page::REFUNDS => self.refunds_table().await.map(Some),
             REMOVALS => self.removals_table().await.map(Some),
             _ => Ok(None),

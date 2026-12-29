@@ -24,6 +24,16 @@ const CHARGE_BASIS: &str = "payments::charges::check caps it as the first statem
 
 const REFUND_KEY_BASIS: &str = "Charging::refund caps it as its first statement, before the database is asked. Its CapCase drives Charges::refund_charge ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
+const PAGE_BASIS: &str = "payments::pages::check caps it as the first statement of Paging::open_page, before the database is asked. Its CapCase drives Pages::open_page ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
+
+const PAGE_CURRENCY_RATIONALE: &str = "a fixed shape, not free text: payments::pages::check admits exactly three ASCII capital letters as a part of the first statement of Paging::open_page and answers Invalid for anything else";
+
+const PAGE_LANGUAGE_RATIONALE: &str = "a closed vocabulary: payments::pages::check admits only pl and en as a part of the first statement of Paging::open_page and answers Invalid for anything else";
+
+const PAGE_PERSON_RATIONALE: &str = "the person a trusted caller names, an id of accounts it holds itself: stored with the page to be compared with the user_id of a deleted account; never echoed and never sent to the provider";
+
+const PAGE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound as a parameter of the lookup of the one page that is read or closed, never stored or echoed; a word no page was opened with finds none";
+
 const SCHEDULE_BASIS: &str = "payments::schedules::check caps it as the first statement of Schedules::start_schedule, before the database is asked. Its CapCase drives Schedules::start_schedule ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
 const SCHEDULE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound as a parameter of the lookup of the one schedule that is read or changed, never stored or echoed; a word no schedule was started with finds none";
@@ -60,6 +70,7 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         cap,
         basis: CHARGE_BASIS,
     };
+    let page = |cap| InputPolicy::Validated { cap, basis: PAGE_BASIS };
     let schedule = |cap| InputPolicy::Validated {
         cap,
         basis: SCHEDULE_BASIS,
@@ -96,9 +107,33 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         wire("payments.charge", "charge.user_id", opaque(CHARGE_PERSON_RATIONALE)),
         wire("payments.chargeByKey", "caller", opaque(CHARGE_LOOKUP_RATIONALE)),
         wire("payments.chargeByKey", "key", opaque(CHARGE_LOOKUP_RATIONALE)),
+        wire("payments.closePage", "caller", opaque(PAGE_LOOKUP_RATIONALE)),
+        wire("payments.closePage", "key", opaque(PAGE_LOOKUP_RATIONALE)),
         wire("payments.moveSchedule", "caller", opaque(SCHEDULE_LOOKUP_RATIONALE)),
         wire("payments.moveSchedule", "first_day", opaque(SCHEDULE_DAY_RATIONALE)),
         wire("payments.moveSchedule", "reference", opaque(SCHEDULE_LOOKUP_RATIONALE)),
+        wire("payments.openPage", "page.caller", page(paymentsapi::MAX_CALLER_BYTES)),
+        wire("payments.openPage", "page.currency", opaque(PAGE_CURRENCY_RATIONALE)),
+        wire(
+            "payments.openPage",
+            "page.email",
+            page(paymentsapi::MAX_PAGE_EMAIL_BYTES),
+        ),
+        wire("payments.openPage", "page.key", page(paymentsapi::MAX_CHARGE_KEY_BYTES)),
+        wire("payments.openPage", "page.language", opaque(PAGE_LANGUAGE_RATIONALE)),
+        wire(
+            "payments.openPage",
+            "page.return_url",
+            page(paymentsapi::MAX_RETURN_URL_BYTES),
+        ),
+        wire(
+            "payments.openPage",
+            "page.title",
+            page(paymentsapi::MAX_PAGE_TITLE_BYTES),
+        ),
+        wire("payments.openPage", "page.user_id", opaque(PAGE_PERSON_RATIONALE)),
+        wire("payments.pageByKey", "caller", opaque(PAGE_LOOKUP_RATIONALE)),
+        wire("payments.pageByKey", "key", opaque(PAGE_LOOKUP_RATIONALE)),
         wire("payments.payout", "payout_id", opaque(PAYOUT_ID_RATIONALE)),
         wire("payments.payoutLines", "payout_id", opaque(PAYOUT_ID_RATIONALE)),
         wire("payments.pretend", "handed.currency", opaque(HANDED_CURRENCY_RATIONALE)),
@@ -261,6 +296,51 @@ pub(crate) fn entry() -> Entry {
                         credential: None,
                         proves: &[("payments.charge", "charge.statement")],
                         probe: Arc::new(payments::conformance::conformance_charge_statement_rejected),
+                    },
+                    CapCase {
+                        name: "payments page caller",
+                        cap: paymentsapi::MAX_CALLER_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.openPage", "page.caller")],
+                        probe: Arc::new(payments::conformance::conformance_page_caller_rejected),
+                    },
+                    CapCase {
+                        name: "payments page key",
+                        cap: paymentsapi::MAX_CHARGE_KEY_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.openPage", "page.key")],
+                        probe: Arc::new(payments::conformance::conformance_page_key_rejected),
+                    },
+                    CapCase {
+                        name: "payments page title",
+                        cap: paymentsapi::MAX_PAGE_TITLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.openPage", "page.title")],
+                        probe: Arc::new(payments::conformance::conformance_page_title_rejected),
+                    },
+                    CapCase {
+                        name: "payments page email",
+                        cap: paymentsapi::MAX_PAGE_EMAIL_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.openPage", "page.email")],
+                        probe: Arc::new(payments::conformance::conformance_page_email_rejected),
+                    },
+                    CapCase {
+                        name: "payments page return url",
+                        cap: paymentsapi::MAX_RETURN_URL_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.openPage", "page.return_url")],
+                        probe: Arc::new(payments::conformance::conformance_page_return_url_rejected),
                     },
                     CapCase {
                         name: "payments refund key",

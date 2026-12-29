@@ -24,6 +24,8 @@ use crate::SECRETS_KEK_ENV;
 
 #[path = "admin_charges.rs"]
 pub(crate) mod charges_page;
+#[path = "admin_pages.rs"]
+pub(crate) mod pages_page;
 #[path = "admin_payouts.rs"]
 pub(crate) mod payouts_page;
 #[path = "admin_refunds.rs"]

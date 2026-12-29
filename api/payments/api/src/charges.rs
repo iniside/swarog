@@ -122,6 +122,7 @@ pub struct Charge {
     /// There in the state `Declined` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decline_reason: Option<DeclineReason>,
+    /// Empty for a charge that was paid on a page ([`crate::Pages`]).
     pub method_id: String,
     pub amount: i64,
     pub currency: String,
@@ -152,7 +153,7 @@ pub struct Charge {
 pub enum ChargeAnswer {
     /// The charge under this key, made now or before, as it stands.
     Charge(Charge),
-    /// The key names a charge with other contents.
+    /// The key names a charge with other contents, or a page ([`crate::Pages`]).
     OtherContents,
     /// Unknown, removed, or another person's.
     NoSuchMethod,

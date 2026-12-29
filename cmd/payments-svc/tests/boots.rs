@@ -16,8 +16,9 @@ use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
 use paymentsapi::{
     CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, Handed, HandedKind, HeldMethodState, Interval,
-    IntervalUnit, Methods, NewCharge, NewSchedule, PayoutLinesAnswer, PayoutState, Payouts, ProviderStatus, Providers,
-    SavedMethods, SavingState, ScheduleAnswer, Schedules, GUEST_ACCOUNT,
+    IntervalUnit, Methods, NewCharge, NewPage, NewSchedule, Page, PageAnswer, PageState, Pages, PayoutLinesAnswer,
+    PayoutState, Payouts, ProviderStatus, Providers, SavedMethods, SavingState, ScheduleAnswer, Schedules,
+    GUEST_ACCOUNT,
 };
 
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
@@ -211,6 +212,7 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
             a_method_is_charged(&ctx, method.clone(), &pool, &svc).await;
             a_period_is_told(&ctx, method.clone(), &pool).await;
             a_payout_is_given_out(caller.clone(), &pool).await;
+            a_page_is_paid(&ctx, &pool, http_port).await;
             a_method_is_removed(caller, method, &pool).await;
             delete_account(&pool, BOB).await;
             wait_marked(&pool, &[ANN, BOB], &svc).await;
@@ -218,6 +220,7 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
             delete_account(&pool, CAT).await;
             wait_for(&pool, "SELECT state = 'removed' FROM payments.customers").await;
             wait_for(&pool, "SELECT state = 'ended' FROM payments.schedules").await;
+            wait_for(&pool, "SELECT state = 'closed' FROM payments.pages WHERE key = 'left'").await;
         }
     }
 
@@ -509,6 +512,57 @@ async fn a_payout_is_given_out(caller: Arc<dyn Caller>, pool: &sqlx::PgPool) {
     payouts.pretend(vec![sale], false).await.unwrap();
     let held = "SELECT count(*) = 1 FROM payments.fake_payout_lines WHERE payment_ref = 'fp_sale'";
     assert!(sqlx::query_scalar::<_, bool>(held).fetch_one(pool).await.unwrap());
+}
+
+/// Another module's process opens a page over the edge; the person pays on it, and it is a charge there. A second one is left
+/// open.
+async fn a_page_is_paid(ctx: &Context, pool: &sqlx::PgPool, http_port: u16) {
+    let pages = ctx
+        .registry()
+        .try_require::<dyn Pages>(paymentsapi::pages_rpc::REGISTRY_KEY)
+        .expect("remote_factories provides the pages");
+    let open = async |key: &str| -> Page {
+        let page = NewPage {
+            caller: "giftcards".into(),
+            key: key.into(),
+            user_id: CAT.into(),
+            amount: 5000,
+            currency: "PLN".into(),
+            title: "Gift card".into(),
+            email: "cat@mail.example".into(),
+            language: "en".into(),
+            return_url: "https://shop.test/cards".into(),
+        };
+        match pages.open_page(page).await.unwrap() {
+            PageAnswer::Page(page) => page,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(open("left").await.state, PageState::Open);
+    let page = open("sale").await;
+    let press = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("http://127.0.0.1:{http_port}{}", page.url.unwrap()))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("choice=pay");
+    let answer = press.send().await.unwrap();
+    assert_eq!(answer.headers()["location"], "https://shop.test/cards");
+    wait_for(
+        pool,
+        "SELECT count(*) = 1 FROM asyncevents.events WHERE topic = 'payments.charge_changed' \
+            AND payload->>'key' = 'sale' AND payload->>'change' = 'succeeded'",
+    )
+    .await;
+    let charges = ctx
+        .registry()
+        .try_require::<dyn Charges>(paymentsapi::charges_rpc::REGISTRY_KEY)
+        .expect("remote_factories provides the charges");
+    let charge = charges.charge_by_key("giftcards".into(), "sale".into()).await.unwrap();
+    assert_eq!(charge.unwrap().id, page.id);
+    let paid = pages.page_by_key("giftcards".into(), "sale".into()).await.unwrap();
+    assert_eq!(paid.unwrap().state, PageState::Paid);
 }
 
 /// Its owner sees and removes it, another module asks for it, and the job has the provider remove it.

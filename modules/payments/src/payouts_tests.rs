@@ -320,6 +320,39 @@ async fn a_signal_that_comes_twice_makes_one_payout_that_is_read_once() {
     assert_eq!(charges, [("l1".to_owned(), "store".to_owned(), mark)]);
 }
 
+/// A paid page has no charge yet when its payment is paid out: the line names the charge it will be.
+#[tokio::test]
+async fn a_line_of_a_page_whose_charge_is_not_made_yet_names_its_key() {
+    let Some(pool) = test_pool().await else { return };
+    let mut pages = two_pages();
+    let mark = unique(&pool).await;
+    pages[0][0].charge_id = Some(mark.clone());
+    let w = world(&pool, pages).await;
+    sqlx::query(
+        "INSERT INTO payments.pages (id, caller, key, user_id, amount, currency, title, language, provider, account, mode, \
+           state, page_ref, expires_at, next_ask_at) \
+         VALUES ($1, 'giftcards', $1, 'u', 1000, 'EUR', 't', 'en', $2, 'a', 'live', 'open', 'r', now(), now())",
+    )
+    .bind(&mark)
+    .bind(w.name)
+    .execute(&pool)
+    .await
+    .unwrap();
+    w.tell(&ready(545)).await;
+    w.read().await;
+    w.is("closed", None).await;
+    let named: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT l.line_ref, l.charge_id, l.charge_caller FROM payments.payout_lines l \
+           JOIN payments.payouts p ON p.id = l.payout_id WHERE p.provider = $1 AND l.charge_key = $2",
+    )
+    .bind(w.name)
+    .bind(&mark)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(named, [("l1".into(), mark.clone(), "giftcards".into())]);
+}
+
 /// No signal came: the daily look finds the payout, on the second page of the list. One by hand is never taken, and
 /// one that is not final is left for later.
 #[tokio::test]

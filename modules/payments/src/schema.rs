@@ -19,6 +19,7 @@
 //!   keep the account from being changed.
 //! - `customers`, `savings`, `methods`, `consents`: saved payment methods, described in `savings_schema`.
 //! - `charges`: what other modules asked to charge, described in `charges_schema`.
+//! - `pages`: payments on the provider's page that become charges, described in `pages_schema`.
 //! - `refunds`, `disputes`, `charge_returns`: the money of charges that goes back, described in `refunds_schema`.
 //! - `schedules`: the dates other modules are told of, described in `schedules_schema`.
 //! - `payouts`, `payout_lines`: what the provider has paid out, described in `payouts_schema`.
@@ -30,8 +31,8 @@ use lifecycle::Ddl;
 use sqlx::PgPool;
 
 use crate::{
-    charges_schema, facts, fake_schema, given_up, methods_schema, payouts_schema, refunds_schema, savings_schema,
-    schedules_schema,
+    charges_schema, facts, fake_schema, given_up, methods_schema, pages_schema, payouts_schema, refunds_schema,
+    savings_schema, schedules_schema,
 };
 
 const SCHEMA_DDL: &str = r#"
@@ -76,7 +77,7 @@ $$;
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     let ddl = facts::with_table(Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL));
     let ddl = methods_schema::with_table(savings_schema::with_tables(ddl));
-    let ddl = refunds_schema::with_tables(charges_schema::with_table(ddl));
+    let ddl = pages_schema::with_table(refunds_schema::with_tables(charges_schema::with_table(ddl)));
     let ddl = payouts_schema::with_tables(schedules_schema::with_table(ddl));
     fake_schema::with_tables(given_up::with_table(ddl))
 }

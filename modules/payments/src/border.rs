@@ -115,6 +115,40 @@ pub struct ChargeRequest {
     pub statement: String,
 }
 
+/// A payment without a saved method, on a page of the provider.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PayPageRequest {
+    /// Our id of the page: the mark its payment carries from the start and the key a repeat is known by.
+    pub page_id: String,
+    pub amount: i64,
+    pub currency: String,
+    /// What is paid for.
+    pub title: String,
+    pub email: String,
+    /// The language of the page: `pl` or `en`.
+    pub language: String,
+    /// Where the person goes back to, paid or not.
+    pub return_url: String,
+    /// When the page is over, in seconds since 1970; the same in every repeat.
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedPage {
+    pub page_ref: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PayPageState {
+    /// It can be paid, or it has a payment that is not decided.
+    Open,
+    /// Paid, with the payment as it is held.
+    Paid(HeldCharge),
+    /// Closed or run out: it can never be paid.
+    Ended,
+}
+
 /// Which payment is looked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChargeQuery {
@@ -388,6 +422,26 @@ pub trait PaymentProvider: Send + Sync {
         Err(ProviderError::Unclear(
             "payouts of this provider cannot be read yet".into(),
         ))
+    }
+
+    /// Whether it has pages for a payment without a saved method. One that has none is never asked for the three below.
+    fn offers_pages(&self) -> bool {
+        false
+    }
+
+    /// Opens the page a person pays on. The same request gets the same page. `Refused` when none was opened.
+    async fn open_page(&self, _request: &PayPageRequest) -> Result<OpenedPage, ProviderError> {
+        Err(ProviderError::Refused("this provider has no payment pages here".into()))
+    }
+
+    async fn page_state(&self, _page_ref: &str) -> Result<PayPageState, ProviderError> {
+        Err(ProviderError::Refused("this provider has no payment pages here".into()))
+    }
+
+    /// Closes a page that is not paid and answers how it stands then. `Open` means that it is not closed: a payment on it is
+    /// being decided.
+    async fn close_page(&self, _page_ref: &str) -> Result<PayPageState, ProviderError> {
+        Err(ProviderError::Refused("this provider has no payment pages here".into()))
     }
 
     /// Checks the signature over the raw bytes, then reads them without asking the provider. `None` for an event the

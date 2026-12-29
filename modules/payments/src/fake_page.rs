@@ -1,5 +1,6 @@
 //! The page of the pretended provider a person saves a card on. It asks for no card data: a button is a card, and
-//! each behaves in one way later. The reference in its address is the only thing that opens it.
+//! each behaves in one way later. The reference in its address is the only thing that opens it. A page to pay on is served at the
+//! same place (`fake_paying`).
 
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderName, StatusCode};
@@ -9,13 +10,14 @@ use axum::{Form, Router};
 use serde::Deserialize;
 use sqlx::PgPool;
 
+use crate::fake_paying;
 use crate::pretended::{Card, PAGE_PREFIX};
 
 const DECLINE: &str = "refuse_saving";
-const GIVE_UP: &str = "give_up";
+pub(crate) const GIVE_UP: &str = "give_up";
 
 /// The page can do nothing but post its form and show its own style.
-const HEADERS: [(HeaderName, &str); 3] = [
+pub(crate) const HEADERS: [(HeaderName, &str); 3] = [
     (header::CACHE_CONTROL, "no-store"),
     (header::REFERRER_POLICY, "no-referrer"),
     (
@@ -24,15 +26,15 @@ const HEADERS: [(HeaderName, &str); 3] = [
     ),
 ];
 
-struct Texts {
-    lang: &'static str,
+pub(crate) struct Texts {
+    pub(crate) lang: &'static str,
     title: &'static str,
     pretended: &'static str,
     choose: &'static str,
     /// In the order of [`Card::ALL`].
     cards: [&'static str; 6],
     decline: &'static str,
-    give_up: &'static str,
+    pub(crate) give_up: &'static str,
     closed: &'static str,
     back: &'static str,
 }
@@ -53,11 +55,11 @@ const EN: Texts = Texts {
     ],
     decline: "Let the bank refuse to save the card",
     give_up: "Give up and go back",
-    closed: "This page is closed. Nothing more can be saved on it.",
+    closed: "This page is closed. Nothing more can be done on it.",
     back: "Go back",
 };
 
-const PL: Texts = Texts {
+pub(crate) const PL: Texts = Texts {
     lang: "pl",
     title: "Udawany operator płatności",
     pretended: "Ta strona tylko udaje. Żadna karta nie jest prawdziwa, żaden bank nie jest pytany i żadne pieniądze \
@@ -73,15 +75,22 @@ const PL: Texts = Texts {
     ],
     decline: "Niech bank odmówi zapisania karty",
     give_up: "Zrezygnuj i wróć",
-    closed: "Ta strona jest zamknięta. Nic więcej nie można na niej zapisać.",
+    closed: "Ta strona jest zamknięta. Nic więcej nie można na niej zrobić.",
     back: "Wróć",
 };
 
 #[derive(Deserialize)]
-struct Shown {
-    open: bool,
-    return_url: Option<String>,
-    language: String,
+pub(crate) struct Shown {
+    pub(crate) open: bool,
+    pub(crate) return_url: Option<String>,
+    pub(crate) language: String,
+    /// What is paid for and how much, on a page to pay on.
+    #[serde(default)]
+    pub(crate) title: String,
+    #[serde(default)]
+    pub(crate) amount: i64,
+    #[serde(default)]
+    pub(crate) currency: String,
 }
 
 #[derive(Deserialize)]
@@ -89,7 +98,7 @@ struct Choice {
     choice: String,
 }
 
-fn texts(language: &str) -> &'static Texts {
+pub(crate) fn texts(language: &str) -> &'static Texts {
     if language == PL.lang {
         &PL
     } else {
@@ -97,14 +106,14 @@ fn texts(language: &str) -> &'static Texts {
     }
 }
 
-fn attr(s: &str) -> String {
+pub(crate) fn attr(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
-fn page(status: StatusCode, t: &Texts, content: &str) -> Response {
+pub(crate) fn page(status: StatusCode, t: &Texts, content: &str) -> Response {
     let html = format!(
         "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>\
@@ -119,8 +128,11 @@ fn page(status: StatusCode, t: &Texts, content: &str) -> Response {
     (status, HEADERS, Html(html)).into_response()
 }
 
+pub(crate) fn button(value: &str, text: &str) -> String {
+    format!("<button name=\"choice\" value=\"{value}\">{text}</button>")
+}
+
 fn form(t: &Texts) -> String {
-    let button = |value: &str, text: &str| format!("<button name=\"choice\" value=\"{value}\">{text}</button>");
     let cards: String = Card::ALL
         .iter()
         .zip(t.cards)
@@ -134,7 +146,7 @@ fn form(t: &Texts) -> String {
     )
 }
 
-fn closed(shown: &Shown) -> Response {
+pub(crate) fn closed(shown: &Shown) -> Response {
     let t = texts(&shown.language);
     let back = shown.return_url.as_deref();
     let back = back.map(|url| format!("<p><a href=\"{}\">{}</a></p>", attr(url), t.back));
@@ -145,8 +157,8 @@ fn closed(shown: &Shown) -> Response {
     )
 }
 
-/// What a question about a saving found; an answer to send when it found none.
-fn found(answer: Result<Option<String>, sqlx::Error>) -> Result<Shown, Box<Response>> {
+/// What a question about a page found; an answer to send when it found none.
+pub(crate) fn found(answer: Result<Option<String>, sqlx::Error>) -> Result<Shown, Box<Response>> {
     let failed = |e: &dyn std::fmt::Display| {
         tracing::error!(error = %e, "payments: the page of the pretended provider failed");
         Box::new((StatusCode::SERVICE_UNAVAILABLE, "not available, try again").into_response())
@@ -156,7 +168,7 @@ fn found(answer: Result<Option<String>, sqlx::Error>) -> Result<Shown, Box<Respo
     serde_json::from_str(&text).map_err(|e| failed(&e))
 }
 
-fn no_page() -> Response {
+pub(crate) fn no_page() -> Response {
     let both = format!(
         "<p lang=\"en\">{}</p><p lang=\"pl\">{} {}</p>",
         EN.closed, PL.pretended, PL.closed
@@ -171,6 +183,9 @@ fn is_reference(saving: &str) -> bool {
 }
 
 async fn show(State(pool): State<PgPool>, Path(saving): Path<String>) -> Response {
+    if fake_paying::is_reference(&saving) {
+        return fake_paying::show(&pool, &saving).await;
+    }
     if !is_reference(&saving) {
         return no_page();
     }
@@ -192,6 +207,9 @@ async fn show(State(pool): State<PgPool>, Path(saving): Path<String>) -> Respons
 }
 
 async fn choose(State(pool): State<PgPool>, Path(saving): Path<String>, Form(made): Form<Choice>) -> Response {
+    if fake_paying::is_reference(&saving) {
+        return fake_paying::choose(&pool, &saving, &made.choice).await;
+    }
     if !is_reference(&saving) {
         return no_page();
     }
@@ -228,4 +246,4 @@ pub(crate) fn router(pool: PgPool) -> Router {
 
 #[cfg(test)]
 #[path = "fake_page_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -8,12 +8,14 @@ use async_trait::async_trait;
 use controlplane::{InvokeCall, Provider};
 use opsapi::{Error, Identity, Status};
 use paymentsapi::{
-    Charges, Handed, HandedKind, Interval, IntervalUnit, Methods, NewCharge, NewSchedule, Payouts, Schedules,
+    Charges, Handed, HandedKind, Interval, IntervalUnit, Methods, NewCharge, NewPage, NewSchedule, Pages, Payouts,
+    Schedules,
 };
 
 use crate::admin::{set_secrets, PaymentsAdmin};
 use crate::charges::Charging;
 use crate::fake::{FAKE, WEBHOOK_SECRET};
+use crate::pages::Paging;
 use crate::payout_lookup::PayoutLookup;
 use crate::registry::Registry;
 use crate::savings::Savings;
@@ -110,6 +112,56 @@ pub fn conformance_charge_key_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_charge_statement_rejected(len: usize) -> bool {
     charge_rejected(len, |charge, text| charge.statement = text)
+}
+
+/// Whether a payment page is refused as invalid once `change` has put a text of `len` bytes into it.
+fn page_rejected(len: usize, change: fn(&mut NewPage, String)) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let mut page = NewPage {
+        caller: "giftcards".into(),
+        key: "sale".into(),
+        user_id: "00000000-0000-4000-8000-000000000001".into(),
+        amount: 1,
+        currency: "PLN".into(),
+        title: "Gift card".into(),
+        email: "a@shop.example".into(),
+        language: "en".into(),
+        return_url: "https://shop.example/".into(),
+    };
+    change(&mut page, "a".repeat(len));
+    let answer = rt.block_on(async {
+        let paging = Paging::new(dead_registry(), Arc::new(bus::Bus::new()));
+        paging.open_page(page).await
+    });
+    matches!(answer, Err(e) if e.status == Status::Invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_page_caller_rejected(len: usize) -> bool {
+    page_rejected(len, |page, text| page.caller = text)
+}
+
+#[doc(hidden)]
+pub fn conformance_page_key_rejected(len: usize) -> bool {
+    page_rejected(len, |page, text| page.key = text)
+}
+
+#[doc(hidden)]
+pub fn conformance_page_title_rejected(len: usize) -> bool {
+    page_rejected(len, |page, text| page.title = text)
+}
+
+#[doc(hidden)]
+pub fn conformance_page_email_rejected(len: usize) -> bool {
+    page_rejected(len, |page, text| page.email = text.replacen('a', "@", 1))
+}
+
+#[doc(hidden)]
+pub fn conformance_page_return_url_rejected(len: usize) -> bool {
+    page_rejected(len, |page, text| page.return_url = text)
 }
 
 /// Whether a refund under a key of `len` bytes is refused as invalid.

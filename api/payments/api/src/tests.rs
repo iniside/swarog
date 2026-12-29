@@ -93,6 +93,32 @@ fn a_charge_is_read_by_the_words_of_its_states() {
     assert_eq!(asked, format!(r#"{{"asked":{charge}}}"#));
 }
 
+/// No route leads to a payment page, and every call may be repeated: the key makes it safe.
+#[test]
+fn a_page_has_no_route_and_can_be_asked_for_again() {
+    assert!(pages_rpc::route_bindings().is_empty());
+    let wire = pages_rpc::wire_ops();
+    let mut methods: Vec<_> = wire.iter().map(|op| op.method).collect();
+    methods.sort();
+    assert_eq!(
+        methods,
+        ["payments.closePage", "payments.openPage", "payments.pageByKey"]
+    );
+    assert!(wire.iter().all(|op| op.retry_mode == RetryMode::OnceAfterReconnect));
+}
+
+#[test]
+fn a_page_is_read_with_words_this_process_does_not_know() {
+    let page = r#"{"id":"p","state":"held","amount":5000,"currency":"PLN","provider":"fake"}"#;
+    let read: Page = serde_json::from_str(page).unwrap();
+    assert_eq!(
+        (read.state, read.url.as_ref(), read.closing),
+        (PageState::Other, None, false)
+    );
+    let not_offered = serde_json::to_string(&PageAnswer::NotOffered).unwrap();
+    assert_eq!(not_offered, r#""not_offered""#);
+}
+
 /// No route leads to a schedule, and every call may be repeated: each says what is to be, not by how much it changes.
 #[test]
 fn a_schedule_has_no_route_and_can_be_asked_for_again() {
