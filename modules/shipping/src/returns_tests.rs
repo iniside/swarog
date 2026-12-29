@@ -26,6 +26,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         price_before_set: None,
         net_price: None,
         net_total: None,
+        extras: Vec::new(),
     };
     Order {
         id: order_id.into(),
@@ -35,6 +36,7 @@ pub(crate) fn bought(order_id: &str, owner: &Identity) -> Order {
         currency: "PLN".into(),
         total: 250,
         lines_total: Some(250),
+        extras_total: None,
         lines: vec![line(0, 2, 100), line(1, 1, 50)],
         delivery: None,
         number: None,

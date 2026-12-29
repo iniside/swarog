@@ -239,6 +239,7 @@ pub(crate) async fn event_lines_on(
             external_ref: l.external_ref,
             quantity: l.quantity,
             unit_price: l.unit_price,
+            extras: Vec::new(),
         })
         .collect())
 }
@@ -268,6 +269,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             price_before_set: l.price_before_set,
             net_price: None,
             net_total: None,
+            extras: Vec::new(),
         });
     }
     let flags: Vec<(String, String, String)> = sqlx::query_as(ATTENTION_SQL)
@@ -353,6 +355,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
             currency: row.currency,
             total: row.total,
             lines_total: Some(lines.iter().map(|l| l.unit_price * l.quantity).sum()),
+            extras_total: None,
             lines,
             delivery,
             number: row.number,

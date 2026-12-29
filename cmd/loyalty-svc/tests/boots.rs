@@ -244,6 +244,7 @@ async fn pay_and_deliver(pool: &sqlx::PgPool, order: &str) {
             external_ref: "SKU-1".into(),
             quantity: 1,
             unit_price: 19_999,
+            extras: Vec::new(),
         }],
         delivery: None,
         company_id: None,

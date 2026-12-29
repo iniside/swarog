@@ -88,6 +88,7 @@ fn retried_job() -> ClaimedJob {
         lines: Some(r#"[{"external_ref":"FURN_0001","quantity":1,"unit_price":4500}]"#.into()),
         delivery: None,
         company_id: None,
+        extras: Vec::new(),
         refunded: false,
         attempts: 2,
         generation: 2,

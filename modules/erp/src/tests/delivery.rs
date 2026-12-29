@@ -56,7 +56,7 @@ impl Kit {
         )
     }
 
-    async fn retry(&self, order_id: &str) -> Result<InvokeOutcome, Error> {
+    pub(super) async fn retry(&self, order_id: &str) -> Result<InvokeOutcome, Error> {
         let admin = ErpAdmin::new(self.svc.clone(), Arc::default());
         let call = InvokeCall {
             module: "erp".into(),
@@ -74,7 +74,7 @@ impl Kit {
     }
 
     /// Runs the job and answers why it parked, after checking that the ERP got nothing.
-    async fn parks(&self, order_id: &str) -> String {
+    pub(super) async fn parks(&self, order_id: &str) -> String {
         assert!(self.run(order_id).await);
         let (state, _, error) = self.job(order_id).await;
         assert_eq!(state, "parked");

@@ -1006,13 +1006,28 @@ checkout with the total shown, sets the address with the email and begins the pa
 - **The cart is emptied on that page** once the order is seen paid, by that order's lines only. A customer who never opens it keeps the lines
   until the next press of "Order and pay", which shows the paid order first. The page sends no mail and shows no address.
 
+### The extras in the ERP order
+
+- An order line can carry extras, such as an engraving or gift wrap. `store.order_paid` tells of each its key, its price for one piece, its
+  ERP product and whether the customer wrote a text (`has_text`), never the text itself. A line without extras has no `extras` field.
+- `erp` keeps them in `erp.order_job_extras`, beside the job and apart from its lines, so the sync waits for the stock of the goods only.
+- The sales order gets a line for each extra, a free one too, right after its goods and with their quantity. The description of that line is
+  the extra's name, Polish when there is one, with the text after a colon: `name` in Odoo, `description` in the lines of the fake ERP.
+- **The text is asked for when the order is sent**, from `Orders::find_order` (`told_by_store` in `modules/erp/src/worker.rs`). Until the store
+  answers every extra of the event, and a text for each that has one, the job waits, says which is missing and asks again. Once the
+  buyer's account is deleted such an order parks with the `address_purged` attention.
+- An extra without an ERP product parks the job. So does a job written by an `erp` that did not know extras: its lines do not add up to the
+  amount paid. Such an order is made by hand as below, with the texts from the shop's order. A job whose extras were all free cannot be told
+  apart, so extras are offered only when every `erp` process knows them.
+- Anonymizing a deleted customer does not clear these descriptions.
+
 ### The delivery in the ERP order
 
 - `erp` keeps the delivery of a paid order in `erp.order_job_deliveries`, beside the job. When its price is above zero the sales
   order gets one more line: the method's ERP product, quantity 1, the price the order paid. A free delivery adds no line. This holds
   for both adapters, and a retry finds the sales order by the order id, so it adds no second line.
-- **The sum is checked first.** Before it creates the sales order the job compares the amount paid with its lines plus the
-  delivery (`ClaimedJob::sales_lines` in `modules/erp/src/worker.rs`). When they differ, or a paid delivery names no ERP product, the job
+- **The sum is checked first.** Before it creates the sales order the job compares the amount paid with its lines, their
+  extras and the delivery (`ClaimedJob::sales_lines` in `modules/erp/src/worker.rs`). When they differ, or a paid delivery names no ERP product, the job
   parks and the ERP gets nothing.
 - **A reference the ERP does not know** parks the job with a message that names it. Create the product in Odoo with that internal
   reference, then press "Try again" on the job in Shop → ERP, "Order jobs needing attention" (role operator or admin; only a parked job has the button).

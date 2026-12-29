@@ -52,7 +52,7 @@ fn bistro() -> OrderCompany {
 }
 
 /// The order as the store answers it, for `company`.
-fn stored(order_id: &str, company: Option<OrderCompany>) -> Order {
+pub(super) fn stored(order_id: &str, company: Option<OrderCompany>) -> Order {
     let order = json!({
         "id": order_id, "user_id": "u", "source": "erp", "state": "paid", "currency": "PLN", "total": 11_898,
         "lines": [], "attention": [], "created_at": "2026-12-20T00:00:00Z",
@@ -87,11 +87,11 @@ impl Kit {
         self.set_contact(order_id, Some("jan@x.io"));
     }
 
-    fn store_answers(&self, order_id: &str, answer: Result<Order, Error>) {
+    pub(super) fn store_answers(&self, order_id: &str, answer: Result<Order, Error>) {
         self.orders.found.lock().unwrap().insert(order_id.into(), answer);
     }
 
-    fn asked(&self, order_id: &str) -> usize {
+    pub(super) fn asked(&self, order_id: &str) -> usize {
         let asked = self.orders.asked.lock().unwrap();
         asked.iter().filter(|id| *id == order_id).count()
     }

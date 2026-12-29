@@ -378,6 +378,7 @@ fn lines(source: &str) -> Vec<Line> {
         external_ref: "DESK-1".into(),
         quantity: 2,
         unit_price: 4_999,
+        extras: Vec::new(),
     }]
 }
 
@@ -855,6 +856,7 @@ pub(crate) mod catalogue;
 mod company;
 mod delivery;
 pub(crate) mod details;
+mod extras;
 pub(crate) mod families;
 mod media;
 pub(crate) mod odoo;

@@ -2,6 +2,7 @@ use sqlx::PgConnection;
 use storeevents::Line;
 
 use crate::adapter::OrderLine;
+use crate::extras;
 
 pub(crate) const ORDER_PAID_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "erp.order-paid.v1",
@@ -21,19 +22,22 @@ pub(crate) const USER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec
 /// The product source store gives products this module feeds.
 pub(crate) const SOURCE: &str = "erp";
 
+fn sold_by_erp(lines: &[Line]) -> impl Iterator<Item = &Line> {
+    lines.iter().filter(|l| l.source == SOURCE)
+}
+
 fn erp_lines(lines: &[Line]) -> Vec<OrderLine> {
-    lines
-        .iter()
-        .filter(|l| l.source == SOURCE)
+    sold_by_erp(lines)
         .map(|l| OrderLine {
             external_ref: l.external_ref.clone(),
             quantity: l.quantity,
             unit_price: l.unit_price,
+            description: None,
         })
         .collect()
 }
 
-// The delivery is kept apart from `lines`: the sync waits for the stock level of every product in `lines`.
+// The delivery and the extras are kept apart from `lines`: the sync waits for the stock level of every product in `lines`.
 const PAID_SQL: &str = "\
 WITH job AS ( \
   INSERT INTO erp.order_jobs (order_id, user_id, currency, total, lines) VALUES ($1, $2, $3, $4, $5::jsonb) \
@@ -43,6 +47,11 @@ WITH job AS ( \
   RETURNING order_id \
 ), company AS ( \
   INSERT INTO erp.order_job_companies (order_id, company_id) SELECT order_id, $9 FROM job WHERE $9::text IS NOT NULL \
+), extras AS ( \
+  INSERT INTO erp.order_job_extras (order_id, place, line_index, extra_key, quantity, unit_price, erp_ref, has_text) \
+  SELECT job.order_id, e.place, e.line_index, e.extra_key, e.quantity, e.unit_price, e.erp_ref, e.has_text \
+    FROM job, jsonb_to_recordset($10::jsonb) AS e(place integer, line_index bigint, extra_key text, quantity bigint, \
+                                                  unit_price bigint, erp_ref text, has_text boolean) \
 ) \
 INSERT INTO erp.order_job_deliveries (order_id, method_key, price, erp_ref) \
 SELECT order_id, $6, $7, $8 FROM job WHERE $6::text IS NOT NULL";
@@ -62,6 +71,8 @@ pub(crate) async fn on_order_paid(conn: &mut PgConnection, e: &storeevents::Orde
         return Ok(());
     }
     let lines = serde_json::to_string(&lines).map_err(bus::Error::from)?;
+    let extras = extras::of_lines(sold_by_erp(&e.lines));
+    let extras = serde_json::to_string(&extras).map_err(bus::Error::from)?;
     sqlx::query(PAID_SQL)
         .bind(&e.order_id)
         .bind(&e.user_id)
@@ -72,6 +83,7 @@ pub(crate) async fn on_order_paid(conn: &mut PgConnection, e: &storeevents::Orde
         .bind(e.delivery.as_ref().map(|d| d.price))
         .bind(e.delivery.as_ref().and_then(|d| d.erp_ref.as_ref()))
         .bind(e.company_id.as_ref())
+        .bind(extras)
         .execute(&mut *conn)
         .await
         .map_err(bus::Error::transport)?;

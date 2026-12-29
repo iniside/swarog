@@ -81,6 +81,7 @@ pub(crate) fn line(quantity: i64, unit_price: i64) -> Line {
         external_ref: "SKU-1".into(),
         quantity,
         unit_price,
+        extras: Vec::new(),
     }
 }
 

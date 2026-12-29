@@ -1,8 +1,8 @@
 //! `erp` — hands paid store orders to the seller's ERP. `store.order_paid` and
 //! `store.order_refunded` write the order outbox in the delivery transaction; the worker, outside
 //! any transaction, searches the ERP for the order id before it creates and confirms the sales
-//! order (with the address from `shippingapi::Shipments`), whose lines, the paid delivery among them,
-//! add up to the amount paid; for a company also with what `storeapi::Orders` says of it. It cancels it on refund, and raises an
+//! order (with the address from `shippingapi::Shipments`), whose lines, the extras and the paid delivery among them,
+//! add up to the amount paid; for a company or extras also with what `storeapi::Orders` says of them. It cancels it on refund, and raises an
 //! attention row when the refund comes after the picking is done. `user.deleted` plants a
 //! tombstone; with `ERP_ANONYMIZE_ON_DELETE` on, a worker anonymizes the deleted user's ERP
 //! customers, again after each later run of an order job that may have made one. On the `erp-sync` schedule the sync worker feeds the ERP's products and levels to
@@ -18,6 +18,7 @@ mod config;
 pub mod conformance;
 mod demo;
 mod demo_media;
+mod extras;
 mod fake;
 mod feed;
 mod media;
@@ -355,6 +356,7 @@ impl Module for ErpModule {
         Ddl::new(pool)
             .sql(SCHEMA_CREATE_DDL)
             .sql(SCHEMA_DDL)
+            .sql(extras::EXTRAS_DDL)
             .sql(SECRETS_DDL)
             .index(
                 "erp.order_jobs_due_idx",

@@ -18,6 +18,7 @@ pub(crate) fn line(title: &str, quantity: i64, unit_price: i64) -> OrderLine {
         price_before_set: None,
         net_price: None,
         net_total: None,
+        extras: Vec::new(),
     }
 }
 
@@ -31,6 +32,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
         currency: "PLN".into(),
         total: 27_350,
         lines_total: Some(25_850),
+        extras_total: None,
         lines: vec![line("Kask Żuraw", 2, 12_900), line("Śruba", 1, 50)],
         delivery: Some(OrderDelivery {
             key: "courier".into(),

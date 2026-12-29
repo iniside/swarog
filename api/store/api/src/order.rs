@@ -49,6 +49,9 @@ pub struct Attention {
 ///
 /// `net_price` and `net_total` are the net amounts of `unit_price` and of that times `quantity`, each rounded on
 /// its own; only the lines of an order with a `company` have them.
+///
+/// `extras` are sold with every piece of the line, at prices beside `unit_price`; absent when there is none and
+/// from an older store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderLine {
     pub index: u32,
@@ -68,6 +71,24 @@ pub struct OrderLine {
     pub net_price: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub net_total: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<OrderLineExtra>,
+}
+
+/// An extra sold with every piece of an order line, such as an engraving, as it was when the order was made: a
+/// later change of the offer changes no order. `unit_price`, in minor units of the order's currency, is for one
+/// piece and is 0 when it was free. `text` is what the customer wrote for it, absent for an extra without a text
+/// and once the account was deleted. `no_return` says that the customer sends the pieces back only when they are
+/// damaged, wrong or not as described.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderLineExtra {
+    pub key: String,
+    pub names: LocalText,
+    pub unit_price: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub no_return: bool,
 }
 
 /// The promo code an order was made with, in capitals, as it was then: a later change of the code
@@ -93,10 +114,11 @@ pub struct OrderSet {
 }
 
 /// An order. Every line has the order's `source`; `total`, in minor units of `currency`, is the amount
-/// due: the sum of the lines plus the price of the delivery.
+/// due: the sum of the lines and of their extras plus the price of the delivery.
 ///
 /// `number` is a short readable name of the order for people; an order without one is named by `id`.
-/// `lines_total` is the sum of the lines at their `unit_price`; `code`, absent for an order without a promo
+/// `lines_total` is the sum of the lines at their `unit_price`, and `extras_total` that of their extras, absent
+/// for an order without extras and from an older store; `code`, absent for an order without a promo
 /// code and from an older store, tells what is already taken off it, and so do `sets`, the product sets it was
 /// made with in the order they were applied, absent when there is none. `delivery` is absent for an order made without a method.
 /// `payable_until` (RFC 3339) is set only while the order can still be paid.
@@ -114,6 +136,8 @@ pub struct Order {
     pub total: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines_total: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras_total: Option<i64>,
     pub lines: Vec<OrderLine>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<OrderDelivery>,

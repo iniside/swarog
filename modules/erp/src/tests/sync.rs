@@ -34,6 +34,7 @@ impl Kit {
                 external_ref: external_ref.into(),
                 quantity,
                 unit_price: 4_999,
+                extras: Vec::new(),
             }],
             delivery: None,
             company_id: None,

@@ -8,12 +8,13 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::adapter::{wrong_currency, ErpAdapter, ErpError, NewSalesOrder, OrderLine, SalesOrderState};
+use crate::extras::{self, JobExtra};
 use crate::service::{internal, Service};
 
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(120);
 /// The bound on each ERP, store or shipping call the worker makes.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-/// The most calls one job makes: search, company, address, create, confirm; each ends, all its HTTP
+/// The most calls one job makes: search, the order at the store, address, create, confirm; each ends, all its HTTP
 /// requests included, within `CALL_TIMEOUT`.
 pub(crate) const CALLS_PER_JOB: u32 = 5;
 pub(crate) const BACKOFF_MAX_SECS: f64 = 300.0;
@@ -34,6 +35,7 @@ UPDATE erp.order_jobs j SET attempts = j.attempts + 1, generation = j.generation
   FROM due LEFT JOIN erp.order_job_deliveries d ON d.order_id = due.order_id \
            LEFT JOIN erp.order_job_companies c ON c.order_id = due.order_id WHERE j.order_id = due.order_id \
 RETURNING j.order_id, j.user_id, j.currency, j.total, j.lines::text, d.method_key, d.price, d.erp_ref, c.company_id, \
+          (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.place)::text FROM erp.order_job_extras e WHERE e.order_id = j.order_id), \
           j.refunded_at IS NOT NULL, j.attempts, j.generation";
 
 const FINISH_JOB_SQL: &str = "\
@@ -88,6 +90,7 @@ pub(crate) struct ClaimedJob {
     pub(crate) delivery: Option<JobDelivery>,
     /// The company the paid event named; `None` for a private order.
     pub(crate) company_id: Option<String>,
+    pub(crate) extras: Vec<JobExtra>,
     pub(crate) refunded: bool,
     pub(crate) attempts: i32,
     pub(crate) generation: i32,
@@ -97,7 +100,7 @@ pub(crate) const BY_HAND: &str =
     "create the sales order in the ERP with the order id as its customer reference, then try again";
 
 impl ClaimedJob {
-    /// The lines of the sales order, the delivery among them when it cost anything; they add up to the
+    /// The lines of the sales order, the extras and, when it cost anything, the delivery among them; they add up to the
     /// amount paid. Otherwise why the job parks: the ERP never gets a smaller order than was paid.
     fn sales_lines(&self) -> Result<Vec<OrderLine>, String> {
         let mut lines: Vec<OrderLine> = match self.lines.as_deref().map(serde_json::from_str) {
@@ -105,6 +108,7 @@ impl ClaimedJob {
             Some(Err(e)) => return Err(format!("unreadable order lines: {e}")),
             None => return Err("the job has no paid order lines".into()),
         };
+        extras::add_lines(&self.extras, &mut lines)?;
         if let Some(d) = self.delivery.as_ref().filter(|d| d.price > 0) {
             let Some(erp_ref) = &d.erp_ref else {
                 return Err(format!(
@@ -116,6 +120,7 @@ impl ClaimedJob {
                 external_ref: erp_ref.clone(),
                 quantity: 1,
                 unit_price: d.price,
+                description: None,
             });
         }
         let sum: i128 = lines
@@ -124,7 +129,7 @@ impl ClaimedJob {
             .sum();
         if sum != i128::from(self.total) {
             return Err(format!(
-                "the customer paid {}, but the lines and the delivery add up to {sum} (minor units of {}); {BY_HAND}",
+                "the customer paid {}, but the lines, the extras and the delivery the job knows add up to {sum} (minor units of {}); {BY_HAND}",
                 self.total, self.currency
             ));
         }
@@ -202,6 +207,7 @@ impl Service {
             Option<i64>,
             Option<String>,
             Option<String>,
+            Option<String>,
             bool,
             i32,
             i32,
@@ -212,7 +218,7 @@ impl Service {
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
-        Ok(row.map(
+        row.map(
             |(
                 order_id,
                 user_id,
@@ -223,26 +229,35 @@ impl Service {
                 price,
                 erp_ref,
                 company_id,
+                extras,
                 refunded,
                 attempts,
                 generation,
-            )| ClaimedJob {
-                order_id,
-                user_id,
-                currency,
-                total,
-                lines,
-                delivery: method_key.zip(price).map(|(method_key, price)| JobDelivery {
-                    method_key,
-                    price,
-                    erp_ref,
-                }),
-                company_id,
-                refunded,
-                attempts,
-                generation,
+            )| {
+                Ok(ClaimedJob {
+                    order_id,
+                    user_id,
+                    currency,
+                    total,
+                    lines,
+                    delivery: method_key.zip(price).map(|(method_key, price)| JobDelivery {
+                        method_key,
+                        price,
+                        erp_ref,
+                    }),
+                    company_id,
+                    extras: extras
+                        .map(|e| serde_json::from_str(&e))
+                        .transpose()
+                        .map_err(internal)?
+                        .unwrap_or_default(),
+                    refunded,
+                    attempts,
+                    generation,
+                })
             },
-        ))
+        )
+        .transpose()
     }
 
     /// Writes only `sent_at` (under the claim's generation) before it creates the sales order, so
@@ -286,7 +301,7 @@ impl Service {
             }
             Some(so) => confirm(adapter, so.id).await,
             None => {
-                let lines = match job.sales_lines() {
+                let mut lines = match job.sales_lines() {
                     Ok(lines) => lines,
                     Err(why) => return Outcome::Park(why),
                 };
@@ -295,7 +310,7 @@ impl Service {
                     Ok(false) => {}
                     Err(e) => return Outcome::Retry(e.msg),
                 }
-                let company = match self.company_of(job).await {
+                let company = match self.told_by_store(job, &mut lines).await {
                     Ok(company) => company,
                     Err(why) => return Outcome::Retry(why),
                 };
@@ -328,22 +343,28 @@ impl Service {
         }
     }
 
-    /// What store says of the company the paid event named. Anything else store answers is a reason to ask
-    /// again: such an order is never sold as a private one. A private order asks nothing.
-    async fn company_of(&self, job: &ClaimedJob) -> Result<Option<OrderCompany>, String> {
-        let Some(company_id) = &job.company_id else {
-            return Ok(None);
+    /// What store says of the company the paid event named, and on `lines` the names and texts of the extras.
+    /// Anything else store answers is a reason to ask again: such an order is never sold as a private one or
+    /// without a text. An order with neither asks nothing.
+    async fn told_by_store(&self, job: &ClaimedJob, lines: &mut [OrderLine]) -> Result<Option<OrderCompany>, String> {
+        let what = match (&job.company_id, job.extras.is_empty()) {
+            (None, true) => return Ok(None),
+            (Some(_), _) => "company",
+            (None, false) => "extras",
         };
         let orders = self.orders().map_err(|e| e.msg)?;
-        let waiting = |why: &str| format!("waiting for the company of the order: {why}");
-        match tokio::time::timeout(CALL_TIMEOUT, orders.find_order(job.order_id.clone())).await {
-            Err(_) => Err(waiting("the store call timed out")),
-            Ok(Err(e)) => Err(waiting(&e.msg)),
-            Ok(Ok(None)) => Err(waiting("the store does not know the order")),
-            Ok(Ok(Some(order))) => match order.company {
-                Some(company) if company.id == *company_id => Ok(Some(company)),
-                _ => Err(waiting("the store did not name the company of the paid order")),
-            },
+        let waiting = |why: &str| format!("waiting for the {what} of the order: {why}");
+        let order = match tokio::time::timeout(CALL_TIMEOUT, orders.find_order(job.order_id.clone())).await {
+            Err(_) => return Err(waiting("the store call timed out")),
+            Ok(Err(e)) => return Err(waiting(&e.msg)),
+            Ok(Ok(None)) => return Err(waiting("the store does not know the order")),
+            Ok(Ok(Some(order))) => order,
+        };
+        extras::describe(&job.extras, &order, lines).map_err(|why| waiting(&why))?;
+        match (&job.company_id, order.company) {
+            (None, _) => Ok(None),
+            (Some(id), Some(company)) if company.id == *id => Ok(Some(company)),
+            _ => Err(waiting("the store did not name the company of the paid order")),
         }
     }
 

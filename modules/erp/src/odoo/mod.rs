@@ -391,11 +391,16 @@ impl ErpAdapter for OdooErp {
             let product = by_ref.get(&line.external_ref).ok_or_else(|| {
                 ErpError::Rejected(format!("odoo: product {:?} is not in the ERP", line.external_ref))
             })?;
-            lines.push(json!([0, 0, {
+            let mut vals = json!({
                 "product_id": product,
                 "product_uom_qty": line.quantity,
                 "price_unit": line.unit_price as f64 / scale,
-            }]));
+            });
+            // Without a `name` Odoo writes the product's own on the line.
+            if let Some(description) = &line.description {
+                vals["name"] = json!(description);
+            }
+            lines.push(json!([0, 0, vals]));
         }
         let country = rpc
             .search_read(

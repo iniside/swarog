@@ -49,6 +49,7 @@ fn a_line_without_a_list_price_is_that_of_an_older_store_or_of_an_order_without_
         "quantity": 2, "unit_price": 4_999,
     });
     let line: OrderLine = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(line.extras, []);
     assert_eq!((line.list_price, &line.set, line.price_before_set), (None, &None, None));
     assert_eq!(serde_json::to_value(line).unwrap(), wire);
 }
@@ -452,6 +453,7 @@ fn wire_types_round_trip() {
         currency: "PLN".into(),
         total: 9_998,
         lines_total: Some(9_998),
+        extras_total: Some(5_000),
         delivery: Some(OrderDelivery {
             key: "courier".into(),
             names: LocalText {
@@ -477,6 +479,13 @@ fn wire_types_round_trip() {
             price_before_set: Some(6_171),
             net_price: Some(4_064),
             net_total: Some(8_128),
+            extras: vec![OrderLineExtra {
+                key: "engraving".into(),
+                names: both("Grawerunek", "Engraving"),
+                unit_price: 2_500,
+                text: Some("Ala".into()),
+                no_return: true,
+            }],
         }],
         attention: vec![
             Attention {

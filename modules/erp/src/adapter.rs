@@ -46,6 +46,9 @@ pub(crate) struct OrderLine {
     pub(crate) external_ref: String,
     pub(crate) quantity: i64,
     pub(crate) unit_price: i64,
+    /// What the line says instead of the ERP product's own name; for an extra it may hold what the customer wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) description: Option<String>,
 }
 
 /// A product the ERP sells, with its stock level as the adapter counts it (for Odoo
@@ -118,7 +121,7 @@ pub(crate) struct NewSalesOrder {
     /// Where the customer wants to hear about the order, for the customer record.
     pub(crate) email: Option<String>,
     pub(crate) currency: String,
-    /// What the customer paid for, the delivery included.
+    /// What the customer paid for, the extras and the delivery included.
     pub(crate) lines: Vec<OrderLine>,
     /// Who buys, when it is a company. An adapter that cannot write it rejects the order: it is never sold as
     /// a private one.

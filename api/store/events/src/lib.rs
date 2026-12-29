@@ -11,8 +11,21 @@ use std::sync::LazyLock;
 use bus::{define, EventType, HistoryPolicy};
 use serde::{Deserialize, Serialize};
 
+/// An extra sold with every piece of a line, such as an engraving. `unit_price`, in minor units, is for one
+/// piece and is 0 when it was free. `erp_ref` is the reference of the ERP product it is sold as. `has_text` says
+/// that the customer wrote a text for it; the event never tells the text, which a consumer reads from the order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineExtra {
+    pub key: String,
+    pub unit_price: i64,
+    #[serde(default)]
+    pub erp_ref: Option<String>,
+    pub has_text: bool,
+}
+
 /// One order line. `kind` is the product's fulfillment kind (`"physical"` today; a
-/// consumer skips kinds it does not handle). `unit_price` is in minor units.
+/// consumer skips kinds it does not handle). `unit_price` is in minor units and never counts the
+/// `extras`, which are left out when the line has none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     pub index: u32,
@@ -22,6 +35,8 @@ pub struct Line {
     pub external_ref: String,
     pub quantity: i64,
     pub unit_price: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<LineExtra>,
 }
 
 /// The delivery a paid order was placed with. `title` is the method's Polish name; `price`, in minor
@@ -37,8 +52,8 @@ pub struct Delivery {
 }
 
 /// An order was paid (a verified provider event or `status()` answer). Every line is priced
-/// in `currency`; `total`, in minor units of `currency`, is the sum of the lines plus the price of
-/// `delivery`, which is `null` when the order has none.
+/// in `currency`; `total`, in minor units of `currency`, is the sum of the lines and of their
+/// extras plus the price of `delivery`, which is `null` when the order has none.
 ///
 /// `company_id` names the company the order was made for and is left out for a private order. The event never
 /// tells the company's name or number: a consumer that needs them reads the order, and must not take an order
@@ -189,7 +204,36 @@ fn sample_lines() -> Vec<Line> {
         external_ref: "SKU-1".to_string(),
         quantity: 2,
         unit_price: 4_999,
+        extras: Vec::new(),
     }]
+}
+
+fn sample_with_extras() -> serde_json::Value {
+    let mut lines = sample_lines();
+    lines[0].extras = vec![
+        LineExtra {
+            key: "engraving".to_string(),
+            unit_price: 2_500,
+            erp_ref: Some("ENGRAVING".to_string()),
+            has_text: true,
+        },
+        LineExtra {
+            key: "wrap".to_string(),
+            unit_price: 0,
+            erp_ref: None,
+            has_text: false,
+        },
+    ];
+    serde_json::to_value(OrderPaid {
+        order_id: "order-1".to_string(),
+        user_id: "user-1".to_string(),
+        currency: "PLN".to_string(),
+        total: 14_998,
+        lines,
+        delivery: None,
+        company_id: None,
+    })
+    .expect("OrderPaid serializes to json")
 }
 
 fn sample_paid(delivery: Option<Delivery>, company_id: Option<&str>) -> serde_json::Value {
@@ -242,6 +286,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
         ("store.order_paid", 1, sample_paid(Some(sample_delivery(None)), None)),
         ("store.order_paid", 1, sample_paid(None, None)),
         ("store.order_paid", 1, sample_paid(None, Some("company-1"))),
+        ("store.order_paid", 1, sample_with_extras()),
         (
             "store.order_refunded",
             1,

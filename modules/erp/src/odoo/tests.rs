@@ -35,11 +35,13 @@ fn order(currency: &str) -> NewSalesOrder {
                 external_ref: "FURN_0001".into(),
                 quantity: 2,
                 unit_price: 4_500,
+                description: None,
             },
             OrderLine {
                 external_ref: "odoo-31".into(),
                 quantity: 1,
                 unit_price: 1_999,
+                description: None,
             },
         ],
         company: None,
@@ -308,7 +310,7 @@ fn queue_catalog(odoo: &OdooDouble) {
 }
 
 #[tokio::test]
-async fn one_product_at_two_prices_is_two_lines_of_the_sales_order() {
+async fn one_product_at_two_prices_is_two_lines_and_a_description_is_the_name_of_its_line() {
     let odoo = OdooDouble::start().await;
     queue_catalog(&odoo);
     odoo.reply("res.partner", "search_read", 200, json!([{"id": 55}]));
@@ -325,6 +327,7 @@ async fn one_product_at_two_prices_is_two_lines_of_the_sales_order() {
         external_ref: "FURN_0001".into(),
         quantity: 1,
         unit_price: 4_050,
+        description: Some("Grawerunek: Ala".into()),
     };
     odoo.odoo().create_sales_order(&split).await.unwrap();
     let seen = odoo.seen();
@@ -333,7 +336,7 @@ async fn one_product_at_two_prices_is_two_lines_of_the_sales_order() {
         create.body["vals_list"][0]["order_line"],
         json!([
             [0, 0, {"product_id": 21, "product_uom_qty": 2, "price_unit": 45.0}],
-            [0, 0, {"product_id": 21, "product_uom_qty": 1, "price_unit": 40.5}],
+            [0, 0, {"product_id": 21, "product_uom_qty": 1, "price_unit": 40.5, "name": "Grawerunek: Ala"}],
         ])
     );
 }
@@ -780,6 +783,7 @@ async fn the_demo_odoo_takes_an_order_through_confirm_and_cancel() {
         external_ref: product.external_ref.clone(),
         quantity: 1,
         unit_price: product.price.unwrap(),
+        description: None,
     }];
     let id = adapter.create_sales_order(&order).await.unwrap();
     let found = adapter.find_sales_order(&reference).await.unwrap().unwrap();

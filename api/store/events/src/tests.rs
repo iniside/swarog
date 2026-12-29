@@ -2,9 +2,9 @@ use bus::HistoryPolicy;
 use serde_json::json;
 
 use crate::{
-    CompanyApprovalChanged, CompanyApprovalState, Delivery, Line, OrderPaid, OrderRefunded, OrderShortOfStock,
-    PartialRefundOutcome, PartialRefundSettled, RefundReason, COMPANY_APPROVAL_CHANGED, ORDER_PAID, ORDER_REFUNDED,
-    ORDER_SHORT_OF_STOCK, PARTIAL_REFUND_SETTLED,
+    CompanyApprovalChanged, CompanyApprovalState, Delivery, Line, LineExtra, OrderPaid, OrderRefunded,
+    OrderShortOfStock, PartialRefundOutcome, PartialRefundSettled, RefundReason, COMPANY_APPROVAL_CHANGED, ORDER_PAID,
+    ORDER_REFUNDED, ORDER_SHORT_OF_STOCK, PARTIAL_REFUND_SETTLED,
 };
 
 #[test]
@@ -29,6 +29,7 @@ fn golden_samples_cover_every_topic_and_round_trip() {
     assert_eq!(
         topics,
         [
+            ("store.order_paid", 1),
             ("store.order_paid", 1),
             ("store.order_paid", 1),
             ("store.order_paid", 1),
@@ -85,6 +86,7 @@ fn order_paid_wire_shape() {
             external_ref: "r".into(),
             quantity: 2,
             unit_price: 5,
+            extras: Vec::new(),
         }],
         delivery: None,
         company_id: None,
@@ -128,8 +130,20 @@ fn order_paid_wire_shape() {
     paid.company_id = Some("c".into());
     wire["company_id"] = json!("c");
     assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
-    let stored: OrderPaid = serde_json::from_value(wire).expect("an event with a company parses");
+    let stored: OrderPaid = serde_json::from_value(wire.clone()).expect("an event with a company parses");
     assert_eq!(stored, paid);
+
+    paid.lines[0].extras = vec![LineExtra {
+        key: "engraving".into(),
+        unit_price: 4,
+        erp_ref: None,
+        has_text: true,
+    }];
+    wire["lines"][0]["extras"] = json!([{"key": "engraving", "unit_price": 4, "has_text": true}]);
+    let stored: OrderPaid = serde_json::from_value(wire.clone()).expect("an extra without the erp_ref key parses");
+    assert_eq!(stored, paid);
+    wire["lines"][0]["extras"][0]["erp_ref"] = json!(null);
+    assert_eq!(serde_json::to_value(&paid).expect("serializes"), wire);
 }
 
 #[test]
