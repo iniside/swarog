@@ -108,8 +108,29 @@ function Order({ id, userId }: { id: string; userId: string }) {
     );
   }
   // Somebody else's order and an unknown id are told alike.
-  if (!order) return <Unshown title={x.none} body={x.noneBody} />;
+  if (!order) return <NoOrder id={id} userId={userId} />;
   return <Shown order={order} userId={userId} read={read} />;
+}
+
+/** A guest may have followed the link of a mail to an order of their account. */
+function NoOrder({ id, userId }: { id: string; userId: string }) {
+  const x = useText(orderText);
+  const c = useText(checkoutText);
+  const me = useMe(userId);
+  const guest = me.status === 'ready' && me.data.guest;
+  return (
+    <Unshown
+      title={x.none}
+      body={guest ? `${x.noneBody} ${x.noneGuest}` : x.noneBody}
+      action={
+        guest && (
+          <Link to="/signin" state={{ from: `/orders/${encodeURIComponent(id)}`, notTheGuests: true }} className={buttonClass({ variant: 'primary', size: 'lg' })}>
+            {c.signIn}
+          </Link>
+        )
+      }
+    />
+  );
 }
 
 function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read: OrderRead }) {

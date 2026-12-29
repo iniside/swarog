@@ -76,10 +76,14 @@ fn written(kind: MailKind, language: Option<&str>, tracking: &str) -> Mail {
 }
 
 const PL_END: &str = "\nStronę zamówienia otworzysz tutaj:\nhttps://shop.example/kovan/#/orders/o-1\n\n\
-    Jeśli zamówienie złożono bez konta, strona otworzy się tylko w przeglądarce, w której je złożono.\n\n\
+    Jeśli zamówienie złożono bez konta, strona otworzy się tylko w przeglądarce, w której je złożono, \
+    dopóki nikt się tam nie wyloguje ani nie zaloguje na inne konto. Jeśli podczas tej wizyty założono konto, \
+    strona otworzy się po zalogowaniu się na nie.\n\n\
     Jeśli to nie Twoje zamówienie, zignoruj tę wiadomość.\n";
 const EN_END: &str = "\nOpen the page of the order here:\nhttps://shop.example/kovan/#/orders/o-1\n\n\
-    If the order was made without an account, the page opens only in the browser that ordered.\n\n\
+    If the order was made without an account, the page opens only in the browser that ordered, \
+    until someone there signs out or signs in to another account. If an account was created during that visit, \
+    the page opens after signing in to it.\n\n\
     If this is not your order, ignore this message.\n";
 
 #[test]

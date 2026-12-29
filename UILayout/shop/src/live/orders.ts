@@ -4,6 +4,7 @@ import { ApiError } from '../api/error';
 import type { Locker } from './lockers';
 import type { Address } from './account/addresses';
 import { Refused, send } from './account/api';
+import type { Ask } from './account/api';
 import type { LocalText } from './catalog';
 import { connect } from './client';
 import { vatOf } from './quote';
@@ -217,6 +218,12 @@ const ORDERS_PER_PAGE = 10;
 
 /** The user's orders, one page, newest first; an empty `next` says there is no other. */
 export const listOrders = (cursor: string, as: string) => orderPage('/store/orders/list', cursor, as, (item) => toOrder(item));
+
+export async function hasOrders(ask: Ask): Promise<boolean> {
+  const { items, next_cursor: next } = fields(await ask('POST', '/store/orders/list', { cursor: '', limit: ORDERS_PER_PAGE }));
+  if (!Array.isArray(items) || typeof next !== 'string') throw new Refused(0);
+  return items.length > 0 || next !== '';
+}
 
 /** `only` are the fields that narrow the list down. */
 export async function orderPage<T>(route: string, cursor: string, as: string, read: (item: unknown) => T, only: object = {}): Promise<Page<T>> {

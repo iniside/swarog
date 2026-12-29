@@ -901,7 +901,14 @@ checkout with the total shown, sets the address with the email and begins the pa
   says to try later. A `paid_after_cancel` order is told that it is back, unless it is also short of stock.
 - **The points of a paid order** stand on that page (`useOrderPoints.ts`): how many it brings, from when they can be used and what was taken back. They are asked for with every
   read of the order, and up to four times more while `loyalty` may not have heard of the payment, the delivery or a refund, one of a part too. Without an answer, and for a company's order,
-  there is no line. A guest reads that the points last only as long as the visit, since registering in the shop makes another user ([loyalty.md](loyalty.md)).
+  there is no line. A guest reads that the points last only as long as the visit unless they register, which keeps their user and so the points ([loyalty.md](loyalty.md)).
+- **A guest and an account.** Registering at `/register` keeps the user, so orders, returns, points, reviews and alerts stay ([accounts-oidc.md](accounts-oidc.md), A guest registers).
+  Signing in to an account the guest already has (`/signin`, also offered from `/register` and after its 409 for a taken email) moves nothing: the page first says what stays behind and that mails
+  about an order still go to its address, and asks for a yes (`account/GuestQuestion.tsx`). A guest with neither an order nor a product alert is not asked; when that cannot be read, they are.
+  Both are read again just before the login is sent, so an order made meanwhile in another tab is asked about too.
+  The cart, with its code, and the wish list go along, since the browser holds them. After it the customer lands on the page asked for, or on their orders when that was an order of the guest.
+  A guest who opens an order that is not theirs, as from a mail of their account, is offered the same way in and lands on that order;
+  one who registers instead lands on their orders.
 - **The cart is emptied on that page** once the order is seen paid, by that order's lines only. A customer who never opens it keeps the lines
   until the next press of "Order and pay", which shows the paid order first. The page sends no mail and shows no address.
 
@@ -1031,7 +1038,8 @@ for trying the shop out only. It takes any number and keeps the way of each parc
   | `refunded` | `store.order_refunded`, never a chargeback | The total, and that the bank may take a few days | For an order without a shipment, which has no email |
 
   Nothing is sent for an order that was never paid. A customer whose order was refunded before the `paid` mail went out gets only `refunded`.
-- Each mail links to `<shop>/#/orders/<id>` and says that without an account the page opens only in the browser that ordered. Titles,
+- Each mail links to `<shop>/#/orders/<id>` and says that without an account the page opens only in the browser that ordered, until someone signs out
+  there or signs in to another account, and that an account created during that visit opens it after signing in. Titles,
   names and numbers are put on one line without invisible characters (`modules/shipping/src/order_mail_text.rs`).
 - **How it is sent.** The change adds a row to `shipping.order_mail_jobs` in its own transaction. A worker reads the order from store
   (`Orders::find_order`), then, under the user's lock, reads the email and the language, requests the mail (`mail.send_requested`) and marks the

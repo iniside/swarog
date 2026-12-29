@@ -49,7 +49,8 @@ Sign-in and registration (`src/live/account/`) use the server's shop session rou
 their orders, the profile, saved addresses, sessions, the password and deleting the account; `/goodbye` follows a deletion.
 A signed-in guest who registers at `/register` keeps their user (`session.register`); every tab reads again what it shows by person. The page of a guest's order
 offers it (`src/live/GuestOffer.tsx`), with the email typed for that order (`checkout/orderEmail.ts`, in this browser until the guest registers or signs out), and
-signing out as a guest with orders, or when they cannot be read, is asked about first. `/forgot`
+signing out as a guest with orders, or when they cannot be read, is asked about first. A guest may sign in at `/signin` to an account they have
+(`session.login`): `src/live/account/GuestQuestion.tsx` first says what stays behind, unless they have neither an order nor an alert, which is read again before the sign-in is sent. `/forgot`
 asks for a password reset; `/reset` and `/verify` are where the mailed links lead, and take the token out of the address
 before anything else runs.
 

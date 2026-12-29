@@ -20,8 +20,8 @@ The fields are described in `api/loyalty/api/src/lib.rs`. An error, a 404 of an 
 "switched off" or "no points"; a page then leaves the points out. The database being away is a 503. The dev role of the storefront
 holds all three.
 
-A guest's points stay with the guest's user, which lasts as long as its cookie. Registering in the live shop makes a new user and does
-not bring them over; only `accounts.link` gives the same user a login, and no page of the shop calls it.
+A guest's points stay with the guest's user, which lasts as long as its cookie. Registering in the live shop keeps that user, so the points
+stay; signing in to an account the guest already has leaves them behind, and the page says so first.
 
 - Each call is one statement (`modules/loyalty/src/reading.rs`), so the balance and the waiting points together are the whole
   ledger of the person. The balance counts corrections and spending and can be below zero.

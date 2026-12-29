@@ -3,8 +3,10 @@ import { Link, useLocation } from 'react-router';
 import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Modal } from '@kovan/ds/components/Overlay';
 import { useText } from '../../i18n/core';
-import { listOrders } from '../orders';
+import { hasOrders } from '../orders';
+import { askAs } from './api';
 import { loadMe } from './me';
+import { wayBack } from './rules';
 import { session, useAccount } from './session';
 import { accountText } from './text';
 
@@ -14,8 +16,7 @@ type Loss = 'orders' | 'unread';
 async function lossOf(userId: string): Promise<Loss | undefined> {
   try {
     if (!(await loadMe(userId)).guest) return undefined;
-    const { orders, next } = await listOrders('', userId);
-    return orders.length > 0 || next !== '' ? 'orders' : undefined;
+    return (await hasOrders(askAs(userId))) ? 'orders' : undefined;
   } catch {
     return 'unread';
   }
@@ -62,7 +63,7 @@ export function useSignOut(leave: () => Promise<number> = session.signOut) {
 export function SignOutButton({ busy, failed, loss, stay, go, signOut, label }: ReturnType<typeof useSignOut> & { label?: string }) {
   const text = useText(accountText);
   const { guestsCannotRegister } = useAccount();
-  const { pathname, search } = useLocation();
+  const location = useLocation();
   return (
     <>
       <Button variant="secondary" size="sm" loading={busy} onClick={() => void signOut()}>
@@ -84,7 +85,7 @@ export function SignOutButton({ busy, failed, loss, stay, go, signOut, label }: 
               {text.leaveStay}
             </Button>
             {!guestsCannotRegister && (
-              <Link to="/register" state={{ from: pathname + search }} onClick={stay} className={buttonClass({ variant: 'primary' })}>
+              <Link to="/register" state={wayBack(location)} onClick={stay} className={buttonClass({ variant: 'primary' })}>
                 {text.register}
               </Link>
             )}

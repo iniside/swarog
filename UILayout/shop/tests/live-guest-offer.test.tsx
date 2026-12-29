@@ -270,6 +270,17 @@ describe('signing out', () => {
     expect(server.count(LOGOUT)).toBe(0);
   });
 
+  it.each(['/register', '/signin'])('leads from %s to registering with what that page was given', async (path) => {
+    browser();
+    const given = { from: '/checkout', order: 'o1' };
+    app.useSettings.setState({ lang: 'en' });
+    const router = createMemoryRouter(app.routes, { initialEntries: [{ pathname: path, state: given }] });
+    render(<RouterProvider router={router} />);
+    await press();
+    await click(within(await screen.findByRole('dialog')).getByRole('link', { name: 'Create an account' }));
+    expect(router.state.location).toMatchObject({ pathname: '/register', state: given });
+  });
+
   it.each([
     ['the orders', ORDERS],
     ['who this is', ME],

@@ -96,7 +96,7 @@ export function SessionsPage() {
             <Button variant="ghost" onClick={() => setEnding(undefined)}>
               {shared.cancel}
             </Button>
-            <Button variant="danger" loading={ending?.busy} onClick={() => ending && void end(ending)}>
+            <Button variant="danger" loading={ending?.busy} disabled={ending?.entry.id === sid && me.status === 'loading'} onClick={() => ending && void end(ending)}>
               {text.end}
             </Button>
           </>
@@ -105,7 +105,7 @@ export function SessionsPage() {
         {ending &&
           (ending.entry.id === sid ? (
             <p>
-              {text.endCurrent} {me.status !== 'ready' ? account.leaveUnread : me.data.guest && text.endGuest}
+              {text.endCurrent} {me.status === 'loading' ? account.checking : me.status === 'error' ? account.leaveUnread : me.data.guest && text.endGuest}
             </p>
           ) : (
             <p>{text.endOther(nameOf(text, ending.entry))}</p>

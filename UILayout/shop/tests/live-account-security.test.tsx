@@ -205,6 +205,24 @@ describe('the sessions page', () => {
     await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain('You are a guest'));
   });
 
+  it('claims nothing while it is still being asked who this is, and ends nothing before', async () => {
+    const server = accounts({ provider: 'guest' });
+    server.cookie = server.open('ann');
+    let answer!: () => void;
+    server.hold['/accounts/me'] = new Promise((done) => (answer = done));
+    await open('/account/sessions');
+    await screen.findByRole('list', { name: 'Your sessions' });
+    await press('Sign out of Firefox on Windows');
+    const dialog = within(screen.getByRole('dialog'));
+    const end = dialog.getByRole<HTMLButtonElement>('button', { name: 'Sign out' });
+    expect(dialog.queryByText(/We could not check/)).toBeNull();
+    expect(dialog.getByText(/Checking your session/)).toBeTruthy();
+    expect(end.disabled).toBe(true);
+    await act(async () => answer());
+    await waitFor(() => expect(dialog.getByText(/You are a guest/)).toBeTruthy());
+    expect(end.disabled).toBe(false);
+  });
+
   it('reads browsers and systems out of the header', () => {
     expect(describeAgent('Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36')).toEqual({ browser: 'Chrome', system: 'Android' });
     expect(describeAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/141.0 Safari/537.36 Edg/141.0')).toEqual({ browser: 'Edge', system: 'macOS' });

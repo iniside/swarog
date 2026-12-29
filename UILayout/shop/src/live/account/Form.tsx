@@ -16,6 +16,7 @@ import type { useMe } from './useMe';
 export interface Refusal {
   title: string;
   body: string;
+  action?: ReactNode;
 }
 
 export type Errors = Partial<Record<string, string>>;
@@ -71,8 +72,8 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
   return { errors, busy, submit, status, alert };
 }
 
-/** `check` answers the message of each wrong field by its input's id, in page order; `send` answers the route's status, or `A` for an end that has none. */
-export function useAuthForm<A = never>({ check, send, refusal }: { check: () => Errors; send: () => Promise<number | A>; refusal: (answer: number | A) => Refusal }) {
+/** `check` answers the message of each wrong field by its input's id, in page order; `send` answers the route's status, or `A` for an end that has none; `landing` is the page after a 200, by default the one asked for. Without a refusal to word there is no alert. */
+export function useAuthForm<A = never>({ check, send, refusal, landing = returnPath }: { check: () => Errors; send: () => Promise<number | A>; refusal: (answer: number | A) => Refusal | undefined; landing?: (state: unknown) => string }) {
   const [errors, setErrors] = useState<Errors>({});
   const [status, setStatus] = useState<number | A>();
   const [busy, setBusy] = useState(false);
@@ -100,22 +101,23 @@ export function useAuthForm<A = never>({ check, send, refusal }: { check: () => 
     const answer = await send();
     setBusy(false);
     if (answer === 200) {
-      void navigate(returnPath(state), { replace: true });
+      void navigate(landing(state), { replace: true });
       return;
     }
     setStatus(() => answer);
     setRefused((n) => n + 1);
   }
 
+  const said = status === undefined ? undefined : refusal(status);
   return {
     errors,
     busy,
     submit,
     alert:
-      status === undefined ? null : (
+      said === undefined ? null : (
         <div ref={alert} tabIndex={-1} className="focus-ring rounded-skin">
-          <Banner tone="danger" title={refusal(status).title}>
-            {refusal(status).body}
+          <Banner tone="danger" title={said.title} action={said.action}>
+            {said.body}
           </Banner>
         </div>
       ),

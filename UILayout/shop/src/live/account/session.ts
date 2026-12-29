@@ -32,6 +32,17 @@ export type Deletion = number | 'kept' | 'unknown';
  */
 export type Registration = number | 'ended' | 'already' | 'absent' | 'kept' | 'gone' | 'unsure';
 
+/** What a guest would leave behind for good; `unread`: nobody could tell. */
+export type Stake = 'some' | 'unread';
+
+/**
+ * How a sign-in ended: 200 is signed in, any other number the status of a refusal. Nothing was sent after `changed`,
+ * another session is here than the page showed, and after a `Stake`, which the guest has to agree to leave first. The
+ * rest follow a lost answer to a guest: `kept` is still the guest, `gone` has no session any more, `unsure` could not
+ * find out.
+ */
+export type Login = number | Stake | 'changed' | 'kept' | 'gone' | 'unsure';
+
 export interface RegisterForm {
   email: string;
   password: string;
@@ -288,9 +299,36 @@ export function createSession() {
 
     retry: () => refresh(),
 
-    /** Answers the route's status; 200 is signed in. `refused` gets the server's words for any other. */
+    /** For a caller that has just refreshed: it replaces whatever session is there. Answers the route's status; 200 is signed in. `refused` gets the server's words for any other. */
     signIn(route: 'login' | 'guest', body: object, refused?: (reason: string) => void): Promise<number> {
       return browserLock(() => enter(route, body, refused));
+    },
+
+    /**
+     * Signs whoever a refresh says is there in to an account: a visitor, or a guest, who stays the guest they were unless
+     * it goes through. While nobody says who is there nothing is sent. `atStake` tells by the access token what a guest
+     * would leave; it is absent once they agreed to leave this session.
+     */
+    login(body: object, atStake?: (access: string) => Promise<Stake | undefined>): Promise<Login> {
+      const { userId, sid } = state.getState();
+      return browserLock(async () => {
+        const renewed = await renew();
+        // Without a session there is nothing to lose.
+        if (renewed === 401) return enter('login', body);
+        if (renewed !== 200) return renewed;
+        const now = state.getState();
+        if (now.userId !== userId || now.sid !== sid) return 'changed';
+        const stake = await atStake?.(token);
+        if (stake) return stake;
+        const status = await enter('login', body);
+        if (!answerLost(status)) return status;
+        const after = await renew();
+        if (after === 401) return 'gone';
+        if (after !== 200) return 'unsure';
+        if (state.getState().userId === userId) return 'kept';
+        channel?.postMessage('in');
+        return 200;
+      });
     },
 
     /**

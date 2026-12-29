@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router';
 import { Button } from '@kovan/ds/components/Button';
 import { useText } from '../../i18n/core';
+import { wayBack } from './rules';
 import { session, useAccount } from './session';
 import { SignOutButton, useSignOut } from './SignOut';
 import { accountText } from './text';
@@ -16,10 +17,8 @@ export function HeaderAccount() {
   useEffect(() => session.start(), []);
 
   if (status === 'signedOut') {
-    // From the sign-in pages themselves, keep the page first asked for.
-    const own = location.pathname === '/signin' || location.pathname === '/register';
     return (
-      <Link to="/signin" state={own ? location.state : { from: location.pathname + location.search }} className={link}>
+      <Link to="/signin" state={wayBack(location)} className={link}>
         {text.signIn}
       </Link>
     );

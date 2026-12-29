@@ -323,6 +323,10 @@ from the gateway.
 - An access token from before is refused by accounts at once and by the gateway from its next pull of the token state. Until then it
   can still act, also link a login or create a personal access token, as after a password change.
 - A device secret whose guest registered is a 401 and never makes a user, also when it was verified just before.
+- A guest who has an account signs in with `POST /accounts/session/login` instead. That ends the guest's session and moves nothing to
+  the account; a refusal leaves the cookie and the guest as they were. The shop's page refreshes before every login, since the login ends
+  whatever session the browser holds, and sends nothing while nobody says who is there or when it finds a session it did not show. After
+  a guest's lost answer it refreshes again to see whose session it holds (`session.login`).
 
 ### Reset by mail
 

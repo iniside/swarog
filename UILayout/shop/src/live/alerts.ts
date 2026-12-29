@@ -5,7 +5,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiKey } from './client';
-import { Refused, send, statusOf } from './account/api';
+import { askAs, isAbsent, Refused, send, statusOf } from './account/api';
+import type { Ask } from './account/api';
 import { session } from './account/session';
 
 export type AlertKind = 'stock' | 'price';
@@ -55,6 +56,19 @@ const same = (productId: string, kind: AlertKind) => (alert: Alert) => alert.kin
 
 const signedIn = (user: string) => session.state.getState().userId === user;
 
+async function readAlerts(ask: Ask): Promise<Alerts> {
+  try {
+    const { items, can_ask: canAsk } = ((await ask('GET', '/wishes/alerts')) ?? {}) as { items?: unknown; can_ask?: unknown };
+    if (!Array.isArray(items)) throw new Refused(0);
+    return { status: 'ready', items: items.map(readAlert), canAsk: canAsk === true };
+  } catch (error) {
+    if (isAbsent(error)) return { status: 'absent', items: [], canAsk: false };
+    throw error;
+  }
+}
+
+export const hasAlerts = async (ask: Ask) => (await readAlerts(ask)).items.length > 0;
+
 /**
  * The alerts of one user. Mount it under a key of the user id: what it holds is that user's alone.
  */
@@ -73,12 +87,9 @@ export function useAlerts(user: string) {
       before = writes.current;
       next = undefined;
       try {
-        const { items, can_ask: canAsk } = ((await send('GET', '/wishes/alerts', undefined, user)) ?? {}) as { items?: unknown; can_ask?: unknown };
-        if (!Array.isArray(items)) throw new Refused(0);
-        next = { status: 'ready', items: items.map(readAlert), canAsk: canAsk === true };
-      } catch (error) {
-        const status = statusOf(error);
-        if (status === 404 || status === 403) next = { status: 'absent', items: [], canAsk: false };
+        next = await readAlerts(askAs(user));
+      } catch {
+        // Told as a failed read below.
       }
     } while (before !== writes.current && mine === turn.current);
     if (mine !== turn.current) return next;

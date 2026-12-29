@@ -49,6 +49,15 @@ export function emailIn(state: unknown): string {
   return typeof email === 'string' ? email : '';
 }
 
+/** The state for a link to the sign-in pages: the page to come back to, and from those pages themselves what they were given. */
+export const wayBack = ({ pathname, search, state }: { pathname: string; search: string; state: unknown }): unknown => (/^\/(signin|register)$/.test(pathname) ? state : { from: pathname + search });
+
+/** For a guest who registers: an order they were not shown does not open in the new account either. */
+export function afterRegistering(state: unknown): object | null {
+  const { notTheGuests, ...rest } = (state ?? {}) as { notTheGuests?: unknown };
+  return notTheGuests === true ? { ...rest, from: '/account/orders' } : (state as object | null);
+}
+
 /** The page to show after signing in: the one asked for, only when it is a page of this app. */
 export function returnPath(state: unknown): string {
   const from = (state as { from?: unknown } | null)?.from;
