@@ -8,7 +8,7 @@ here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
 armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
 on the page of the provider, see it and remove it, and another module charges it without the person and is told when the next period of a schedule is due. Two providers are
-known, the pretended one and Stripe, which only saves and removes cards yet. A charge can be cancelled and, once it is paid, given back whole or in part.
+known, the pretended one and Stripe, which cannot give money back yet. A charge can be cancelled and, once it is paid, given back whole or in part.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -78,18 +78,19 @@ Disputes, refunds made at the provider and payments paid later are moves of the 
 
 ## Stripe
 
-`modules/payments/src/stripe.rs` over `stripe_client.rs`, with what is shared with `store` in `shared/stripe-wire`. **It saves
-and removes cards and cannot charge yet**: a charge or refund is refused before anything is sent, a lookup of a payment
-answers that it cannot tell, and the panels on the admin page say so.
+`modules/payments/src/stripe.rs` over `stripe_client.rs`, with what is shared with `store` in `shared/stripe-wire`. It saves and
+removes cards and charges them (`stripe_charges.rs`). **It cannot give money back yet**: a refund that is asked for waits, refunds and
+disputes at Stripe are not told, and the panels on the admin page say so.
 
 **Setting it up.** The panel **Stripe** takes a secret key of one account (`sk_test_`, `sk_live_`, or `rk_` with the rights to
-write customers, payment methods, setup intents and Checkout sessions and to read its account; keys of an organization are
+write customers, payment methods, setup intents, payment intents and Checkout sessions and to read its account; keys of an organization are
 refused) and the signing secret (`whsec_`) of a webhook endpoint of its own at `https://<host>/payments/webhooks/stripe`, beside
 the one of the shop. The endpoint sends `checkout.session.completed`, `checkout.session.expired`, `payment_method.detached`,
-`payment_method.updated`, `payment_method.automatically_updated` and `customer.deleted`. The account comes from `GET /v1/account`, the
+`payment_method.updated`, `payment_method.automatically_updated`, `customer.deleted`, `payment_intent.succeeded`,
+`payment_intent.payment_failed`, `payment_intent.requires_action` and `payment_intent.canceled`. The account comes from `GET /v1/account`, the
 mode from the beginning of the key.
 Every request names the version `2024-10-28.acacia`. The newest one no longer takes `payment_method_types` for a page. Of a webhook
-only ids, the mark and the label of a card are read, which the version of the endpoint does not change.
+only ids, the mark, the label of a card and the state, amount, currency and last error of a payment are read. The endpoint has an API version of its own.
 
 | Call | Requests | Documentation at docs.stripe.com |
 |---|---|---|
@@ -98,10 +99,14 @@ only ids, the mark and the label of a card are read, which the version of the en
 | `remove_method` | `POST /v1/payment_methods/{id}/detach`; after a refusal `GET` of the method | `api/payment_methods/detach` |
 | `remove_customer`, `holds_customer` | `DELETE` and `GET /v1/customers/{id}` | `api/customers/delete`, `api/customers/retrieve` |
 | `remove_lost_customer` | `GET /v1/customers/search` by our mark, then `DELETE` | `api/customers/search`, `search` |
+| `charge` | `POST /v1/payment_intents` with `confirm` and `off_session`, for cards only | `api/payment_intents/create`, `payments/save-and-reuse`, `declines/codes` |
+| `find_charge` | `GET /v1/payment_intents/{id}`, or the list of the customer's by our mark | `api/payment_intents/list`, `api/pagination`, `search` |
+| `cancel_charge` | `POST /v1/payment_intents/{id}/cancel`; after a refusal `GET` of the payment | `api/payment_intents/cancel`, `payments/paymentintents/lifecycle` |
 | `read_webhook` | none | `webhooks`, `api/events/types`, `payments/cards/overview` |
 | the account of a key | `GET /v1/account` | `api/accounts/retrieve`, `keys` |
 
-- **The mark** `payments_saving` with the saving's id is in the metadata of the customer, the page and its setup intent. Never
+- **The mark** `payments_saving` with the saving's id is in the metadata of the customer, the page and its setup intent, and
+  `payments_charge` with the charge's id in the metadata of a payment. Never
   `order_id`, `refund_id` or `client_reference_id`: by those `store` knows its own.
 - **Repeats.** The customer and the page have a key each (`payments-saving-{id}-customer`, `-page`) and the same body every time. A
   detach has none: it does no harm twice. **An answered failure is final for its key**: Stripe gives a 500 again under it for a day. So a
@@ -111,6 +116,19 @@ only ids, the mark and the label of a card are read, which the version of the en
   `invalid_request_error` did nothing (`Refused`). 401, 403 and 429, a `lock_timeout` included, were turned away before anything was done, and
   without a connection nothing arrived (`NotSent`). 409, a key in use and no answer are `Unclear`. An
   `idempotency_error`, 424, 5xx and anything that cannot be read are `Stuck` for a request with a key, else `Unclear`. The text has Stripe's type, code, parameter and request id, never its message, which can repeat a key or an email.
+- **A charge** is one PaymentIntent, made and confirmed by one request under the key `payments-charge-{id}`. The statement text is its
+  `statement_descriptor_suffix`: Stripe puts the account's prefix before it and cuts the whole at 22 characters. The amount goes as it was given.
+  ISK and UGX have no decimals and Stripe reads them with two, so a charge in them is refused before anything is sent and ends as `not_made`.
+- **A declined payment was made all the same**: the 402 carries it (`error.payment_intent`), with the status `requires_payment_method`, and it can
+  be paid until it is cancelled. So it is cancelled first and then told as `declined`. `authentication_required` leaves the same kind of payment and
+  is `needs_customer`; it stands at Stripe until the caller cancels the charge.
+- **A cancellation** has no key. One that is refused, as the payment is cancelled or paid already, is followed by a `GET`, whose state counts:
+  a success of the same moment ends the charge as `succeeded`.
+- **A lookup by the mark lists** the customer's payments, the newest first, at most 1000, and does not search: Stripe's search lags behind by up to a
+  minute, longer in an outage. "None" is said only after the whole list. A payment that was never tried counts as undecided for an hour, as its
+  request may be at work, and as declined after it.
+- **Webhooks of payments** without our mark, as those of the shop's checkout, are answered with 200 and not kept. `store` acts on no event of a
+  payment intent, and knows refunds and disputes of our payments by the mark. One of ours that cannot be read is answered with 503 and comes again.
 - **A page that is refused** after its customer was made is told as refused only when that customer is deleted again.
 - **The page** is taken only at `https://checkout.stripe.com`. An account with a Checkout domain of its own cannot save cards here.
 - **How it stands.** A declined card leaves the page open for another one, so a saving is `declined` only when its page expired after a
@@ -131,6 +149,12 @@ only ids, the mark and the label of a card are read, which the version of the en
 5. Whether a restricted key may read `GET /v1/account`, and with which right. A refusal is told at the field.
 6. Whether `card` alone keeps Link off the page, and what a wallet brings as the method.
 7. That the search finds a customer by its metadata, and which right a restricted key needs for it; it does not exist for accounts in India.
+8. That a 402 carries the payment with its metadata, and what `last_payment_error` holds after `authentication_required` (test cards
+   `4000002760003184` and `4000000000000341`). Without the payment the charge is looked up by its mark.
+9. Whether a payment is in the list at once, and whether the payments of a deleted customer are still listed.
+10. What cancelling a paid or cancelled payment answers. Any refusal leads to the lookup.
+11. How the statement text looks behind the prefix of the account, and whether an account without one takes it.
+12. That a page in `setup` mode saves the card so that most later charges need no authentication.
 
 ## Saving a payment method
 

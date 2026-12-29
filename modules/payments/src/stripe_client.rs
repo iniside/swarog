@@ -58,6 +58,8 @@ pub(crate) struct Failed {
     pub status: u16,
     /// Stripe surely holds no object of the asked id.
     pub missing: bool,
+    /// The PaymentIntent the error is about: a declined one was made all the same.
+    pub payment: Option<Value>,
     pub error: ProviderError,
 }
 
@@ -79,7 +81,8 @@ fn word<'a>(error: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn refusal(what: &str, status: u16, body: &[u8], request_id: Option<&str>, keyed: bool) -> Failed {
-    let answer: Value = serde_json::from_slice(body).unwrap_or_default();
+    let mut answer: Value = serde_json::from_slice(body).unwrap_or_default();
+    let payment = answer.pointer_mut("/error/payment_intent").map(Value::take);
     let error = &answer["error"];
     let mut text = format!("{what}: HTTP {status}");
     for part in ["type", "code", "param"].iter().filter_map(|key| word(error, key)) {
@@ -92,6 +95,7 @@ fn refusal(what: &str, status: u16, body: &[u8], request_id: Option<&str>, keyed
     Failed {
         status,
         missing: status == 404 && word(error, "code") == Some("resource_missing"),
+        payment: payment.filter(Value::is_object),
         error: match status {
             // Turned away before anything was done: a key that is no good or may not do this, too many requests, or an
             // object somebody else holds.
@@ -138,6 +142,7 @@ impl Client {
         let failed = |error| Failed {
             status: 0,
             missing: false,
+            payment: None,
             error,
         };
         let not_sent = |why: &str| failed(ProviderError::NotSent(format!("{what}: {why}")));

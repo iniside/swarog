@@ -1,5 +1,5 @@
-//! Stripe behind the border: a card is saved on a Checkout page in `setup` mode for a customer made for the person, and
-//! cards and customers are removed again. It cannot charge yet. What its documentation says of each call, and what only a
+//! Stripe behind the border: a card is saved on a Checkout page in `setup` mode for a customer made for the person and
+//! charged later without the person (`charges`), and cards and customers are removed again. It cannot give money back yet. What its documentation says of each call, and what only a
 //! real key can show, is in `docs/reference/payments.md`.
 
 use std::collections::BTreeMap;
@@ -11,12 +11,15 @@ use async_trait::async_trait;
 use reqwest::Url;
 use ring::hmac;
 use serde_json::Value;
-use stripewire::{encode, id_of, metadata_at, str_at, verify_signature, SAVING_MARK, SIGNATURE_HEADER};
+use stripewire::{encode, id_of, metadata_at, str_at, verify_signature, CHARGE_MARK, SAVING_MARK, SIGNATURE_HEADER};
 
 use crate::border::*;
 use crate::registry::{Kind, NoAccount, SecretField};
 use crate::secrets::SealedSet;
 use crate::stripe_client::{Client, Endpoint, Failed};
+
+#[path = "stripe_charges.rs"]
+mod charges;
 
 pub(crate) const STRIPE: &str = "stripe";
 
@@ -25,9 +28,8 @@ pub(crate) const WEBHOOK_SECRET: &str = "webhook_secret";
 
 const PAGE_HOST: &str = "checkout.stripe.com";
 
-const NO_CHARGES: &str =
-    "This version saves and removes cards with Stripe and cannot charge them yet: a charge of a card \
-                          saved here ends as not made and no money moves.";
+const NO_REFUNDS: &str = "This version cannot give money back with Stripe yet: a refund that is asked for waits, and \
+                          refunds and disputes at Stripe are not told here.";
 
 /// Its place among the providers.
 #[derive(Default)]
@@ -68,21 +70,22 @@ impl Kind for Stripe {
                 name: API_KEY,
                 label: "Secret key",
                 help: "sk_test_… or sk_live_…, or a restricted key (rk_…) that may write customers, payment methods, setup \
-                       intents and Checkout sessions and read its account.",
+                       intents, payment intents and Checkout sessions and read its account.",
             },
             SecretField {
                 name: WEBHOOK_SECRET,
                 label: "Webhook signing secret",
                 help: "whsec_… of an endpoint at Stripe of its own, not the one of the shop: https://<this host>/payments/\
                        webhooks/stripe with the events checkout.session.completed, checkout.session.expired, \
-                       payment_method.detached, payment_method.updated, payment_method.automatically_updated and \
-                       customer.deleted.",
+                       payment_method.detached, payment_method.updated, payment_method.automatically_updated, \
+                       customer.deleted, payment_intent.succeeded, payment_intent.payment_failed, \
+                       payment_intent.requires_action and payment_intent.canceled.",
             },
         ]
     }
 
     fn lacks(&self) -> Option<&'static str> {
-        Some(NO_CHARGES)
+        Some(NO_REFUNDS)
     }
 
     async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount> {
@@ -149,13 +152,14 @@ fn stuck(what: &str) -> ProviderError {
     ProviderError::Stuck(format!("stripe: {what}"))
 }
 
-fn no_charges_yet() -> ProviderError {
-    ProviderError::Refused("stripe: this version cannot charge or refund yet; nothing was sent".to_owned())
+/// Never "there is none", and no refusal, which would end a refund.
+fn no_refunds_yet() -> ProviderError {
+    ProviderError::NotSent("stripe: this version cannot give money back yet; nothing was sent".to_owned())
 }
 
-/// A lookup must not be read as "there is none".
-fn no_lookups_yet() -> ProviderError {
-    ProviderError::NotSent("stripe: this version cannot look up or cancel payments yet".to_owned())
+fn now_secs() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
 }
 
 /// Whether `url` is a page of Stripe's own a person can be sent to.
@@ -218,10 +222,13 @@ fn state_of(session: &Value) -> Result<SavingState, ProviderError> {
     }
 }
 
-fn fact_of(event: &Value) -> Option<WebhookFact> {
+/// `None` for an event that tells nothing of what is ours; an error for one of ours that cannot be read.
+fn fact_of(event: &Value) -> Result<Option<WebhookFact>, ProviderError> {
     let object = &event["data"]["object"];
-    let id = str_at(object, "id")?.to_owned();
-    match str_at(event, "type")? {
+    let (Some(kind), Some(id)) = (str_at(event, "type"), str_at(object, "id").map(str::to_owned)) else {
+        return Ok(None);
+    };
+    Ok(match kind {
         "checkout.session.completed" | "checkout.session.expired" => {
             let ours = str_at(object, "mode") == Some("setup") && metadata_at(object, SAVING_MARK).is_some();
             ours.then_some(WebhookFact::Saving { saving_ref: id })
@@ -231,8 +238,20 @@ fn fact_of(event: &Value) -> Option<WebhookFact> {
         "payment_method.updated" | "payment_method.automatically_updated" => {
             card_of(object).map(|card| WebhookFact::MethodUpdated { method_ref: id, card })
         }
+        // One without our mark is of somebody else on the account, as the payments of the shop's checkout are.
+        "payment_intent.succeeded"
+        | "payment_intent.payment_failed"
+        | "payment_intent.requires_action"
+        | "payment_intent.canceled"
+            if metadata_at(object, CHARGE_MARK).is_some() =>
+        {
+            let held = charges::held_of(object, false);
+            Some(WebhookFact::Charge(
+                held.ok_or_else(|| unread("a webhook of a payment that cannot be read"))?,
+            ))
+        }
         _ => None,
-    }
+    })
 }
 
 impl StripeProvider {
@@ -325,28 +344,34 @@ impl PaymentProvider for StripeProvider {
         state_of(&session)
     }
 
-    async fn charge(&self, _: &ChargeRequest) -> Result<HeldCharge, ProviderError> {
-        Err(no_charges_yet())
+    async fn charge(&self, request: &ChargeRequest) -> Result<HeldCharge, ProviderError> {
+        self.make_payment(request).await
     }
 
-    async fn find_charge(&self, _: &ChargeQuery) -> Result<Option<HeldCharge>, ProviderError> {
-        Err(no_lookups_yet())
+    async fn find_charge(&self, query: &ChargeQuery) -> Result<Option<HeldCharge>, ProviderError> {
+        match query {
+            ChargeQuery::Payment { payment_ref } => self.payment(payment_ref).await,
+            ChargeQuery::Mark {
+                charge_id,
+                customer_ref,
+            } => self.marked_payment(charge_id, customer_ref).await,
+        }
     }
 
-    async fn cancel_charge(&self, _: &str) -> Result<HeldCharge, ProviderError> {
-        Err(no_lookups_yet())
+    async fn cancel_charge(&self, payment_ref: &str) -> Result<HeldCharge, ProviderError> {
+        self.cancel_payment(payment_ref).await
     }
 
     async fn refund(&self, _: &RefundRequest) -> Result<HeldRefund, ProviderError> {
-        Err(no_charges_yet())
+        Err(no_refunds_yet())
     }
 
     async fn refunds_of(&self, _: &str) -> Result<Vec<HeldRefund>, ProviderError> {
-        Err(no_lookups_yet())
+        Err(no_refunds_yet())
     }
 
     async fn disputes_of(&self, _: &str) -> Result<Vec<HeldDispute>, ProviderError> {
-        Err(no_lookups_yet())
+        Err(no_refunds_yet())
     }
 
     /// Sent without a key: again it does no harm, and a key would bring an outage back for a day.
@@ -421,20 +446,17 @@ impl PaymentProvider for StripeProvider {
         raw_body: &[u8],
     ) -> Result<Option<WebhookEvent>, ProviderError> {
         let refused = |why: &str| ProviderError::Refused(why.to_owned());
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
         let signed = headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(SIGNATURE_HEADER))
-            .is_some_and(|(_, value)| verify_signature(&self.webhook, value, raw_body, now).is_ok());
+            .is_some_and(|(_, value)| verify_signature(&self.webhook, value, raw_body, now_secs()).is_ok());
         if !signed {
             return Err(refused("bad webhook signature"));
         }
         let event: Value = serde_json::from_slice(raw_body).map_err(|_| refused("the webhook is not JSON"))?;
         let event_id = str_at(&event, "id").filter(|id| !id.is_empty());
         let event_id = event_id.ok_or_else(|| refused("the webhook has no id"))?;
-        let Some(fact) = fact_of(&event) else { return Ok(None) };
+        let Some(fact) = fact_of(&event)? else { return Ok(None) };
         if event["livemode"] != (self.mode == Mode::Live) {
             return Err(refused("the endpoint is of another mode than the stored key"));
         }

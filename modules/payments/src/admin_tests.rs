@@ -2,11 +2,10 @@ use opsapi::Status;
 use testdb::test_pool;
 
 use super::*;
-use crate::border::{Mode, PaymentProvider};
+use crate::border::Mode;
 use crate::registry::tests::{account, kek, registry, KEK_A, KEK_B};
-use crate::registry::SecretField;
-use crate::stripe::tests::{double, HOOK, KEY};
-use crate::stripe::{Stripe, API_KEY, WEBHOOK_SECRET};
+use crate::stripe::tests::{double, Renamed, HOOK, KEY};
+use crate::stripe::{API_KEY, WEBHOOK_SECRET};
 
 const A_CHARGE_OF_A: &str = "SELECT 'a charge' WHERE $1 <> '' AND ($2, $3) <> ('a', 'test')";
 
@@ -278,35 +277,7 @@ async fn return_addresses_are_listed_whole_or_not_at_all() {
     assert_eq!(listed().await, "");
 }
 
-/// Stripe under a name of its own, so that no stored key of somebody else is touched.
-struct Renamed(&'static str, Stripe);
-
-#[async_trait]
-impl Kind for Renamed {
-    fn name(&self) -> &'static str {
-        self.0
-    }
-    fn label(&self) -> &'static str {
-        self.1.label()
-    }
-    fn pretended(&self) -> bool {
-        self.1.pretended()
-    }
-    fn secrets(&self) -> &'static [SecretField] {
-        self.1.secrets()
-    }
-    fn lacks(&self) -> Option<&'static str> {
-        self.1.lacks()
-    }
-    async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount> {
-        self.1.account_of(secrets).await
-    }
-    fn connect(&self, set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
-        self.1.connect(set)
-    }
-}
-
-/// Stripe is armed with the account it names itself, and wherever the operator meets it stands that it cannot charge yet.
+/// Stripe is armed with the account it names itself, and wherever the operator meets it stands what it cannot do yet.
 #[tokio::test]
 async fn stripe_is_armed_and_its_page_says_what_it_cannot_do_yet() {
     let Some(pool) = test_pool().await else { return };
@@ -314,7 +285,7 @@ async fn stripe_is_armed_and_its_page_says_what_it_cannot_do_yet() {
     let mut registry = registry(&pool, KEK_A, false).await;
     registry.kinds = vec![Arc::new(Renamed(registry.kinds[0].name(), stripe))];
     let page = Page::new(registry);
-    let says = |body: &PanelBody| warning(body).contains("cannot charge");
+    let says = |body: &PanelBody| warning(body).contains("cannot give money back");
     assert!(says(&page.secrets().await), "before a key is entered");
     let secrets = [(API_KEY, KEY), (WEBHOOK_SECRET, HOOK)];
     let away = outbound::testing::Reply::status(503);

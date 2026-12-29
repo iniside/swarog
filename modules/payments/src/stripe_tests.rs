@@ -22,15 +22,47 @@ pub(crate) async fn double() -> (HttpsReceiver, Stripe, Arc<dyn PaymentProvider>
     let stripe = Stripe {
         endpoint: Endpoint::of_double(&rx.url("/"), rx.ca_certificate()),
     };
-    let set = SealedSet {
-        account: account("acct_1", Mode::Test),
-        secrets: secrets(KEY, HOOK),
-    };
-    let provider = stripe.connect(&set).unwrap();
+    let provider = stripe.connect(&sealed()).unwrap();
     (rx, stripe, provider)
 }
 
-fn error(status: u16, kind: &str, code: &str) -> Reply {
+/// The secrets the double is used with.
+pub(crate) fn sealed() -> SealedSet {
+    SealedSet {
+        account: account("acct_1", Mode::Test),
+        secrets: secrets(KEY, HOOK),
+    }
+}
+
+/// Stripe under a name of its own, so that no stored key of somebody else is touched.
+pub(crate) struct Renamed(pub(crate) &'static str, pub(crate) Stripe);
+
+#[async_trait]
+impl Kind for Renamed {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+    fn label(&self) -> &'static str {
+        self.1.label()
+    }
+    fn pretended(&self) -> bool {
+        self.1.pretended()
+    }
+    fn secrets(&self) -> &'static [SecretField] {
+        self.1.secrets()
+    }
+    fn lacks(&self) -> Option<&'static str> {
+        self.1.lacks()
+    }
+    async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount> {
+        self.1.account_of(secrets).await
+    }
+    fn connect(&self, set: &SealedSet) -> Option<Arc<dyn PaymentProvider>> {
+        self.1.connect(set)
+    }
+}
+
+pub(super) fn error(status: u16, kind: &str, code: &str) -> Reply {
     let message = format!("No such thing for {KEY} and a@shop.test");
     let error = json!({"error": {"type": kind, "code": code, "param": "customer", "message": message}});
     Reply::status(status)
@@ -38,22 +70,22 @@ fn error(status: u16, kind: &str, code: &str) -> Reply {
         .body(error.to_string())
 }
 
-fn missing() -> Reply {
+pub(super) fn missing() -> Reply {
     error(404, "invalid_request_error", "resource_missing")
 }
 
-fn invalid() -> Reply {
+pub(super) fn invalid() -> Reply {
     error(400, "invalid_request_error", "parameter_invalid_empty")
 }
 
-fn answers(rx: &HttpsReceiver, bodies: impl IntoIterator<Item = Value>) {
+pub(super) fn answers(rx: &HttpsReceiver, bodies: impl IntoIterator<Item = Value>) {
     for body in bodies {
         rx.reply(Reply::status(200).body(body.to_string()));
     }
 }
 
 /// The method and path of every request so far.
-fn asked(rx: &HttpsReceiver) -> Vec<String> {
+pub(super) fn asked(rx: &HttpsReceiver) -> Vec<String> {
     let asked = rx.received().into_iter().map(|r| format!("{} {}", r.method, r.path));
     asked.collect()
 }
@@ -72,7 +104,7 @@ fn page(url: &str) -> Value {
     json!({"id": "cs_1", "mode": "setup", "status": "open", "customer": "cus_1", "url": url})
 }
 
-fn class<T: std::fmt::Debug>(answer: Result<T, ProviderError>) -> &'static str {
+pub(super) fn class<T: std::fmt::Debug>(answer: Result<T, ProviderError>) -> &'static str {
     let (class, text) = match answer.unwrap_err() {
         ProviderError::Refused(text) => ("refused", text),
         ProviderError::NotSent(text) => ("not sent", text),
@@ -382,15 +414,21 @@ async fn a_customer_left_by_a_lost_start_is_found_by_our_mark_and_deleted() {
     }
 }
 
-fn event(kind: &str, object: Value) -> Value {
+pub(super) fn event(kind: &str, object: Value) -> Value {
     json!({"id": "evt_1", "type": kind, "livemode": false, "data": {"object": object}})
 }
 
-fn read(p: &dyn PaymentProvider, secret: &str, body: &str) -> Result<Option<WebhookFact>, ProviderError> {
+/// The headers of a webhook signed just now.
+pub(super) fn signed(secret: &str, body: &str) -> [(String, String); 1] {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    let headers = [("Stripe-Signature".to_owned(), signature(&key, body.as_bytes(), now))];
-    let event = p.read_webhook(&headers, body.as_bytes())?;
+    [(
+        "Stripe-Signature".to_owned(),
+        signature(&key, body.as_bytes(), now_secs()),
+    )]
+}
+
+pub(super) fn read(p: &dyn PaymentProvider, secret: &str, body: &str) -> Result<Option<WebhookFact>, ProviderError> {
+    let event = p.read_webhook(&signed(secret, body), body.as_bytes())?;
     Ok(event.map(|event| {
         assert_eq!(event.event_id, "evt_1");
         event.fact
@@ -443,7 +481,6 @@ async fn a_webhook_tells_of_our_savings_and_of_what_is_removed_or_renewed() {
         ("payment_method.attached", method(json!({})), None),
         ("customer.deleted", json!({"id": "cus_1"}), deleted),
         ("setup_intent.setup_failed", json!({"id": "seti_1"}), None),
-        ("payment_intent.succeeded", json!({"id": "pi_1"}), None),
     ] {
         assert_eq!(
             read(&*p, HOOK, &event(kind, object).to_string()),
@@ -508,32 +545,17 @@ async fn a_key_is_taken_only_with_the_account_stripe_names_for_it() {
     }
 }
 
-/// No request leaves, a charge ends as one that did nothing, and no lookup says that there is no payment.
+/// No request leaves, and no answer says that there is nothing or that it was refused, which would end a refund.
 #[tokio::test]
-async fn nothing_is_charged_yet() {
+async fn no_money_is_given_back_yet() {
     let (rx, _, p) = double().await;
-    let charge = ChargeRequest {
-        charge_id: "c-1".into(),
-        customer_ref: "cus_1".into(),
-        method_ref: "pm_1".into(),
-        amount: 100,
-        currency: "PLN".into(),
-        statement: "SHOP".into(),
-    };
     let refund = RefundRequest {
         refund_id: "r-1".into(),
         payment_ref: "pi_1".into(),
         amount: 100,
         currency: "PLN".into(),
     };
-    let payment_ref = "pi_1".to_owned();
-    assert_eq!(class(p.charge(&charge).await), "refused");
-    assert_eq!(class(p.refund(&refund).await), "refused");
-    assert_eq!(
-        class(p.find_charge(&ChargeQuery::Payment { payment_ref }).await),
-        "not sent"
-    );
-    assert_eq!(class(p.cancel_charge("pi_1").await), "not sent");
+    assert_eq!(class(p.refund(&refund).await), "not sent");
     assert_eq!(class(p.refunds_of("pi_1").await), "not sent");
     assert_eq!(class(p.disputes_of("pi_1").await), "not sent");
     assert!(rx.received().is_empty());
