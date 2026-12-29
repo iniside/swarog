@@ -380,6 +380,11 @@ party.invite	target_handle	external
 party.kick	user_id	external
 party.promote	user_id	external
 party.setReady	state	external
+payments.saving	saving_id	external
+payments.savingConsent	language	external
+payments.startSaving	consent_version	external
+payments.startSaving	language	external
+payments.startSaving	return_url	external
 rating.mmr	player_id	wire
 review.activity	cursor	external
 review.applySuggestion	comment_id	external

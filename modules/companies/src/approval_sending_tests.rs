@@ -67,6 +67,7 @@ impl Kit {
             email: format!("{user}@mail.example"),
             verified,
             language: language.into(),
+            guest: None,
         };
         self.accounts.contacts.lock().unwrap().insert(user.into(), contact);
     }

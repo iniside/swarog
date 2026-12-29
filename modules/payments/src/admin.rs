@@ -1,4 +1,5 @@
-//! The control-plane page of the providers: which one is used for new methods, and the write-only secrets of each.
+//! The control-plane page of the providers: which one is used for new methods, the write-only secrets of each, and where
+//! a person may be sent back to.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -10,13 +11,14 @@ use controlplane::{
     Role, SearchHit, SearchQuery, Then, Tone, DEFAULT_PANEL_DEADLINE_MS,
 };
 use opsapi::Error;
+use returnorigins::ReturnOrigins;
 use sealing::Kek;
 use serde_json::json;
 
 use crate::border::ProviderAccount;
 use crate::registry::{internal, Kind, NoAccount, Registry};
 use crate::secrets::{load_secrets, save_secrets, Saved, SealedSet, StoredSecrets, Unopened};
-use crate::settings::{load_setting, save_setting};
+use crate::settings::{load_setting, return_origins, save_setting};
 use crate::SECRETS_KEK_ENV;
 
 const MODULE: &str = "payments";
@@ -29,11 +31,18 @@ pub(crate) const CHOOSE: &str = "choose-provider";
 pub(crate) const FIELD_CURRENT: &str = "provider";
 pub(crate) const NO_PROVIDER: &str = "none";
 
+pub(crate) const RETURNS: &str = "providers.returns";
+pub(crate) const SET_RETURNS: &str = "set-return-origins";
+pub(crate) const FIELD_ORIGINS: &str = "origins";
+
 pub(crate) const PRETENDED_NOTE: &str =
     "This provider is pretended: no card is real, no bank is asked and no money moves. It is for trying things out, \
      never for a real sale.";
 const CURRENT_HELP: &str =
     "New payment methods are saved here. Methods saved earlier stay with the provider they were saved at.";
+const ORIGINS_HELP: &str =
+    "Separated by commas, each as https://shop.example or http://127.0.0.1:8080, without a path. After the provider's page \
+     a person is sent back only to a page at one of them; the page that starts the saving names it.";
 const WRITE_ONLY_NOTE: &str = "Kept sealed and never shown back; a field left empty keeps its value.";
 pub(crate) const OTHER_ACCOUNT_NOTE: &str =
     "After a change to a key of another account or mode, methods saved under the old one cannot be used until a key of \
@@ -233,6 +242,58 @@ impl PaymentsAdmin {
         })
     }
 
+    async fn returns_panel(&self) -> Result<PanelBody, Error> {
+        let setting = load_setting(&self.registry.pool, &self.registry.origins_setting)
+            .await
+            .map_err(internal)?;
+        let origins = return_origins(setting.as_ref().map(|s| &s.value));
+        let field = Field {
+            key: FIELD_ORIGINS.to_owned(),
+            label: "Return addresses".to_owned(),
+            kind: FieldKind::String,
+            required: false,
+            help: None,
+            default: Some(origins.origins().join(", ")),
+            readonly: false,
+            mono: true,
+            placeholder: Some("https://shop.example".to_owned()),
+        };
+        let seen = revision(setting.as_ref().map(|s| s.version));
+        let mut body = PanelBody::new(Primitive::Form(form(vec![field], ORIGINS_HELP, seen)));
+        if origins.origins().is_empty() {
+            let text = "No return address is listed, so no payment method can be saved.";
+            body.banner = banner(Tone::Warn, text.to_owned());
+        }
+        body.meta = setting.map(|s| format!("changed by {}", s.updated_by));
+        Ok(body)
+    }
+
+    async fn set_returns(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let seen = seen_version(req)?;
+        let asked = req.input.get(FIELD_ORIGINS).map_or("", String::as_str);
+        let origins = match ReturnOrigins::parse(asked) {
+            Ok(origins) => origins,
+            Err(entry) => {
+                let why = format!("{entry:?} is not an address like https://shop.example, without a path");
+                return Ok(field_error(FIELD_ORIGINS, why));
+            }
+        };
+        let (pool, name) = (&self.registry.pool, &self.registry.origins_setting);
+        if save_setting(pool, name, &json!(origins.origins()), seen, &req.operator)
+            .await
+            .map_err(internal)?
+        {
+            return Ok(done(match origins.origins() {
+                [] => "Nobody can be sent back, so no payment method can be saved".to_owned(),
+                listed => format!("People are sent back to {}", listed.join(", ")),
+            }));
+        }
+        let now = load_setting(pool, name).await.map_err(internal)?;
+        Ok(InvokeOutcome::Conflict {
+            current_revision: revision(now.map(|s| s.version)),
+        })
+    }
+
     async fn secrets_form(&self, kind: &Arc<dyn Kind>) -> Result<PanelBody, Error> {
         let stored = self.stored(kind.as_ref()).await?;
         let set = stored.as_ref().and_then(|s| s.set.as_ref().ok());
@@ -410,6 +471,9 @@ impl PaymentsAdmin {
             contributions.push(contribution(secrets_panel(kind.name()), order, title));
             actions.push(action(set_secrets(kind.name()), secrets_panel(kind.name())));
         }
+        let order = contributions.len() as i32;
+        contributions.push(contribution(RETURNS.to_owned(), order, "Return addresses".to_owned()));
+        actions.push(action(SET_RETURNS.to_owned(), RETURNS.to_owned()));
         Manifest {
             module: MODULE.to_owned(),
             sections: Vec::new(),
@@ -453,6 +517,9 @@ impl Provider for PaymentsAdmin {
         if req.contribution == CURRENT {
             return self.current_panel().await;
         }
+        if req.contribution == RETURNS {
+            return self.returns_panel().await;
+        }
         let kinds = &self.registry.kinds;
         match kinds.iter().find(|k| secrets_panel(k.name()) == req.contribution) {
             Some(kind) => self.secrets_form(kind).await,
@@ -476,6 +543,9 @@ impl Provider for PaymentsAdmin {
         }
         if req.action == CHOOSE {
             return self.choose(&req).await;
+        }
+        if req.action == SET_RETURNS {
+            return self.set_returns(&req).await;
         }
         let kinds = &self.registry.kinds;
         match kinds.iter().find(|k| set_secrets(k.name()) == req.action) {

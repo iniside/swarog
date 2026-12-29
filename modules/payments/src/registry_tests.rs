@@ -159,6 +159,7 @@ pub(crate) async fn registry(pool: &PgPool, raw_kek: &str, pretended: bool) -> R
     Registry {
         kinds: vec![Arc::new(Acquirer { name, pretended })],
         current_setting: unique(pool).await,
+        origins_setting: unique(pool).await,
         ..Registry::built_in(pool.clone(), Some(kek(raw_kek)))
     }
 }

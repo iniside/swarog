@@ -162,6 +162,7 @@ async fn secrets_that_do_not_open_are_all_asked_for_again_with_the_reason() {
         kek: Some(kek(KEK_B)),
         kinds: first.kinds.clone(),
         current_setting: first.current_setting.clone(),
+        origins_setting: first.origins_setting.clone(),
         open_elsewhere: first.open_elsewhere,
     };
     let page = Page::new(first);
@@ -238,4 +239,31 @@ async fn without_the_key_the_page_says_so_and_saves_nothing() {
     assert_eq!(answer.unwrap_err().status, Status::Unavailable);
     let admins = page.admin.manifest().actions;
     assert!(admins.iter().all(|a| a.min_role == Role::Admin), "{admins:?}");
+}
+
+#[tokio::test]
+async fn return_addresses_are_listed_whole_or_not_at_all() {
+    let Some(pool) = test_pool().await else { return };
+    let page = Page::new(registry(&pool, KEK_A, false).await);
+    let set = async |revision, text: &str| {
+        page.invoke(SET_RETURNS, revision, &[(FIELD_ORIGINS, text)])
+            .await
+            .unwrap()
+    };
+    let listed = async || spec(&page.panel(RETURNS).await).fields[0].default.clone().unwrap();
+    assert!(warning(&page.panel(RETURNS).await).contains("no payment method can be saved"));
+    for wrong in [
+        "shop.test",
+        "https://shop.test, http://shop.test/account",
+        "javascript:alert(1)",
+    ] {
+        assert_eq!(refused(set(0, wrong).await).0, [FIELD_ORIGINS], "{wrong}");
+    }
+    assert_eq!(listed().await, "");
+    assert!(is_ok(&set(0, " https://Shop.test/ ,http://127.0.0.1:8080").await));
+    assert_eq!(listed().await, "https://shop.test, http://127.0.0.1:8080");
+    assert_eq!(set(0, "").await, InvokeOutcome::Conflict { current_revision: 1 });
+    assert!(page.panel(RETURNS).await.banner.is_none());
+    assert!(is_ok(&set(1, "").await));
+    assert_eq!(listed().await, "");
 }

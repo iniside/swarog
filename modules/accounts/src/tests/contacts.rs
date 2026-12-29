@@ -14,11 +14,12 @@ async fn ask(svc: &Service, uid: &str) -> UserContact {
     svc.contact_of(uid.into()).await.unwrap()
 }
 
-fn address(email: &str, verified: bool, language: &str) -> UserContact {
+fn address(email: &str, verified: bool, language: &str, guest: bool) -> UserContact {
     UserContact::Address {
         email: email.into(),
         verified,
         language: language.into(),
+        guest: Some(guest),
     }
 }
 
@@ -61,15 +62,15 @@ async fn a_changed_address_is_answered_and_not_verified() {
 
     let want = [
         UserContact::NoAddress,
-        address("a@x.io", false, "pl"),
-        address("a@x.io", true, "pl"),
-        address("b@x.io", false, "pl"),
+        address("a@x.io", false, "pl", true),
+        address("a@x.io", true, "pl", true),
+        address("b@x.io", false, "pl", true),
         UserContact::NoAddress,
     ];
     assert!(seen == want, "{seen:?}");
 }
 
-/// The sign-in email is the contact email, whatever another address of the profile was proven to be.
+/// The sign-in email is the contact email and makes its user no guest, whatever another address of the profile was proven to be.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_email_is_verified_only_by_its_own_proof() {
     let Some(pool) = test_pool().await else { return };
@@ -85,9 +86,17 @@ async fn a_sign_in_email_is_verified_only_by_its_own_proof() {
     seen.push(ask(&svc, &uid).await);
     verify(&svc, &uid, &email).await;
     seen.push(ask(&svc, &uid).await);
+    // A guest who came to sign in with an email too is no guest any more.
+    sqlx::query("INSERT INTO accounts.identities (provider, subject, user_id) VALUES ('guest', $1, $2::uuid)")
+        .bind(format!("ct-{}", suffix()))
+        .bind(&uid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    seen.push(ask(&svc, &uid).await);
     cleanup_user(&pool, &uid).await;
 
-    let want = [false, false, true].map(|verified| address(&email, verified, ""));
+    let want = [false, false, true, true].map(|verified| address(&email, verified, "", false));
     assert!(seen == want, "{seen:?}");
 }
 
@@ -120,7 +129,7 @@ async fn a_suspended_a_deleted_an_unknown_user_and_an_agent_have_no_address() {
         cleanup_user(&pool, uid).await;
     }
 
-    let known = address("a@x.io", true, "");
+    let known = address("a@x.io", true, "", true);
     assert!(before == [known.clone(), known.clone()], "{before:?}");
     assert!(of_parent == known, "{of_parent:?}");
     assert!(after.iter().all(|c| *c == UserContact::NoAddress), "{after:?}");

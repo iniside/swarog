@@ -21,7 +21,10 @@ async fn the_pretended_provider_forgets_what_is_old_and_nobody_asks_about() {
         "INSERT INTO payments.fake_savings (ref, customer_ref, language, created_at, expires_at) \
          SELECT name || $1, 'c', 'pl', now() - make_interval(hours => age), now() - make_interval(hours => age - 24) \
            FROM (VALUES ('old-saving/', 25), ('done-saving/', 25), ('new-saving/', 23), ('unsent-saving/', 25), \
-                        ('waiting-saving/', 25)) AS s (name, age)",
+                        ('waiting-saving/', 25), ('asked-saving/', 25), ('ended-saving/', 25)) AS s (name, age)",
+        "INSERT INTO payments.savings (user_id, customer_id, provider, account, mode, return_url, language, saving_ref, state) \
+         SELECT 'u', 'c', 'fake', 'pretended', 'test', 'https://shop.test/', 'pl', name || $1, state \
+           FROM (VALUES ('asked-saving/', 'open'), ('ended-saving/', 'ended')) AS s (name, state)",
         "INSERT INTO payments.fake_events (id, kind, data) \
          SELECT 'saving-event/' || $1, 'saving', jsonb_build_object('ref', 'unsent-saving/' || $1)",
         "INSERT INTO payments.webhook_facts (provider, account, mode, event_id, fact, done_at) \
@@ -49,6 +52,7 @@ async fn the_pretended_provider_forgets_what_is_old_and_nobody_asks_about() {
     .await
     .unwrap();
     let stay = [
+        "asked-saving",
         "new-event",
         "new-key",
         "new-saving",

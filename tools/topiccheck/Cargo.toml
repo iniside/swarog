@@ -83,6 +83,7 @@ opinionsapi = { workspace = true }
 wishesapi = { workspace = true }
 companiesapi = { workspace = true }
 paymentsapi = { workspace = true }
+paymentsevents = { workspace = true }
 subscriptionsapi = { workspace = true }
 webhooksapi = { workspace = true }
 

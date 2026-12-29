@@ -17,6 +17,9 @@ use crate::secrets::{load_current, load_secrets, SealedSet, StoredSecrets, OPEN_
 /// The setting with the name of the provider new methods are saved at; JSON `null` for none.
 pub(crate) const CURRENT_PROVIDER: &str = "current_provider";
 
+/// The setting with the origins a person may be sent back to, a list of `scheme://host[:port]`.
+pub(crate) const RETURN_ORIGINS: &str = "return_origins";
+
 /// One of the secrets a provider needs. All of them are kept or none.
 pub(crate) struct SecretField {
     pub name: &'static str,
@@ -57,9 +60,10 @@ pub(crate) trait Kind: Send + Sync {
 pub(crate) struct Armed {
     pub account: ProviderAccount,
     /// The version of the secrets, for the writer of a row [`OPEN_ELSEWHERE_SQL`] counts as open.
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing is saved or charged yet"))]
     pub version: i64,
     pub provider: Arc<dyn PaymentProvider>,
+    /// [`Kind::name`].
+    pub name: &'static str,
 }
 
 pub(crate) struct Registry {
@@ -67,6 +71,7 @@ pub(crate) struct Registry {
     pub(crate) kek: Option<Kek>,
     pub(crate) kinds: Vec<Arc<dyn Kind>>,
     pub(crate) current_setting: String,
+    pub(crate) origins_setting: String,
     pub(crate) open_elsewhere: &'static str,
 }
 
@@ -82,6 +87,7 @@ impl Registry {
             pool,
             kek,
             current_setting: CURRENT_PROVIDER.to_owned(),
+            origins_setting: RETURN_ORIGINS.to_owned(),
             open_elsewhere: OPEN_ELSEWHERE_SQL,
         }
     }
@@ -101,6 +107,7 @@ impl Registry {
             account: set.account.clone(),
             version: stored.version,
             provider: kind.connect(set)?,
+            name: kind.name(),
         })
     }
 
@@ -125,7 +132,6 @@ impl Registry {
 
     /// The provider something was kept under, for that account and mode only: under a key of another account or mode
     /// it would be looked for in the wrong place and not found.
-    #[cfg_attr(not(test), expect(dead_code, reason = "nothing is kept under an account yet"))]
     pub(crate) async fn of(&self, provider: &str, account: &ProviderAccount) -> Result<Armed, Error> {
         let armed = self.armed(provider).await?;
         armed

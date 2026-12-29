@@ -975,7 +975,8 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut wishes.env, "ACCOUNTS", 9003);
     let mut companies = service("companies-svc", 8111, Some(9028), vec!["accounts-svc"]);
     peer(&mut companies.env, "ACCOUNTS", 9003);
-    let mut payments = service("payments-svc", 8112, Some(9029), vec![]);
+    let mut payments = service("payments-svc", 8112, Some(9029), vec!["accounts-svc"]);
+    peer(&mut payments.env, "ACCOUNTS", 9003);
     let mut subscriptions = service("subscriptions-svc", 8113, Some(9030), vec!["store-svc", "payments-svc"]);
     peer(&mut subscriptions.env, "STORE", 9022);
     peer(&mut subscriptions.env, "PAYMENTS", 9029);

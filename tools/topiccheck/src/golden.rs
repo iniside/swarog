@@ -500,6 +500,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             paymentsapi::providers_rpc::describe().ops,
         ),
         (
+            "paymentsapi::methods_rpc",
+            paymentsapi::methods_rpc::route_bindings(),
+            paymentsapi::methods_rpc::wire_ops(),
+            paymentsapi::methods_rpc::body_shapes(),
+            paymentsapi::methods_rpc::describe().ops,
+        ),
+        (
             "subscriptionsapi::offers_rpc",
             subscriptionsapi::offers_rpc::route_bindings(),
             subscriptionsapi::offers_rpc::wire_ops(),
@@ -564,6 +571,7 @@ fn event_samples_by_crate() -> Vec<CrateSamples> {
         ("review", reviewevents::golden_samples()),
         ("store", storeevents::golden_samples()),
         ("shipping", shippingevents::golden_samples()),
+        ("payments", paymentsevents::golden_samples()),
         ("opinions", opinionsevents::golden_samples()),
         ("webhooks", webhooksevents::golden_samples()),
     ]

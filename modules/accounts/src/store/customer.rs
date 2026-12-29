@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS accounts.customer_profiles (
 pub(crate) struct CustomerRow {
     pub is_agent: bool,
     pub suspended: bool,
+    /// Whether every identity of the user is a guest's. A user without any, who cannot sign in, is none.
+    pub is_guest: bool,
     /// The subjects of the user's password identities, oldest first; not every one is an email.
     pub sign_in_subjects: Vec<String>,
     pub contact_email: String,
@@ -58,6 +60,8 @@ impl Store {
         let sql = format!(
             "SELECT EXISTS (SELECT 1 FROM accounts.agents a WHERE a.agent_id = p.id) AS is_agent, \
                     {suspended} AS suspended, \
+                    coalesce((SELECT bool_and(i.provider = $3) FROM accounts.identities i \
+                               WHERE i.user_id = p.id), false) AS is_guest, \
                     coalesce((SELECT array_agg(i.subject ORDER BY i.created_at, i.subject) \
                                 FROM accounts.identities i \
                                WHERE i.user_id = p.id AND i.provider = $2), '{{}}') AS sign_in_subjects, \
@@ -76,6 +80,7 @@ impl Store {
         sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(user_id)
             .bind(crate::providers::PASSWORD)
+            .bind(crate::providers::GUEST)
             .fetch_optional(db)
             .await
     }

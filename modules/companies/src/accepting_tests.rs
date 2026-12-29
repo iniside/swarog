@@ -22,6 +22,7 @@ impl Kit {
             email: email.into(),
             verified,
             language: String::new(),
+            guest: None,
         };
         self.accounts.contacts.lock().unwrap().insert(user.clone(), contact);
         user

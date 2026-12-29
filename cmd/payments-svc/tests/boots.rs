@@ -1,24 +1,44 @@
 //! The real payments-svc binary against an empty database of its own, with and without the key of the provider
-//! secrets: it migrates, gets ready, answers over its own edge, as gateway-svc, admin-svc and another module's
+//! secrets: it migrates, gets ready once it reaches the edge of its `accounts`, saves a payment method, answers over its own edge, as gateway-svc, admin-svc and another module's
 //! process call it, and takes the deletion of an account from the log, one from before its first start too. A malformed key stops it.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use accountsapi::{Contacts, UserContact};
+use async_trait::async_trait;
 use bus::AnyTx;
 use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
-use opsapi::{Caller, Status};
-use paymentsapi::{ProviderStatus, Providers};
+use opsapi::{Caller, Error, Identity, Status};
+use paymentsapi::{Methods, ProviderStatus, Providers, SavingState, GUEST_ACCOUNT};
 
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const CAT: &str = "00000000-0000-4000-8000-00000000000c";
+const GUEST: &str = "00000000-0000-4000-8000-00000000000d";
 const SECRET: &str = "signs-the-webhooks";
 const NO_KEY: &str = "PAYMENTS_SECRETS_KEK is not set";
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// The `accounts` payments-svc dials: everybody but one is registered.
+struct Accounts;
+
+#[async_trait]
+impl Contacts for Accounts {
+    async fn contact_of(&self, user_id: String) -> Result<UserContact, Error> {
+        Ok(UserContact::Address {
+            email: "cat@mail.example".into(),
+            verified: true,
+            language: "pl".into(),
+            guest: Some(user_id == GUEST),
+        })
+    }
+}
 
 struct SvcProcess {
     child: Child,
@@ -48,7 +68,14 @@ fn free_udp_port() -> u16 {
     probe.local_addr().expect("udp local addr").port()
 }
 
-fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str, key: Option<&str>) -> SvcProcess {
+fn spawn_svc(
+    dir: &Path,
+    http_port: u16,
+    edge_port: u16,
+    accounts: SocketAddr,
+    dsn: &str,
+    key: Option<&str>,
+) -> SvcProcess {
     let log = dir.join("payments.log");
     let out = std::fs::File::create(&log).expect("create log");
     let err = out.try_clone().expect("clone log handle");
@@ -59,6 +86,7 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str, key: Option<
         .env("EDGE_ADDR", format!("127.0.0.1:{edge_port}"))
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
+        .env("ACCOUNTS_EDGE_ADDR", accounts.to_string())
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -121,6 +149,12 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         dir.join("ca.key").to_str().unwrap(),
     )
     .expect("write dev ca");
+    let mut accounts = edge::Server::new();
+    accountsrpc::contacts_rpc::register_server(&mut accounts, Arc::new(Accounts));
+    let accounts = accounts
+        .listen("127.0.0.1:0".parse().unwrap(), &ca)
+        .expect("listen as accounts");
+    let accounts = (accounts.local_addr(), accounts);
 
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
@@ -133,7 +167,7 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
 
     for key in [None, Some(KEY)] {
         let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
-        let mut svc = spawn_svc(&dir, http_port, edge_port, &dsn, key);
+        let mut svc = spawn_svc(&dir, http_port, edge_port, accounts.0, &dsn, key);
         wait_ready(&mut svc, http_port).await;
         let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
         let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
@@ -148,7 +182,7 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         let status = providers.provider_status().await;
         let status = status.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
         assert_eq!(status, ProviderStatus { armed: false });
-        enter_a_secret(caller, key.is_some()).await;
+        enter_a_secret(caller.clone(), key.is_some()).await;
         let status = providers.provider_status().await.unwrap();
         assert_eq!(status, ProviderStatus { armed: key.is_some() });
         a_card_is_saved_on_the_page(&pool, http_port).await;
@@ -159,6 +193,8 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         if key.is_some() {
             // The first card was saved while no provider was armed, so its webhook waited.
             wait_told(&pool, 2, &svc).await;
+            // Both savings were started past the module, as another installation on the account would.
+            wait_taken(&pool, &svc).await;
         } else {
             assert_eq!(savings_told(&pool).await, (1, Vec::new()));
         }
@@ -167,12 +203,20 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         assert!(!log.contains(KEY) && !log.contains(SECRET));
         wait_marked(&pool, &[ANN], &svc).await;
         if key.is_some() {
+            a_method_is_saved(caller, &pool, http_port).await;
             delete_account(&pool, BOB).await;
             wait_marked(&pool, &[ANN, BOB], &svc).await;
         }
     }
 
-    let mut refused = spawn_svc(&dir, free_tcp_port(), free_udp_port(), &dsn, Some("hunter2"));
+    let mut refused = spawn_svc(
+        &dir,
+        free_tcp_port(),
+        free_udp_port(),
+        accounts.0,
+        &dsn,
+        Some("hunter2"),
+    );
     let deadline = Instant::now() + BOOT_HANG_GUARD;
     let exit = loop {
         if let Some(exit) = refused.child.try_wait().expect("poll child") {
@@ -241,6 +285,59 @@ async fn enter_a_secret(caller: Arc<dyn Caller>, stored: bool) {
     assert_eq!(body.meta.is_some_and(|m| m.contains("by ann")), stored);
 }
 
+/// From the consent to the saved card, as the shop asks through gateway-svc: accounts is asked over its edge, and the
+/// process that keeps the method tells of it.
+async fn a_method_is_saved(caller: Arc<dyn Caller>, pool: &sqlx::PgPool, http_port: u16) {
+    let portal = controlplanerpc::control_plane_rpc::Client::new(caller.clone());
+    let manifest = portal.manifests().await.unwrap().remove(0);
+    let listed = InvokeCall {
+        module: "payments".into(),
+        action: manifest.actions.last().unwrap().id.clone(),
+        entity: None,
+        input: [("origins".to_string(), "https://shop.test".to_string())].into(),
+        expected_revision: Some(0),
+        reason: None,
+        operator: "ann".into(),
+        item: None,
+        items: Vec::new(),
+        request_id: None,
+    };
+    let outcome = portal.invoke(listed).await.unwrap();
+    assert!(matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}");
+
+    let methods = paymentsrpc::methods_rpc::Client::new(caller);
+    let consent = methods.saving_consent("en".into()).await.unwrap();
+    let start = |user: &str| {
+        let back = "https://shop.test/account".to_owned();
+        methods.start_saving(Identity::user(user), consent.version.clone(), "en".into(), back)
+    };
+    let guest = start(GUEST).await.unwrap_err();
+    assert!(
+        guest.status == Status::Forbidden && guest.msg.starts_with(GUEST_ACCOUNT),
+        "{guest:?}"
+    );
+    let started = start(CAT).await.unwrap();
+    let press = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("http://127.0.0.1:{http_port}{}", started.url))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("choice=good");
+    let answer = press.send().await.unwrap();
+    let back = format!("https://shop.test/account?payment_saving={}", started.saving_id);
+    assert_eq!(answer.headers()["location"], back.as_str());
+    let saving = methods.saving(Identity::user(CAT), started.saving_id).await.unwrap();
+    assert_eq!(saving.state, SavingState::Saved);
+    let told: String = sqlx::query_scalar(
+        "SELECT payload->>'method_id' FROM asyncevents.events WHERE topic = 'payments.method_changed'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(saving.method.unwrap().id, told);
+}
+
 /// The process serves the page of the pretended provider at the path gateway-svc forwards.
 async fn a_card_is_saved_on_the_page(pool: &sqlx::PgPool, http_port: u16) {
     let saving: String = sqlx::query_scalar(
@@ -280,6 +377,16 @@ async fn wait_told(pool: &sqlx::PgPool, savings: usize, svc: &SvcProcess) {
     let deadline = Instant::now() + BOOT_HANG_GUARD;
     while savings_told(pool).await != expected {
         assert!(Instant::now() < deadline, "not told; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Waits until every fact kept has ended.
+async fn wait_taken(pool: &sqlx::PgPool, svc: &SvcProcess) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    let waiting = "SELECT count(*) FROM payments.webhook_facts WHERE done_at IS NULL";
+    while sqlx::query_scalar::<_, i64>(waiting).fetch_one(pool).await.unwrap() > 0 {
+        assert!(Instant::now() < deadline, "not taken; log:\n{}", svc.log_text());
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

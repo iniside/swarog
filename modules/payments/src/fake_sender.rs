@@ -9,9 +9,8 @@ use crate::registry::internal;
 use crate::secrets::load_secrets;
 use crate::webhooks::Webhooks;
 
-/// A key is forgotten after a day and a page is over then. A saving stays while a webhook or a waiting fact speaks of
-/// it: whoever takes the fact still asks how it stands. A table with savings that wait for an answer belongs into the
-/// last condition too.
+/// A key is forgotten after a day and a page is over then. A saving stays while a webhook, a waiting fact
+/// or a saving of the module without an end speaks of it: somebody still asks how it stands.
 const FORGET_SQL: &str = "\
 WITH keys AS ( \
   DELETE FROM payments.fake_keys WHERE made_at < now() - interval '1 day' \
@@ -22,7 +21,9 @@ DELETE FROM payments.fake_savings s WHERE s.created_at < now() - interval '1 day
    AND NOT EXISTS (SELECT FROM payments.fake_events e \
                     WHERE e.sent_at IS NULL AND e.kind = 'saving' AND e.data ->> 'ref' = s.ref) \
    AND NOT EXISTS (SELECT FROM payments.webhook_facts f \
-                    WHERE f.provider = $1 AND f.done_at IS NULL AND f.fact #>> '{saving,saving_ref}' = s.ref)";
+                    WHERE f.provider = $1 AND f.done_at IS NULL AND f.fact #>> '{saving,saving_ref}' = s.ref) \
+   AND NOT EXISTS (SELECT FROM payments.savings w \
+                    WHERE w.provider = $1 AND w.state IN ('open', 'not_known') AND w.saving_ref = s.ref)";
 
 pub(crate) struct FakeSender {
     pub(crate) fake: Fake,

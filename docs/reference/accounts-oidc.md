@@ -348,7 +348,7 @@ empty, an account without a row included.
 - An agent has no profile (403). Deleting the account deletes the row.
 - These are personal data: only the owner reads them, and no event, log or directory answer carries them. The one exception is the
   wire-only `accountsapi::Contacts` (`contact_of(user_id)`), for a module about to mail the user: the contact email, whether it is
-  verified and the language, or `NoAddress` for a user without one, a suspended or deleted account and an agent. Any error, the
+  verified, the language and whether the user is a guest (missing from an older process: not known), or `NoAddress` for a user without one, a suspended or deleted account and an agent. Any error, the
   `NotFound` of an accounts process that does not know the call included, says nothing about the user: ask again later.
 - `dev-key-storefront` reaches the public catalogue, these two operations, `me`, the list and end of sessions and the two steps of
   account deletion. A live storefront role needs the same list.

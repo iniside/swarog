@@ -17,12 +17,13 @@
 //! - `webhook_facts` (in `facts`): what a checked webhook told, once per event and never its body, for 90 days, with
 //!   the account and the mode it is true for. It waits for a part of the module and not for the provider, so it does not
 //!   keep the account from being changed.
+//! - `customers`, `savings`, `methods`, `consents`: saved payment methods, described in `savings_schema`.
 //! - `fake_*`: what the pretended provider knows, described in `fake_schema`. Nothing of the module reads them.
 
 use lifecycle::Ddl;
 use sqlx::PgPool;
 
-use crate::{facts, fake_schema};
+use crate::{facts, fake_schema, savings_schema};
 
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS payments;
@@ -64,6 +65,6 @@ $$;
 "#;
 
 pub(crate) fn ddl(pool: &PgPool) -> Ddl {
-    let ddl = Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL);
-    fake_schema::with_tables(facts::with_table(ddl))
+    let ddl = facts::with_table(Ddl::new(pool).sql(SCHEMA_DDL).sql(FUNCTIONS_DDL));
+    fake_schema::with_tables(savings_schema::with_tables(ddl))
 }

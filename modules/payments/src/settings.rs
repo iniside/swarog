@@ -1,5 +1,6 @@
 //! What the operator set.
 
+use returnorigins::ReturnOrigins;
 use sqlx::PgPool;
 
 /// A setting as it is stored. `version` is what a change of it names.
@@ -56,6 +57,13 @@ pub(crate) async fn save_setting(
         .execute(pool)
         .await?;
     Ok(written.rows_affected() == 1)
+}
+
+/// The origins of the setting `value`; none when it is no list of them.
+pub(crate) fn return_origins(value: Option<&serde_json::Value>) -> ReturnOrigins {
+    let listed = value.and_then(|v| v.as_array()).into_iter().flatten();
+    let listed: Vec<&str> = listed.filter_map(|v| v.as_str()).collect();
+    ReturnOrigins::parse(&listed.join(",")).unwrap_or_default()
 }
 
 #[cfg(test)]

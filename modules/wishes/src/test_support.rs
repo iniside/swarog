@@ -99,6 +99,7 @@ impl FakeContacts {
             email: format!("{user}@mail.example"),
             verified,
             language: language.into(),
+            guest: None,
         };
         self.of.lock().unwrap().insert(user.into(), contact);
     }

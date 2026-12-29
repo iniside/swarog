@@ -1492,6 +1492,7 @@ dependencies = [
  "party",
  "partyapi",
  "payments",
+ "paymentsapi",
  "pgpipe",
  "review",
  "reviewapi",
@@ -4964,6 +4965,7 @@ dependencies = [
 name = "payments"
 version = "0.1.0"
 dependencies = [
+ "accountsapi",
  "accountsevents",
  "anyhow",
  "async-trait",
@@ -4972,10 +4974,14 @@ dependencies = [
  "bus",
  "controlplane",
  "edge",
+ "futures",
+ "httpmw",
  "lifecycle",
  "opsapi",
  "paymentsapi",
+ "paymentsevents",
  "paymentsrpc",
+ "returnorigins",
  "ring",
  "sealing",
  "serde",
@@ -4992,9 +4998,12 @@ dependencies = [
 name = "payments-svc"
 version = "0.1.0"
 dependencies = [
+ "accountsapi",
  "accountsevents",
+ "accountsrpc",
  "anyhow",
  "app",
+ "async-trait",
  "asyncevents",
  "bus",
  "controlplane",
@@ -5006,6 +5015,7 @@ dependencies = [
  "payments",
  "paymentsapi",
  "paymentsrpc",
+ "remote",
  "reqwest",
  "sqlx",
  "testdb",
@@ -5021,6 +5031,15 @@ dependencies = [
  "async-trait",
  "opsapi",
  "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paymentsevents"
+version = "0.1.0"
+dependencies = [
+ "bus",
  "serde",
  "serde_json",
 ]
@@ -5918,6 +5937,10 @@ dependencies = [
  "web-sys",
  "webpki-roots 1.0.11",
 ]
+
+[[package]]
+name = "returnorigins"
+version = "0.1.0"
 
 [[package]]
 name = "review"
@@ -7145,6 +7168,7 @@ dependencies = [
  "outbound",
  "registry",
  "reqwest",
+ "returnorigins",
  "ring",
  "schedulerevents",
  "sealing",
@@ -7821,6 +7845,7 @@ dependencies = [
  "opsapi",
  "partyapi",
  "paymentsapi",
+ "paymentsevents",
  "pgpipe",
  "ratingapi",
  "reviewapi",

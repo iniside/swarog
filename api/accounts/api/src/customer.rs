@@ -60,6 +60,10 @@ pub enum UserContact {
         verified: bool,
         /// One of [`CUSTOMER_LANGUAGES`], or empty when the user chose none.
         language: String,
+        /// Whether the user signs in only as a guest. `None` from a process that does not know the question: that is
+        /// no answer, and never "not a guest".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guest: Option<bool>,
     },
 }
 
@@ -67,11 +71,17 @@ impl std::fmt::Debug for UserContact {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             UserContact::NoAddress => f.write_str("NoAddress"),
-            UserContact::Address { verified, language, .. } => f
+            UserContact::Address {
+                verified,
+                language,
+                guest,
+                ..
+            } => f
                 .debug_struct("Address")
                 .field("email", &"<redacted>")
                 .field("verified", verified)
                 .field("language", language)
+                .field("guest", guest)
                 .finish(),
         }
     }

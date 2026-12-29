@@ -2,44 +2,53 @@
 //! and calls no module of a product.
 //!
 //! A provider is reached through one border (`border`). `registry` knows the providers of this build and which of
-//! them can be used. The only one is pretended (`pretended`), with a page of its own. The secrets of a provider
+//! them can be used. A person saves a card on the provider's page (`savings`, asked about by `savings_job`) after agreeing
+//! to a text (`consent`). The only provider is pretended (`pretended`), with a page of its own. The secrets of a provider
 //! are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. A provider tells what happened by webhooks
-//! (`webhooks`), and a job applies what they told (`facts`, `worker`). `user.deleted` marks the account (`purge`). The tables,
+//! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted` marks the account (`purge`). The tables,
 //! and the rules each writer of them keeps, are described in `schema`.
 
 mod admin;
 pub mod border;
 #[doc(hidden)]
 pub mod conformance;
+mod consent;
 mod facts;
 mod fake;
 mod fake_page;
 mod fake_schema;
 mod fake_sender;
+mod job;
 mod pretended;
 mod purge;
 mod registry;
+mod savings;
+mod savings_job;
+mod savings_schema;
 mod schema;
 mod secrets;
 mod settings;
 mod webhooks;
 mod worker;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use accountsapi::Contacts;
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use opsapi::Error;
-use paymentsapi::{ProviderStatus, Providers};
+use paymentsapi::{Methods, ProviderStatus, Providers};
 use sealing::Kek;
 
 use crate::facts::{Facts, Taking};
 use crate::fake::Fake;
 use crate::fake_sender::FakeSender;
+use crate::job::Job;
 use crate::registry::Registry;
+use crate::savings::Savings;
 use crate::webhooks::{Webhooks, HELD_CHARGE_SQL};
-use crate::worker::Worker;
 
 /// The env variable with the key the provider secrets are sealed under: standard base64 of 32 bytes.
 pub const SECRETS_KEK_ENV: &str = "PAYMENTS_SECRETS_KEK";
@@ -59,7 +68,9 @@ impl Providers for Service {
 #[derive(Default)]
 pub struct PaymentsModule {
     registry: OnceLock<Arc<Registry>>,
-    worker: Mutex<Option<Worker>>,
+    savings: OnceLock<Arc<Savings>>,
+    jobs: Mutex<Vec<Job>>,
+    jobs_died: Arc<AtomicBool>,
 }
 
 impl PaymentsModule {
@@ -80,6 +91,13 @@ impl PaymentsModule {
             held_charge: HELD_CHARGE_SQL,
         })
     }
+
+    fn savings(&self) -> Arc<Savings> {
+        self.savings
+            .get()
+            .expect("payments.register must run before init")
+            .clone()
+    }
 }
 
 #[async_trait]
@@ -89,7 +107,7 @@ impl Module for PaymentsModule {
     }
 
     fn requires(&self) -> Vec<String> {
-        vec![]
+        vec!["accounts".into()]
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -103,6 +121,12 @@ impl Module for PaymentsModule {
         });
         ctx.registry()
             .provide::<dyn Providers>(paymentsapi::providers_rpc::REGISTRY_KEY, svc);
+        let savings = Arc::new(Savings::new(self.registry(), ctx.bus().clone()));
+        self.savings
+            .set(savings.clone())
+            .map_err(|_| anyhow::anyhow!("payments.register ran twice"))?;
+        ctx.registry()
+            .provide::<dyn Methods>(paymentsapi::methods_rpc::REGISTRY_KEY, savings);
         Ok(())
     }
 
@@ -112,6 +136,34 @@ impl Module for PaymentsModule {
     }
 
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        let died = self.jobs_died.clone();
+        ctx.contribute(
+            httpmw::READINESS_SLOT,
+            httpmw::ReadyCheck::new("payments-jobs", move || {
+                let died = died.load(Ordering::SeqCst);
+                async move {
+                    match died {
+                        true => Err("a job of payments ended by itself".to_owned()),
+                        false => Ok(()),
+                    }
+                }
+            }),
+        );
+        let savings = self.savings();
+        savings.set_contacts(
+            ctx.registry()
+                .require::<dyn Contacts>(accountsapi::contacts_rpc::REGISTRY_KEY),
+        );
+        for op in paymentsapi::methods_rpc::operations(savings.clone()) {
+            ctx.contribute(opsapi::SLOT, op.operation);
+            ctx.contribute(opsapi::BINDING_SLOT, op.binding);
+            ctx.contribute(opsapi::LOCAL_SLOT, op.local);
+        }
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| paymentsrpc::methods_rpc::register_server(server, savings)),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::methods_rpc::describe());
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
@@ -158,15 +210,18 @@ impl Module for PaymentsModule {
             },
             webhooks: self.webhooks(),
         };
-        *self.worker.lock().unwrap() = Some(Worker::spawn(facts, sender));
+        let savings = self.savings();
+        let died = &self.jobs_died;
+        self.jobs.lock().unwrap().extend([
+            Job::spawn("webhooks", died.clone(), move |stop| worker::run(facts, sender, stop)),
+            Job::spawn("savings", died.clone(), move |stop| savings_job::run(savings, stop)),
+        ]);
         Ok(())
     }
 
     async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
-        let worker = self.worker.lock().unwrap().take();
-        if let Some(worker) = worker {
-            worker.stop().await;
-        }
+        let jobs = std::mem::take(&mut *self.jobs.lock().unwrap());
+        futures::future::join_all(jobs.into_iter().map(Job::stop)).await;
         Ok(())
     }
 }

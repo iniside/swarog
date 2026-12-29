@@ -42,6 +42,7 @@ async fn contact_of_round_trips_over_the_edge() {
         email: "a@x.io".into(),
         verified: true,
         language: "pl".into(),
+        guest: Some(true),
     };
     for answer in [
         Ok(UserContact::NoAddress),
@@ -66,6 +67,17 @@ async fn an_older_peer_is_an_error_and_never_a_user_without_an_address() {
     assert_eq!(error.status, Status::NotFound, "{error:?}");
 }
 
+/// The answer of an accounts process from before the question who is a guest, and what such a process reads.
+#[test]
+fn an_older_answer_does_not_say_who_is_a_guest() {
+    let older = r#"{"address":{"email":"a@x.io","verified":true,"language":"pl"}}"#;
+    let read: UserContact = serde_json::from_str(older).unwrap();
+    let UserContact::Address { guest: None, .. } = &read else {
+        panic!("{read:?}")
+    };
+    assert_eq!(serde_json::to_string(&read).unwrap(), older);
+}
+
 #[test]
 fn an_address_is_not_in_the_debug_form() {
     let shown = format!(
@@ -74,6 +86,7 @@ fn an_address_is_not_in_the_debug_form() {
             email: "a@x.io".into(),
             verified: false,
             language: "en".into(),
+            guest: None,
         }
     );
     assert!(!shown.contains("a@x.io") && shown.contains("redacted"), "{shown}");

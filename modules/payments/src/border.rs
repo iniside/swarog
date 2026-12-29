@@ -22,6 +22,10 @@ impl Mode {
             Mode::Live => "live",
         }
     }
+
+    pub(crate) fn of(word: &str) -> Option<Mode> {
+        [Mode::Test, Mode::Live].into_iter().find(|mode| mode.word() == word)
+    }
 }
 
 /// Whose account at a provider, and in which mode: what is kept under one is unknown to every other.

@@ -6,14 +6,18 @@ key and a method, and `payments` knows no order, product or subscription. The pl
 here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
-armed. The admin page takes the secrets of the providers, and their webhooks are received. The only one this version
-knows is the pretended one. It can be armed, and nothing asks it for a saving or a charge yet.
+armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
+on the page of the provider. The only provider this version knows is the pretended one; nothing is charged yet, and a saved
+card cannot be removed yet.
 
 | Call | What it answers | Wire method |
 |---|---|---|
 | `GET /payments/provider`, without a sign-in | `armed`: whether a provider is chosen for new payment methods and can be used. An error, a 404 of an older process included, is no answer and never "not armed" | `payments.providerStatus` |
+| `GET /payments/consents/{language}`, without a sign-in | `version`, `language` (`pl`, `en`) and the `text` a person agrees to before a card is saved | `payments.savingConsent` |
+| `POST /payments/savings`, signed in, with `consent_version`, `language`, `return_url` | 201 with `saving_id` and the `url` to send the person to, relative or absolute | `payments.startSaving` |
+| `GET /payments/savings/{id}`, signed in | the caller's saving: `state` (`open`, `saved`, `declined`, `ended`) and the `method` it brought. An open one is asked about at the provider | `payments.saving` |
 
-Another module asks the same through `paymentsapi::Providers`. No dev role but the full one holds the operation yet.
+Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds all four.
 
 ## Providers
 
@@ -31,7 +35,7 @@ The store keeps its own providers and secrets, so a Stripe key both use is enter
 **Account and mode.** The provider tells whose key it is, and its account and mode (test or live) are sealed in one value
 with the secrets. Nothing is sent or looked up under another account or mode than it was kept with. A key of another account or
 mode needs all secrets entered again and replaces the old account, so it is refused while something is still open under
-the old one: `OPEN_ELSEWHERE_SQL` in `modules/payments/src/secrets.rs` answers that. Nothing can be open yet. Methods saved
+the old one: `OPEN_ELSEWHERE_SQL` in `modules/payments/src/secrets.rs` answers that. Open pages and removals count. Methods saved
 under the old account cannot be used until a key of it is entered again; the page says so before the change.
 
 **Secrets that do not open**, after the key was changed or when this version cannot read them, are all asked for again
@@ -64,9 +68,33 @@ lost for the module too and only a lookup finds it.
   module hands them to the same reading place as the route, within 5 s, and again until they are taken
   (`modules/payments/src/fake_sender.rs`). No webhook tells that a page expired or that a removed customer ended it.
 - **What it forgets**, once an hour: keys older than a day, webhooks 90 days after they were taken, and savings older than a day
-  that no webhook and no waiting fact speaks of.
+  that no webhook, no waiting fact and no saving without an end speaks of.
 
 Disputes, refunds made at the provider and payments paid later are moves of the tests (`pretended_outside.rs`).
+
+## Saving a payment method
+
+`modules/payments/src/savings.rs`. The caller shows the consent, starts the saving with its version, sends the person to
+`url` and, when they are back at `return_url`, reads the saving whose id is in the parameter `payment_saving`.
+
+- **Refused** before anything is sent, with the word at the start of the message: 403 `guest_account` and
+  `email_not_verified` (asked of `accounts`; without a clear answer, also from an `accounts` that does not tell guests, 503), 409
+  `consent_changed`, `too_many_methods` (10 a person, open pages included), `too_many_savings` (10 an hour), 503
+  `no_payment_provider`. A deleted account is a 403.
+- **The return address** must be at an origin listed on **Economy → Charging providers → Return addresses**, empty at first
+  (then nothing can be saved), and at most 1900 bytes long.
+- **One customer** per person, provider, account and mode. While its reference is not known only the saving that founds
+  it is sent, always the same request under the same key, so a lost answer leaves no second one behind. It is repeated for
+  23 hours; providers forget a key after 24.
+- **The end** comes from the provider only, through `Savings::settle`, whoever asks: the person who is back, or the job
+  every 5 s for what is due. A page is asked about after a minute, then in growing steps up to an hour, for 3 days, and
+  then up to five times more within some hours, also when nobody could ask before. Without an answer it is `not_known` and
+  keeps the account from nothing. A webhook makes its saving due and gives it five questions again. A webhook of a saving or method that is surely not ours
+  (another installation uses the account) ends; while a saving of ours waits for its reference it waits, and a removed method also while a page
+  is open or `not_known`.
+- **The event** `payments.method_changed` (`paymentsevents`) tells of a saved method once.
+- **A deleted account** starts no saving. What was saved meanwhile is kept as `removing`, without card data and event.
+- An open saving and a method in `removing` keep the provider's account from being changed.
 
 ## Webhooks
 
@@ -91,7 +119,8 @@ removed method are always kept.
 **Facts.** What an event told is kept in `payments.webhook_facts` once per event, with its account and mode, for 90 days
 (`modules/payments/src/facts.rs`). A job gives each fact to `Taking::take_on`, the one place where a part of the module
 takes it; its effect and the end of the fact are committed together. A fact nobody takes is given again after a pause that
-doubles from 1 s to an hour, `waits_for` says why, and after 90 days it is deleted with a line in the log. No part takes one yet. A fact
+doubles from 1 s to an hour, `waits_for` says why, and after 90 days it is deleted with a line in the log. Savings take theirs; those of charges, refunds, disputes and of
+removed methods kept here wait. A fact
 tells the state at the time of its event; where it disagrees with what is kept, a lookup at the provider decides, made by
 the job of the thing it speaks of.
 
@@ -101,15 +130,16 @@ the job of the thing it speaks of.
 |---|---|---|
 | `PAYMENTS_SECRETS_KEK` | none | Base64 key (`openssl rand -base64 32`) the provider secrets are sealed under in `payments.secrets`. Unset, the module starts, logs a warning and no provider can be armed. A blank or malformed value fails startup. A changed value strands the stored secrets. |
 | `PAYMENTS_EDGE_ADDR` | `127.0.0.1:9029` | Split only: where gateway-svc and admin-svc reach `payments-svc`. |
+| `ACCOUNTS_EDGE_ADDR` | `127.0.0.1:9003` | Split only: where `payments-svc` asks `accounts` who saves a method. |
 | `PAYMENTS_HTTP_ADDR` | none | Split only: the HTTP origin of `payments-svc`, where gateway-svc sends `/payments/webhooks` and `/payments/pretended`. Blank, both are a 404. |
 
-The fleets of `tools/processctl` run `payments-svc` with HTTP on 8112 and its edge on 9029. It dials no other process; gateway-svc and
-admin-svc dial it.
+The fleets of `tools/processctl` run `payments-svc` with HTTP on 8112 and its edge on 9029. It dials `accounts-svc`; gateway-svc and
+admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 ## Data
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

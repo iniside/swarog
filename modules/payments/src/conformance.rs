@@ -3,17 +3,77 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use accountsapi::{Contacts, UserContact};
+use async_trait::async_trait;
 use controlplane::{InvokeCall, Provider};
-use opsapi::Status;
+use opsapi::{Error, Identity, Status};
+use paymentsapi::Methods;
 
 use crate::admin::{set_secrets, PaymentsAdmin};
 use crate::fake::{FAKE, WEBHOOK_SECRET};
 use crate::registry::Registry;
+use crate::savings::Savings;
 
 /// The byte cap the provider applies to every `cp.invoke` input value.
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
+
+/// Knows somebody who may save a method, or does not answer.
+struct Accounts {
+    answers: bool,
+}
+
+#[async_trait]
+impl Contacts for Accounts {
+    async fn contact_of(&self, _user_id: String) -> Result<UserContact, Error> {
+        if !self.answers {
+            return Err(Error::unavailable("peer offline"));
+        }
+        Ok(UserContact::Address {
+            email: "a@shop.example".into(),
+            verified: true,
+            language: String::new(),
+            guest: Some(false),
+        })
+    }
+}
+
+fn dead_registry() -> Arc<Registry> {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(250))
+        .connect_lazy(DEAD_DSN)
+        .expect("lazy pool from a well-formed DSN");
+    Arc::new(Registry::built_in(pool, None))
+}
+
+async fn start_saving(accounts: Accounts, return_url: String) -> Result<(), Error> {
+    let savings = Savings::new(dead_registry(), Arc::new(bus::Bus::new()));
+    savings.set_contacts(Arc::new(accounts));
+    let consent = savings.saving_consent("en".into()).await?;
+    let who = Identity::user("00000000-0000-4000-8000-000000000001");
+    let started = savings.start_saving(who, consent.version, consent.language, return_url);
+    started.await.map(drop)
+}
+
+/// Whether a return address of `len` bytes is refused as invalid.
+#[doc(hidden)]
+pub fn conformance_return_url_rejected(len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let base = "https://shop.example/";
+    let url = format!("{base}{}", "a".repeat(len.saturating_sub(base.len())));
+    let started = rt.block_on(start_saving(Accounts { answers: true }, url));
+    matches!(started, Err(e) if e.status == Status::Invalid)
+}
+
+/// Starting a saving over an `accounts` that answers Unavailable: an error, never "a guest" or "no verified email".
+#[doc(hidden)]
+pub async fn conformance_contacts_outage() -> Result<(), Error> {
+    start_saving(Accounts { answers: false }, "https://shop.example/".into()).await
+}
 
 /// Whether a secret of `len` bytes is refused as invalid.
 #[doc(hidden)]
@@ -24,11 +84,7 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
         .expect("current-thread runtime");
     let admin = {
         let _guard = rt.enter();
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .acquire_timeout(std::time::Duration::from_millis(250))
-            .connect_lazy(DEAD_DSN)
-            .expect("lazy pool from a well-formed DSN");
-        PaymentsAdmin::new(Arc::new(Registry::built_in(pool, None)))
+        PaymentsAdmin::new(dead_registry())
     };
     let call = InvokeCall {
         module: "payments".into(),

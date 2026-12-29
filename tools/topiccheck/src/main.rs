@@ -73,13 +73,16 @@ const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gam
 /// ARRIVES in every profile: it catches a RETIRED reason, never an ABANDONED one, so an
 /// allowance whose planned consumer never ships stays green indefinitely.
 ///
-/// KNOWN GAP: this allow-list keys on the topic string only, not `(topic, version)`. Fine
-/// while empty; a listed topic would also cover an additive `define(topic, 2, …)`, shipping
+/// KNOWN GAP: this allow-list keys on the topic string only, not `(topic, version)`:
+/// a listed topic would also cover an additive `define(topic, 2, …)`, shipping
 /// a whole second contract version sinkless in both profiles while topiccheck stays green —
 /// `unsubscribed` matches the allowance ignoring version, and `stale_allowances` needs a
 /// subscriber in every profile. A version-scoped allowance requires a tuple key
 /// (`&[(&str, u32)]`).
-const ALLOW_UNSUBSCRIBED: &[&str] = &[];
+const ALLOW_UNSUBSCRIBED: &[&str] = &[
+    // Told to the products that charge saved methods; the subscriptions of the shop are the first of them.
+    "payments.method_changed",
+];
 
 /// Defined (contract) topics legitimately subscribed same-module on the in-process plane
 /// (plain `on()`). Empty today — the clean tree has zero in-process subscriptions to any
@@ -226,6 +229,7 @@ fn defined_topics() -> Vec<Contract> {
         of(storeevents::ORDER_SHORT_OF_STOCK.contract()),
         of(storeevents::COMPANY_APPROVAL_CHANGED.contract()),
         of(shippingevents::STATUS_CHANGED.contract()),
+        of(paymentsevents::METHOD_CHANGED.contract()),
         of(opinionsevents::TOTALS_CHANGED.contract()),
         of(webhooksevents::SOURCE_DECLARED.contract()),
         of(webhooksevents::DISPATCH_REQUESTED.contract()),

@@ -26,6 +26,7 @@ impl Contacts for Addresses {
             email: format!("{user_id}@mail.example"),
             verified: true,
             language: "pl".into(),
+            guest: Some(false),
         })
     }
 }

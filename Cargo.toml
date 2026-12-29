@@ -192,6 +192,7 @@ members = [
     "api/companies/api",
     "api/companies/rpc",
     "api/payments/api",
+    "api/payments/events",
     "api/payments/rpc",
     "api/subscriptions/api",
     "api/subscriptions/rpc",
@@ -265,6 +266,7 @@ members = [
     # What counts as one email address, used by the accounts, mail and shipping modules.
     "shared/email-address",
     # The setting of the shop's public address and the links to its pages, used by the shipping and wishes modules.
+    "shared/return-origins",
     "shared/shop-address",
     # Foreign text and amounts as the shop's mails write them, used by the shipping and wishes modules.
     "shared/mail-text",
@@ -562,6 +564,7 @@ shellassign = { path = "shared/shell-assign" }
 sealing = { path = "shared/sealing" }
 invisiblechars = { path = "shared/invisible-chars" }
 emailaddress = { path = "shared/email-address" }
+returnorigins = { path = "shared/return-origins" }
 shopaddress = { path = "shared/shop-address" }
 mailtext = { path = "shared/mail-text" }
 stripewire = { path = "shared/stripe-wire" }
@@ -584,6 +587,7 @@ wishesrpc = { path = "api/wishes/rpc" }
 companiesapi = { path = "api/companies/api" }
 companiesrpc = { path = "api/companies/rpc" }
 paymentsapi = { path = "api/payments/api" }
+paymentsevents = { path = "api/payments/events" }
 paymentsrpc = { path = "api/payments/rpc" }
 subscriptionsapi = { path = "api/subscriptions/api" }
 subscriptionsrpc = { path = "api/subscriptions/rpc" }

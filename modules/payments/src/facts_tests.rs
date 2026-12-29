@@ -202,7 +202,18 @@ async fn two_workers_share_the_facts_and_one_that_lost_its_lease_has_no_effect()
 async fn a_fact_no_part_of_this_version_keeps_or_can_read_waits() {
     let Some(pool) = test_pool().await else { return };
     let w = world(pool.clone(), Vec::new(), false).await;
-    w.keep("e1").await;
+    let dispute = HeldDispute {
+        dispute_ref: "d1".into(),
+        payment_ref: "p1".into(),
+        amount: 100,
+        currency: "PLN".into(),
+        state: DisputeState::Opened,
+    };
+    let event = WebhookEvent {
+        event_id: "e1".into(),
+        fact: WebhookFact::Dispute(dispute),
+    };
+    assert!(keep(&pool, w.provider, &account(), &event).await.unwrap());
     let facts = Facts {
         pool,
         providers: vec![w.provider],
@@ -210,7 +221,7 @@ async fn a_fact_no_part_of_this_version_keeps_or_can_read_waits() {
     };
     assert_eq!(facts.work_off(10).await.unwrap(), 1);
     let (done, _, why) = w.state().await;
-    assert_eq!((done, why.as_deref()), (false, Some("this version keeps no savings")));
+    assert_eq!((done, why.as_deref()), (false, Some("this version keeps no disputes")));
 
     w.run("UPDATE payments.webhook_facts SET next_attempt_at = now(), fact = '{\"payout\": {}}' WHERE provider = $1")
         .await;

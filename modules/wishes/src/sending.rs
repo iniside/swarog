@@ -248,6 +248,7 @@ impl Service {
                 email,
                 verified: true,
                 language,
+                ..
             }) => (email, language),
             Ok(UserContact::Address { .. }) => return Outcome::Waits("the user's address is not verified"),
             Ok(UserContact::NoAddress) => return Outcome::Waits("the user has no address"),

@@ -33,6 +33,7 @@ impl Contacts for Addresses {
             email: "gus@mail.example".into(),
             verified: true,
             language: "pl".into(),
+            guest: Some(false),
         })
     }
 }

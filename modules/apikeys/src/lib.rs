@@ -169,6 +169,7 @@ store.companyApprovals,store.waitingCompanyApprovals,store.companyApproval,store
 store.startCheckout,store.beginPayment,store.myOrders,store.getMyOrder,store.cancelOrder,\
 accounts.me,accounts.customerProfile,accounts.updateCustomerProfile,\
 accounts.listSessions,accounts.revokeSession,accounts.beginDelete,accounts.deleteAccount,\
+payments.providerStatus,payments.savingConsent,payments.startSaving,payments.saving,\
 shipping.myAddresses,shipping.addAddress,shipping.updateAddress,shipping.deleteAddress,shipping.setAddress,\
 shipping.searchLockers,shipping.getMyShipment,\
 shipping.myReturns,shipping.askReturn,shipping.withdrawReturn,shipping.chooseOnProblem,\

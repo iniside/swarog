@@ -43,6 +43,8 @@ outbound = { workspace = true }
 reqwest = { workspace = true }
 # The signature, form encoding and errors of Stripe.
 stripewire = { workspace = true }
+# The rule for a return address, shared with payments.
+returnorigins = { workspace = true }
 # The fake and Stripe providers' webhook signatures (HMAC-SHA256).
 ring = { workspace = true }
 # The words of a listing's query and of the texts it is matched with, without their accents.

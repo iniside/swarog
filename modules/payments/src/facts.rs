@@ -12,6 +12,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::border::{Mode, ProviderAccount, WebhookEvent, WebhookFact};
 use crate::registry::internal;
+use crate::savings;
 
 /// `attempts` counts the claims, so it also tells the holder of the latest one. A fact without `done_at` waits.
 const TABLE_DDL: &str = r#"
@@ -152,14 +153,18 @@ pub(crate) struct Taking;
 
 #[async_trait]
 impl TakeFact for Taking {
-    async fn take_on(&self, _conn: &mut PgConnection, kept: &KeptFact) -> Result<Taken, Error> {
+    async fn take_on(&self, conn: &mut PgConnection, kept: &KeptFact) -> Result<Taken, Error> {
         let nothing_keeps = |what: &str| Ok(Taken::NotYet(format!("this version keeps no {what}")));
         match &kept.fact {
-            WebhookFact::Saving { .. } => nothing_keeps("savings"),
+            WebhookFact::Saving { saving_ref } => {
+                savings::saving_moved(conn, &kept.provider, &kept.account, saving_ref).await
+            }
             WebhookFact::Charge(_) => nothing_keeps("charges"),
             WebhookFact::Refund(_) => nothing_keeps("refunds"),
             WebhookFact::Dispute(_) => nothing_keeps("disputes"),
-            WebhookFact::MethodRemoved { .. } => nothing_keeps("methods"),
+            WebhookFact::MethodRemoved { method_ref } => {
+                savings::method_removed(conn, &kept.provider, &kept.account, method_ref).await
+            }
         }
     }
 }

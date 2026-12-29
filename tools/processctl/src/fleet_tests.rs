@@ -483,7 +483,14 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
             None,
             vec!["accounts-svc"],
         ),
-        ("payments-svc", "payments-svc", 8112, Some(9029), None, vec![]),
+        (
+            "payments-svc",
+            "payments-svc",
+            8112,
+            Some(9029),
+            None,
+            vec!["accounts-svc"],
+        ),
         (
             "subscriptions-svc",
             "subscriptions-svc",

@@ -15,3 +15,33 @@ fn the_status_of_the_provider_is_a_replayed_read_anybody_may_make() {
     let modes: Vec<_> = wire.iter().map(|op| (op.method, op.retry_mode)).collect();
     assert_eq!(modes, [("payments.providerStatus", RetryMode::OnceAfterReconnect)]);
 }
+
+#[test]
+fn a_saving_is_the_callers_own_and_its_start_is_never_replayed() {
+    let ops = methods_rpc::describe().ops;
+    let shown: Vec<_> = ops
+        .iter()
+        .map(|op| (op.method.as_str(), op.path.as_str(), op.auth))
+        .collect();
+    let expected = [
+        ("payments.saving", "/payments/savings/{id}", AuthReq::User),
+        ("payments.savingConsent", "/payments/consents/{language}", AuthReq::None),
+        ("payments.startSaving", "/payments/savings", AuthReq::User),
+    ];
+    assert_eq!(shown.len(), expected.len(), "{shown:?}");
+    for op in expected {
+        assert!(shown.contains(&op), "{op:?} is not in {shown:?}");
+    }
+    for op in methods_rpc::wire_ops() {
+        let replayed = op.retry_mode == RetryMode::OnceAfterReconnect;
+        assert_eq!(replayed, op.method != "payments.startSaving", "{}", op.method);
+    }
+}
+
+/// An answer of a later process with more in it, and one of an open saving, which has no method.
+#[test]
+fn a_saving_is_read_with_and_without_its_method() {
+    let open: Saving = serde_json::from_str(r#"{"id": "s", "state": "open", "more": 1}"#).unwrap();
+    assert_eq!((open.state, open.method.as_ref()), (SavingState::Open, None));
+    assert_eq!(serde_json::to_string(&open).unwrap(), r#"{"id":"s","state":"open"}"#);
+}

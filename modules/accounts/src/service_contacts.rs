@@ -19,6 +19,7 @@ impl accountsapi::Contacts for Service {
             email: row.contact().to_string(),
             verified: row.verified_at().is_some(),
             language: row.language,
+            guest: Some(row.is_guest),
         }))
     }
 }

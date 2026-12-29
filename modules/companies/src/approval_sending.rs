@@ -209,6 +209,7 @@ impl Service {
                 email,
                 verified: true,
                 language,
+                ..
             }) => (email, language),
             Ok(UserContact::Address { .. }) => return Outcome::Waits("the person's address is not verified"),
             Ok(UserContact::NoAddress) => return Outcome::Waits("the person has no address"),

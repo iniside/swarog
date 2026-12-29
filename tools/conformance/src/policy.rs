@@ -953,6 +953,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     ];
     rows.extend(policy_address_book::input_policies());
     rows.extend(policy_companies::input_policies());
+    rows.extend(policy_payments::input_policies());
     rows.extend(policy_lorehub_changes::input_policies());
     rows.extend(policy_lorehub_suggestions::input_policies());
     rows.extend(policy_lorehub_merges::input_policies());

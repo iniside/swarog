@@ -54,11 +54,16 @@ pub(crate) enum Saved {
 /// operator; no row when nothing is. A key of another account replaces the old one, and what is open under the old
 /// one could never be looked up again.
 ///
-/// Every table with charges, refunds or removals that wait for the provider is asked here. A writer of such a row
+/// Every table with savings, charges, refunds or removals that wait for the provider is asked here. A writer of such a row
 /// holds the provider's row of `payments.secrets` `FOR SHARE`, at the version it read the account from: then either
 /// this question sees the row or the writer sees the new version.
 pub(crate) const OPEN_ELSEWHERE_SQL: &str = "\
-SELECT what FROM (VALUES (NULL::text, NULL::text, NULL::text, NULL::text)) AS open (what, provider, account, mode) \
+SELECT what FROM ( \
+  SELECT 'a page to save a payment method on', provider, account, mode FROM payments.savings \
+   WHERE state IN ('starting', 'open') \
+  UNION ALL \
+  SELECT 'the removal of a payment method', provider, account, mode FROM payments.methods WHERE state = 'removing' \
+) AS open (what, provider, account, mode) \
  WHERE provider = $1 AND (account, mode) <> ($2, $3) LIMIT 1";
 
 const LOAD_SQL: &str = "\
