@@ -7,8 +7,8 @@ deleted accounts through events only and asks no other module; the shop works th
 **What works now.** The module starts, in the monolith and as `cmd/loyalty-svc`. Once points are switched on, paid orders
 earn them and refunds take them back, and the calls below tell the person. They start switched off and the operator switches
 them on in the admin. The live shop shows them on "Points and levels" (`/account/loyalty`,
-`UILayout/shop/src/live/account/PointsPage.tsx`), only while they are on; no page asks for the points of one order yet, and
-points cannot be spent.
+`UILayout/shop/src/live/account/PointsPage.tsx`) and at a paid order (`UILayout/shop/src/live/useOrderPoints.ts`), only while
+they are on. Points cannot be spent.
 
 | Call, signed in, a guest too | What it answers | Wire method |
 |---|---|---|
@@ -18,7 +18,10 @@ points cannot be spent.
 
 The fields are described in `api/loyalty/api/src/lib.rs`. An error, a 404 of an older process included, is no answer and never
 "switched off" or "no points"; a page then leaves the points out. The database being away is a 503. The dev role of the storefront
-holds the first two operations.
+holds all three.
+
+A guest's points stay with the guest's user, which lasts as long as its cookie. Registering in the live shop makes a new user and does
+not bring them over; only `accounts.link` gives the same user a login, and no page of the shop calls it.
 
 - Each call is one statement (`modules/loyalty/src/reading.rs`), so the balance and the waiting points together are the whole
   ledger of the person. The balance counts corrections and spending and can be below zero.

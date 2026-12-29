@@ -6,11 +6,14 @@ import { Banner } from '@kovan/ds/components/Feedback';
 import { HoodMarker } from '@kovan/ds/components/Platform';
 import type { SilhouetteShape } from '@kovan/ds/components/Product';
 import { Timeline } from '@kovan/ds/components/Structure';
+import { useAccount } from '../../api/account';
 import { findVariantSync } from '../../api/catalog';
 import type { Order } from '../../api/contract/orders';
+import { seedLoyalty } from '../../api/mock/seed/account';
 import { useOrderStore } from '../../api/orders';
 import { Empty } from '../../app/StateView';
 import { confirmText } from '../../features/checkout/textD';
+import { OrderPointsLine } from '../../features/points/OrderPointsLine';
 import { useT, useText } from '../../i18n';
 import { checkoutText } from '../../i18n/checkout';
 import { estimateArrival, loyaltyPoints, shipDay } from '../../state/checkout';
@@ -105,6 +108,7 @@ export function Confirmed() {
   const { orderId = '' } = useParams();
   const order = useOrderStore((s) => s.orders.find((o) => o.id === orderId));
   const customer = useSession((s) => s.customer);
+  const known = useAccount((s) => s.records[customer?.id ?? ''])?.loyalty;
   const c = useText(checkoutText).confirmed;
   const d = useText(confirmText).confirmed;
 
@@ -129,7 +133,8 @@ export function Confirmed() {
   }
 
   const signedIn = Boolean(customer && order.customer_id === customer.id);
-  const points = loyaltyPoints(order.totals.amount_due);
+  const { standing } = known ?? seedLoyalty(order.customer_id, order.placed_at);
+  const points = { points: loyaltyPoints(order, standing), taken_back: 0, usable: false, days_after_delivery: standing.days_after_delivery };
   const email = order.email ?? customer?.email;
 
   return (
@@ -149,15 +154,15 @@ export function Confirmed() {
         <div className="flex flex-col gap-8">
           <NextSteps order={order} />
           {signedIn ? (
-            <Banner tone="success" title={c.points(points)}>
-              {c.cartCleared}
+            <Banner tone="success" title={c.cartCleared}>
+              <OrderPointsLine order={points} />
             </Banner>
           ) : (
             <section aria-labelledby="confirmed-guest" className="flex flex-col gap-3 rounded-skin border-skin border-accent bg-raised p-6">
               <h2 id="confirmed-guest" className="type-title">
                 {d.guestTitle}
               </h2>
-              <p className="type-body">{c.pointsGuest(points)}</p>
+              <OrderPointsLine order={points} note={c.pointsGuest} />
               <p className="type-small text-muted">{c.guestBody}</p>
               <p className="type-small text-muted">{d.attach}</p>
               {email ? <p className="type-small text-muted">{d.emailWent(email)}</p> : null}

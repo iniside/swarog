@@ -116,13 +116,13 @@ function LoyaltyPanel({ customerId }: { customerId: string }) {
           return (
             <HoodMarker on={hood} label="swarog.loyalty">
               <PointsMeter
-                balance={x.pointsValue(count(standing.balance))}
+                balance={x.pointsValue(standing.balance, count(standing.balance))}
                 balanceLabel={x.points}
                 progress={progress}
                 progressLabel={s.pointsProgress}
                 from={x.tierNow(pick(current.name))}
                 to={next ? pick(next.name) : undefined}
-                caption={next ? x.toNext(count(next.from_points - standing.year_points), pick(next.name)) : x.topTier}
+                caption={next ? x.toNext(next.from_points - standing.year_points, count(next.from_points - standing.year_points), pick(next.name)) : x.topTier}
               />
             </HoodMarker>
           );

@@ -124,6 +124,7 @@ fn the_storefront_role_holds_exactly_the_catalogue_reads_and_the_customers_own_o
         ("payments.removeMethod", "user"),
         ("loyalty.myPoints", "user"),
         ("loyalty.myHistory", "user"),
+        ("loyalty.orderPoints", "user"),
         ("shipping.myAddresses", "user"),
         ("shipping.addAddress", "user"),
         ("shipping.updateAddress", "user"),
@@ -268,7 +269,7 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("subscriptions.listOffers", NO_PAGE_YET),
     ("loyalty.myPoints", STOREFRONT_ONLY),
     ("loyalty.myHistory", STOREFRONT_ONLY),
-    ("loyalty.orderPoints", NO_PAGE_YET),
+    ("loyalty.orderPoints", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";

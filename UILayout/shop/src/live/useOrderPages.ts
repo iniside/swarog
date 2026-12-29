@@ -10,7 +10,7 @@ export interface Page<T> {
 export interface OrderPages<T> {
   /** Absent until the first page is read. */
   shown?: Page<T>;
-  /** The first page was not read. */
+  /** The first page was not read; `shown` is then what was read before, if anything was. */
   failed: boolean;
   more: 'idle' | 'loading' | 'error';
   loadMore: () => void;

@@ -41,7 +41,7 @@ export function PointsView({ standing, history }: { standing: Standing; history:
             <ul aria-label={x.waitingTitle} className="flex flex-col">
               {standing.waiting.map(({ points, usable_from: day }) => (
                 <li key={day ?? ''} className="flex flex-wrap justify-between gap-3 border-b border-line py-3 last:border-b-0">
-                  <span className="font-semibold tabular-nums">{x.points(count(points))}</span>
+                  <span className="font-semibold tabular-nums">{x.points(points, count(points))}</span>
                   <span className="text-muted">{day === undefined ? x.afterDelivery : x.from(serverDay(day, locale))}</span>
                 </li>
               ))}
@@ -63,8 +63,8 @@ export function PointsView({ standing, history }: { standing: Standing; history:
           tiers={standing.levels.map((level, at) => ({
             id: String(at),
             name: pick(level.name),
-            threshold: level.from_points === 0 ? x.thresholdFirst : x.threshold(count(level.from_points)),
-            perks: [x.rate(count(level.points_per_100_zl / 100))],
+            threshold: level.from_points === 0 ? x.thresholdFirst : x.threshold(level.from_points, count(level.from_points)),
+            perks: [x.rate(level.points_per_100_zl / 100, count(level.points_per_100_zl / 100))],
             state: at < standing.level ? 'reached' : at === standing.level ? 'current' : at === standing.level + 1 ? 'next' : 'locked',
             badge: at === standing.level ? x.here : at === standing.level + 1 ? x.next : undefined,
           }))}
@@ -96,7 +96,7 @@ export function MovementRow({ movement: { at, kind, points, order_id: order }, o
           </Link>
         )}
       </div>
-      <p className={points < 0 ? 'tabular-nums text-muted' : 'font-semibold tabular-nums text-success'}>{x.points(new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }).format(points))}</p>
+      <p className={points < 0 ? 'tabular-nums text-muted' : 'font-semibold tabular-nums text-success'}>{x.points(points, new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }).format(points))}</p>
     </div>
   );
 }

@@ -4,7 +4,7 @@
  */
 import { create } from 'zustand';
 import { MOVEMENT_KINDS } from '../api/contract/account';
-import type { Movement, PointsLevel, Standing, WaitingPoints } from '../api/contract/account';
+import type { Movement, OrderPoints, PointsLevel, Standing, WaitingPoints } from '../api/contract/account';
 import { isAbsent, Refused, send } from './account/api';
 import { session, useAccount } from './account/session';
 import type { AccountState } from './account/session';
@@ -88,6 +88,21 @@ export async function readPointsHistory(cursor: string, as: string): Promise<Pag
   const { items, next_cursor: next } = fields(await send('POST', '/loyalty/mine/history', { cursor, limit: PAGE_ROWS }, as));
   if (typeof next !== 'string') throw unreadable();
   return { orders: rows(items).map(readMovement), next };
+}
+
+/** `null` tells nothing of why: switched off, not heard of yet, nothing earned, or not this person's order. */
+export async function readOrderPoints(orderId: string, as: string): Promise<OrderPoints | null> {
+  const { points } = fields(await send('GET', `/loyalty/orders/${encodeURIComponent(orderId)}`, undefined, as));
+  if (points === null) return null;
+  const said = fields(points);
+  if (typeof said.usable !== 'boolean') throw unreadable();
+  return {
+    points: whole(said.points),
+    taken_back: whole(said.taken_back),
+    usable: said.usable,
+    ...(present(said.usable_from) && { usable_from: day(said.usable_from) }),
+    days_after_delivery: whole(said.days_after_delivery),
+  };
 }
 
 let turn = 0;

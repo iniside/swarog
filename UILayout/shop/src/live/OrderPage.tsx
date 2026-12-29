@@ -5,7 +5,9 @@ import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { ConfirmSeal, ReservationBar } from '@kovan/ds/components/Checkout';
 import { OrderSummary } from '@kovan/ds/components/Commerce';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
+import { OrderPointsLine } from '../features/points/OrderPointsLine';
 import { useI18n, useText } from '../i18n/core';
+import { loyaltyText } from '../i18n/loyalty';
 import { useAsync } from '../lib/useAsync';
 import { loadMe } from './account/me';
 import { useAccount } from './account/session';
@@ -42,6 +44,7 @@ import { Returns } from './ReturnsSection';
 import { setRows, setText } from './setText';
 import { now, useOrder } from './useOrder';
 import type { OrderRead } from './useOrder';
+import { useOrderPoints } from './useOrderPoints';
 import { useArrival, useShipment } from './useShipment';
 import type { ShipmentRead } from './useShipment';
 
@@ -111,6 +114,7 @@ function Order({ id, userId }: { id: string; userId: string }) {
 function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read: OrderRead }) {
   const x = useText(orderText);
   const a = useText(approvalText).order;
+  const l = useText(loyaltyText);
   const { attempt } = useAttempt();
   const me = useAsync(() => loadMe(userId), [userId]);
   const mine = attempt?.orderId === order.id && attempt.userId === userId ? attempt : undefined;
@@ -141,6 +145,8 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
   useArrival(order, shipment.shipment, read.again);
   const locker = lockerState(order, shipment);
   const kept = useRef<Kept>(undefined);
+  const points = useOrderPoints(order, userId);
+  const guest = me.status === 'ready' && me.data.guest;
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
@@ -166,11 +172,12 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
         </>
       )}
       <Summary order={order} />
+      {points && <OrderPointsLine order={points} note={guest && l.guest} />}
       <History order={order} shipment={shipment.shipment ?? undefined} />
       <Shipment order={order} read={shipment} />
       {paid && <Returns order={order} userId={userId} again={read.again} />}
       {order.state === 'fulfilled' && <OrderReviews order={order} userId={userId} />}
-      {me.status === 'ready' && me.data.guest && <p className="type-small text-muted">{x.keep(name)}</p>}
+      {guest && <p className="type-small text-muted">{x.keep(name)}</p>}
       {paid && (
         <Link to="/products" className={buttonClass({ variant: 'secondary' })}>
           {x.shop}

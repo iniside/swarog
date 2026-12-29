@@ -12,7 +12,7 @@ import type { OrderPages } from '../useOrderPages';
 /** How many of an order's products a row names. */
 const LINES = 2;
 
-/** The rows with "show more". `failed` is the title when the first page was not read, `moreFailed` when a later one was not, `empty` what stands for no rows. */
+/** The rows with "show more". Rows whose reading again failed stay, told as maybe old. `failed` is the title when the first page was not read, `moreFailed` when a later one was not, `empty` what stands for no rows. */
 export function OrderList<T extends { id: string }>({ pages, label, failed, moreFailed, empty, row }: { pages: OrderPages<T>; label: string; failed: string; moreFailed?: string; empty: ReactNode; row: (order: T) => ReactNode }) {
   const x = useText(orderText);
   const { t } = useI18n();
@@ -43,9 +43,18 @@ export function OrderList<T extends { id: string }>({ pages, label, failed, more
       <Skeleton className="h-40 w-full" label={t.state.loading} />
     );
   }
-  if (shown.orders.length === 0 && !shown.next) return <>{empty}</>;
+  const stale = pages.failed && <Banner tone="warning" title={x.stale} action={<Button variant="secondary" onClick={retry}>{t.state.retry}</Button>} />;
+  if (shown.orders.length === 0 && !shown.next) {
+    return (
+      <>
+        {stale}
+        {empty}
+      </>
+    );
+  }
   return (
     <>
+      {stale}
       <ul ref={list} aria-label={label} className="flex flex-col gap-4">
         {shown.orders.map((order) => (
           <li key={order.id} tabIndex={-1} className="focus-ring rounded-skin">

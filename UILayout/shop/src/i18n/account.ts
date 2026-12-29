@@ -1,4 +1,5 @@
 import type { OrderState, ShipmentState } from '../api/contract/orders';
+import { pts } from '../lib/points';
 
 export { authText } from '../features/account/text/auth';
 export { settingsText } from '../features/account/text/settings';
@@ -45,9 +46,9 @@ const en = {
   ordersFailed: 'We could not load your orders right now.',
   retry: 'Try again',
   points: 'Points',
-  pointsValue: (n: string) => `${n} pts`,
+  pointsValue: pts,
   tierNow: (tier: string) => `Level: ${tier}`,
-  toNext: (n: string, tier: string) => `${n} pts to ${tier}`,
+  toNext: (count: number, shown: string, tier: string) => `${pts(count, shown)} to ${tier}`,
   topTier: 'You are at the highest level.',
   nextDelivery: 'Next subscription delivery',
   noSubscription: 'No active subscriptions',
@@ -131,9 +132,9 @@ const pl: typeof en = {
   ordersFailed: 'Nie udało się teraz wczytać zamówień.',
   retry: 'Spróbuj ponownie',
   points: 'Punkty',
-  pointsValue: (n) => `${n} pkt`,
+  pointsValue: (_, shown) => `${shown} pkt`,
   tierNow: (tier) => `Poziom: ${tier}`,
-  toNext: (n, tier) => `Brakuje ${n} pkt do poziomu ${tier}`,
+  toNext: (_, shown, tier) => `Brakuje ${shown} pkt do poziomu ${tier}`,
   topTier: 'Masz najwyższy poziom.',
   nextDelivery: 'Najbliższa dostawa z subskrypcji',
   noSubscription: 'Brak aktywnych subskrypcji',

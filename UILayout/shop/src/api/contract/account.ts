@@ -51,6 +51,17 @@ export interface Standing {
   to_next_level?: number;
 }
 
+/** What one paid order brings. */
+export interface OrderPoints {
+  /** After what was taken back; never below zero. */
+  points: number;
+  taken_back: number;
+  usable: boolean;
+  /** As in `WaitingPoints`. */
+  usable_from?: string;
+  days_after_delivery: number;
+}
+
 export const MOVEMENT_KINDS = ['earned', 'taken_back', 'given_back', 'correction', 'spent', 'spending_returned', 'other'] as const;
 export type MovementKind = (typeof MOVEMENT_KINDS)[number];
 

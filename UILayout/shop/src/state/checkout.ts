@@ -1,4 +1,5 @@
 import { checkoutApi, createSession, getSession, markSoldOut, patchSession, useSessionStore } from '../api/checkout';
+import type { Standing } from '../api/contract/account';
 import type { CheckoutItem, CheckoutSession, DeliveryChoice, PaymentOutcome, StartInput } from '../api/contract/checkout';
 import type { Address, DeliveryKind, Order, PaymentMethod } from '../api/contract/orders';
 import { seedLine, trackingFor } from '../api/mock/seed/orders';
@@ -26,7 +27,11 @@ export function checkoutQuote(session: CheckoutSession, delivery = session.deliv
   return quote(reservableItems(session), session.promo, delivery, session.b2b, session.gift_card);
 }
 
-export const loyaltyPoints = (amountDue: number) => Math.floor(amountDue / 100);
+/** What a paid order brings: the whole zł paid without the delivery, at the rate of the customer's level. A company's order brings none. */
+export function loyaltyPoints({ totals, address }: Order, { levels, level }: Standing) {
+  const paid = Math.floor(Math.max(0, totals.amount_due - totals.delivery) / 100);
+  return address.vat_id ? 0 : Math.floor((paid * levels[level]!.points_per_100_zl) / 100);
+}
 
 function startInput(): StartInput {
   const cart = useCart.getState();

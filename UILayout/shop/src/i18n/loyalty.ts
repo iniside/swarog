@@ -1,5 +1,6 @@
 /** The words of the page of points, of the live shop and of the mockup. */
 import type { MovementKind } from '../api/contract/account';
+import { pts } from '../lib/points';
 import { polish } from '../lib/polish';
 
 const en = {
@@ -10,7 +11,7 @@ const en = {
   retry: 'Try again',
 
   balance: 'Points to use',
-  belowZero: 'More points were taken off than you had to use, for example after a refund. Your next points fill that gap first.',
+  belowZero: 'More points were taken off than you had to use, for example after money was returned to you. Your next points fill that gap first.',
   yearPoints: (n: string) => `Earned in the last 12 months, the waiting ones included: ${n}`,
   toNext: (n: string, level: string) => `Missing to the level ${level}: ${n}`,
   topReached: 'You are at the highest level.',
@@ -23,15 +24,16 @@ const en = {
     days === 0
       ? 'Points of an order can be used once it is delivered.'
       : `Points of an order can be used once ${days === 1 ? 'one day has' : `${days} days have`} passed after the day of its delivery.`,
-  points: (n: string) => `${n} pts`,
+  /** The count, and how it is written. */
+  points: pts,
   from: (day: string) => `from ${day}`,
   afterDelivery: 'after the delivery',
 
   levelsTitle: 'Levels',
   levelsLead: 'Your level follows the points earned in the last 12 months. An order brings points for every whole zł paid for the products, at the rate of your level; the delivery does not count. Orders for a company and orders in another currency bring none.',
-  threshold: (n: string) => `From ${n} points in 12 months`,
+  threshold: (count: number, shown: string) => `From ${shown} ${count === 1 ? 'point' : 'points'} in 12 months`,
   thresholdFirst: 'From the first order',
-  rate: (n: string) => `${n} pts for every 1 zł`,
+  rate: (count: number, shown: string) => `${pts(count, shown)} for every 1 zł`,
   here: 'You are here',
   next: 'Next',
 
@@ -44,7 +46,7 @@ const en = {
   shop: 'See the products',
   kinds: {
     earned: 'For an order',
-    taken_back: 'Taken back after a refund',
+    taken_back: 'Taken back after money was returned to you',
     given_back: 'Given back, because the refund was not made',
     correction: 'Corrected by the shop',
     spent: 'Used',
@@ -53,6 +55,13 @@ const en = {
   } as Record<MovementKind, string>,
   order: 'See the order',
   orderLabel: (what: string, day: string) => `See the order: ${what}, ${day}`,
+
+  brings: (points: string) => `This order brings ${points}.`,
+  bringsNone: 'This order no longer brings points.',
+  taken: (points: string) => `Taken back after money was returned to you: ${points}.`,
+  usable: 'You can use them now.',
+  usableFrom: (day: string) => `You can use them from ${day}.`,
+  guest: 'You have no account, so these points are yours only while your visit lasts.',
 };
 
 const pl: typeof en = {
@@ -76,15 +85,15 @@ const pl: typeof en = {
     days === 0
       ? 'Punktów za zamówienie można użyć, gdy zostanie dostarczone.'
       : `Punktów za zamówienie można użyć, gdy po dniu dostawy ${polish(days, 'minie', 'miną', 'minie')} ${days} ${polish(days, 'dzień', 'dni', 'dni')}.`,
-  points: (n) => `${n} pkt`,
+  points: (_, shown) => `${shown} pkt`,
   from: (day) => `od ${day}`,
   afterDelivery: 'po dostawie',
 
   levelsTitle: 'Poziomy',
   levelsLead: 'Poziom zależy od punktów zebranych w ostatnich 12 miesiącach. Zamówienie daje punkty za każdą pełną złotówkę zapłaconą za produkty, według stawki twojego poziomu; dostawa się nie liczy. Zamówienia na firmę i w innej walucie nie dają punktów.',
-  threshold: (n) => `Od ${n} pkt w 12 miesięcy`,
+  threshold: (_, shown) => `Od ${shown} pkt w 12 miesięcy`,
   thresholdFirst: 'Od pierwszego zamówienia',
-  rate: (n) => `${n} pkt za każdy 1 zł`,
+  rate: (_, shown) => `${shown} pkt za każdy 1 zł`,
   here: 'Tu jesteś',
   next: 'Następny',
 
@@ -106,6 +115,13 @@ const pl: typeof en = {
   },
   order: 'Zobacz zamówienie',
   orderLabel: (what, day) => `Zobacz zamówienie: ${what}, ${day}`,
+
+  brings: (points) => `To zamówienie daje ${points}.`,
+  bringsNone: 'To zamówienie nie daje już punktów.',
+  taken: (points) => `Odjęte po zwrocie pieniędzy: ${points}.`,
+  usable: 'Możesz ich już użyć.',
+  usableFrom: (day) => `Możesz ich użyć od ${day}.`,
+  guest: 'Nie masz konta, więc te punkty są twoje tylko do końca tej wizyty.',
 };
 
 export const loyaltyText = { en, pl };

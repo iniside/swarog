@@ -899,6 +899,9 @@ checkout with the total shown, sets the address with the email and begins the pa
   delayed, until its shipment is sent or delivered or a refund is asked for, with a button for each of `open_stock_choices`; without that field there are none. The money back is asked about first.
   `return_mismatched` is offered on an unpaid order with a `held` payment. After every answer the order is read again, and after a 409 its shipment too; every other failure
   says to try later. A `paid_after_cancel` order is told that it is back, unless it is also short of stock.
+- **The points of a paid order** stand on that page (`useOrderPoints.ts`): how many it brings, from when they can be used and what was taken back. They are asked for with every
+  read of the order, and up to four times more while `loyalty` may not have heard of the payment, the delivery or a refund, one of a part too. Without an answer, and for a company's order,
+  there is no line. A guest reads that the points last only as long as the visit, since registering in the shop makes another user ([loyalty.md](loyalty.md)).
 - **The cart is emptied on that page** once the order is seen paid, by that order's lines only. A customer who never opens it keeps the lines
   until the next press of "Order and pay", which shows the paid order first. The page sends no mail and shows no address.
 
@@ -1374,7 +1377,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   | The address book | `shipping.myAddresses`, `shipping.addAddress`, `shipping.updateAddress`, `shipping.deleteAddress` |
   | Following an order | `shipping.getMyShipment` |
   | Saved payment methods | `payments.providerStatus`, `payments.savingConsent`, `payments.startSaving`, `payments.saving`, `payments.myMethods`, `payments.removeMethod` |
-  | Points | `loyalty.myPoints`, `loyalty.myHistory` |
+  | Points | `loyalty.myPoints`, `loyalty.myHistory`, `loyalty.orderPoints` |
   | Returns | `shipping.myReturns`, `shipping.askReturn`, `shipping.withdrawReturn` |
   | An order with a problem | `shipping.chooseOnProblem` |
   | Reviews | `opinions.listReviews`, `opinions.myReview`, `opinions.saveReview`, `opinions.deleteReview` |
@@ -1393,7 +1396,7 @@ no KEK, so a host installed that way sets `STORE_SECRETS_KEK` (and `ERP_SECRETS_
   Add `shipping.searchLockers` only once every gateway and shipping process runs the release that has it: before that it answers 404.
   For the list of wishes and the alerts upgrade store and accounts first (a wishes process is not ready without both), then the wishes processes, then the gateways and `admin-svc`; then add the wishes operations to a
   live role, and put out the page that calls it last. A gateway of an older release does not know the wishes processes and answers 404.
-  Add the two for points only once every gateway knows the loyalty processes: before that they answer 404 and the page leaves the points out.
+  Add the three for points only once every gateway knows the loyalty processes: before that they answer 404 and the page leaves the points out.
   A visitor orders as a guest, which needs the shop session routes ([accounts-oidc.md](accounts-oidc.md)).
 - **Built storefront app.** Symbolic links inside the directory are followed. With `SHOP_APP_DIR` (the app's build directory, best absolute) the monolith serves its
   files at `/kovan/`, redirects `/kovan` there and answers `GET /kovan/config.json` with

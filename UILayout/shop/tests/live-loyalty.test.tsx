@@ -147,7 +147,7 @@ describe('the points', () => {
     expect(screen.getByText('Missing to the level Master smith: 1,455')).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('27');
     const levels = within(screen.getByRole('list', { name: 'Levels' }));
-    for (const rate of ['1 pts for every 1 zł', '1.25 pts for every 1 zł', '1.5 pts for every 1 zł']) expect(levels.getByText(rate)).toBeTruthy();
+    for (const rate of ['1 pt for every 1 zł', '1.25 pts for every 1 zł', '1.5 pts for every 1 zł']) expect(levels.getByText(rate)).toBeTruthy();
     expect(levels.getByText('You are here').closest('li')!.textContent).toContain('Journeyman');
     expect(screen.queryByText(/More points were taken off/)).toBeNull();
   });
@@ -201,7 +201,7 @@ describe('the history', () => {
       'Used28 December 2026-500 pts',
       'Corrected by the shop28 December 2026+50 pts',
       'Given back, because the refund was not made28 December 2026+5 pts',
-      'Taken back after a refund28 December 2026See the order-5 pts',
+      'Taken back after money was returned to you28 December 2026See the order-5 pts',
       'For an order28 December 2026See the order+1,100 pts',
     ]);
     expect(screen.getByRole('link', { name: 'See the order: For an order, 28 December 2026' }).getAttribute('href')).toBe('/orders/o%201');
@@ -234,6 +234,32 @@ describe('the history', () => {
     await appears();
     await screen.findByText('Corrected by the shop');
     expect(asked(server, '/loyalty/mine/history')).toHaveLength(2);
+  });
+
+  it('that could not be read again beside a new balance says so, and is asked for on a press', async () => {
+    const server = serve({ mine: some(), pages: { '': { items: [move(1, 'earned', 1)], next_cursor: '' } } });
+    await open();
+    await screen.findByText('+1 pt');
+    server.mine = some({ balance: 1195 });
+    server.pages[''] = 503;
+    await appears();
+    await screen.findByText('1,195');
+    await screen.findByText(/What you see may be out of date/);
+    expect(screen.getByText('+1 pt')).toBeTruthy();
+    server.pages[''] = { items: [move(2, 'taken_back', -5), move(1, 'earned', 1)], next_cursor: '' };
+    await press('Try again');
+    await screen.findByText('-5 pts');
+    expect(screen.queryByText(/What you see may be out of date/)).toBeNull();
+  });
+
+  it('that was empty and could not be read again says so too', async () => {
+    const server = serve();
+    await open();
+    await screen.findByText('No points yet');
+    server.mine = some();
+    server.pages[''] = 503;
+    await appears();
+    await screen.findByText(/What you see may be out of date/);
   });
 });
 
