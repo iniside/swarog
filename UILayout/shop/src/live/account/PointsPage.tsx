@@ -60,8 +60,8 @@ export function PointsPage() {
 /** `sum` is that of all movements: when it changes there are new ones, and the list starts over. */
 function History({ sum }: { sum: number }) {
   const x = useText(loyaltyText);
-  const { userId } = useAccount();
-  const pages = useOrderPages(useCallback((cursor: string) => readPointsHistory(cursor, userId), [userId, sum]));
+  const { userId, renewed } = useAccount();
+  const pages = useOrderPages(useCallback((cursor: string) => readPointsHistory(cursor, userId), [userId, sum, renewed]));
   return (
     <OrderList
       pages={pages}

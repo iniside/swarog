@@ -43,6 +43,12 @@ export function isOrderEmail(value: string): boolean {
 /** Registration asks for a dot too. */
 export const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
 
+/** An email a page hands on to the next form; empty without one. */
+export function emailIn(state: unknown): string {
+  const email = (state as { email?: unknown } | null)?.email;
+  return typeof email === 'string' ? email : '';
+}
+
 /** The page to show after signing in: the one asked for, only when it is a page of this app. */
 export function returnPath(state: unknown): string {
   const from = (state as { from?: unknown } | null)?.from;

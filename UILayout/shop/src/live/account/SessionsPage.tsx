@@ -4,15 +4,15 @@ import { Badge, Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { Modal } from '@kovan/ds/components/Overlay';
 import { StateView } from '../../app/StateView';
 import { useI18n, useText } from '../../i18n/core';
-import { useAsync } from '../../lib/useAsync';
 import { describeAgent } from './agent';
-import { listSessions, loadMe, revokeSession } from './me';
+import { listSessions, revokeSession } from './me';
 import type { SessionEntry } from './me';
 import { pagesText } from './pagesText';
 import { securityText } from './securityText';
 import type { SecurityText } from './securityText';
 import { session, useAccount } from './session';
 import { useList } from './useList';
+import { useMe } from './useMe';
 
 function nameOf(text: SecurityText, entry: SessionEntry) {
   if (!entry.user_agent) return text.unknownBrowser;
@@ -27,7 +27,7 @@ export function SessionsPage() {
   const { sid } = useAccount();
   // A new session of this user, as after a sign-in in another tab, changes the list.
   const { state, read, retry, remove } = useList(listSessions, sid);
-  const me = useAsync(loadMe, []);
+  const me = useMe();
   const turns = useRef(0);
   const [ending, setEnding] = useState<{ entry: SessionEntry; turn: number; busy: boolean }>();
   const [failed, setFailed] = useState(false);

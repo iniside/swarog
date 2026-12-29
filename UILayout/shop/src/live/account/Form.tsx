@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { buttonClass } from '@kovan/ds/components/Button';
+import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { NotFound } from '../../app/StateView';
 import { useText } from '../../i18n/core';
@@ -11,6 +11,7 @@ import { returnPath } from './rules';
 import { useAccount } from './session';
 import { useSignOut, SignOutButton } from './SignOut';
 import { accountText } from './text';
+import type { useMe } from './useMe';
 
 export interface Refusal {
   title: string;
@@ -70,10 +71,10 @@ export function useSaveForm({ check, save, saved, refused }: { check: () => Erro
   return { errors, busy, submit, status, alert };
 }
 
-/** `check` answers the message of each wrong field by its input's id, in page order; `send` answers the route's status. */
-export function useAuthForm({ check, send, refusal }: { check: () => Errors; send: () => Promise<number>; refusal: (status: number) => Refusal }) {
+/** `check` answers the message of each wrong field by its input's id, in page order; `send` answers the route's status, or `A` for an end that has none. */
+export function useAuthForm<A = never>({ check, send, refusal }: { check: () => Errors; send: () => Promise<number | A>; refusal: (answer: number | A) => Refusal }) {
   const [errors, setErrors] = useState<Errors>({});
-  const [status, setStatus] = useState<number>();
+  const [status, setStatus] = useState<number | A>();
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(0);
   const alert = useRef<HTMLDivElement>(null);
@@ -102,7 +103,7 @@ export function useAuthForm({ check, send, refusal }: { check: () => Errors; sen
       void navigate(returnPath(state), { replace: true });
       return;
     }
-    setStatus(answer);
+    setStatus(() => answer);
     setRefused((n) => n + 1);
   }
 
@@ -121,14 +122,22 @@ export function useAuthForm({ check, send, refusal }: { check: () => Errors; sen
   };
 }
 
-/** The form, unless there are no accounts here or the visitor is signed in already. */
-export function SignedOutOnly({ busy, children }: { busy: boolean; children: ReactNode }) {
+/** The form, unless there are no accounts here or the visitor is signed in already. With `me` a signed-in guest gets it too. */
+export function SignedOutOnly({ busy, me, children }: { busy: boolean; me?: ReturnType<typeof useMe>; children: ReactNode }) {
   const text = useText(accountText);
   const { status } = useAccount();
   const signOut = useSignOut();
   if (status === 'off') return <NotFound />;
   if (status === 'checking') return <Skeleton className="h-64 w-full" label={text.checking} />;
-  if (status === 'signedIn' && !busy) {
+  if (status === 'signedIn' && !busy && me?.status === 'loading') return <Skeleton className="h-64 w-full" label={text.checking} />;
+  if (status === 'signedIn' && !busy && me?.status === 'error') {
+    return (
+      <Banner tone="danger" title={text.down} action={<Button variant="secondary" onClick={me.reload}>{text.retry}</Button>}>
+        {text.downBody}
+      </Banner>
+    );
+  }
+  if (status === 'signedIn' && !busy && !(me?.status === 'ready' && me.data.guest)) {
     return (
       <div className="flex flex-col items-start gap-4 py-8">
         <h1 className="type-title">{text.already}</h1>

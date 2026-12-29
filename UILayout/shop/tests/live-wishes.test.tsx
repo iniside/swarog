@@ -8,6 +8,8 @@ const KEY = 'kovan-live-wishes';
 interface Server {
   /** Who the refresh cookie signs in; empty is nobody. */
   user: string;
+  /** The number of the user's session. */
+  sid: number;
   guests: Set<string>;
   lists: Record<string, string[]>;
   /** The family of a product; a product without one here is unknown. */
@@ -35,6 +37,7 @@ async function load() {
   return {
     ...(await import('../src/live/routes')),
     ...(await import('../src/live/account/session')),
+    ...(await import('../src/live/account/me')),
     ...(await import('../src/live/wishes')),
     ...(await import('../src/state/settings')),
   };
@@ -58,7 +61,7 @@ afterEach(() => {
 });
 
 function serve(extra: Partial<Server> = {}) {
-  const server: Server = { user: '', guests: new Set(), lists: {}, families: { a: 'fa', b: 'fb' }, offSale: new Set(), room: 100, wishes: true, meFails: new Set(), calls: [], ...extra };
+  const server: Server = { user: '', sid: 1, guests: new Set(), lists: {}, families: { a: 'fa', b: 'fb' }, offSale: new Set(), room: 100, wishes: true, meFails: new Set(), calls: [], ...extra };
   const productsOf = (familyId: string) => Object.keys(server.families).filter((id) => server.families[id] === familyId && !server.offSale.has(id));
   const cardOf = (familyId: string) => {
     const on = productsOf(familyId);
@@ -73,13 +76,17 @@ function serve(extra: Partial<Server> = {}) {
       server.user = 'guest-1';
       server.guests.add('guest-1');
     }
-    if (url === '/accounts/session/register') server.user = 'ann';
+    // The same user from now on with an account, in a session of its own.
+    if (url === '/accounts/session/guest/register') {
+      server.guests.delete(server.user);
+      server.sid += 1;
+    }
     if (url === '/accounts/session/login') server.user = body.email;
     if (url === '/accounts/session/logout') {
       server.user = '';
       return new Response(null, { status: 204 });
     }
-    if (url.startsWith('/accounts/session/')) return server.user ? json({ user_id: server.user, token: 'access' }) : json({}, 401);
+    if (url.startsWith('/accounts/session/')) return server.user ? json({ user_id: server.user, token: `h.${btoa(JSON.stringify({ sid: `${server.user} ${server.sid}` }))}.s` }) : json({}, 401);
     if (url === '/accounts/me' && server.meFails.has(server.user)) return refuse(503);
     if (url === '/accounts/me') return json({ identities: [{ provider: server.guests.has(server.user) ? 'guest' : 'password', subject: 's' }] });
     if (url === '/store/families/list') return json({ items: [cardOf('fa')], next_cursor: '', facets: facets() });
@@ -168,8 +175,9 @@ describe('a visitor', () => {
     expect(stored()).toEqual(['a']);
     expect(pressed(button)).toBe('true');
 
-    await act(async () => void (await app.session.signIn('register', {})));
-    await waitFor(() => expect(server.lists.ann).toEqual(['a']));
+    await act(async () => void (await app.register({ email: 'ann@example.com', password: 'x', name: '', language: 'en' })));
+    expect(app.session.state.getState().userId).toBe('guest-1');
+    await waitFor(() => expect(server.lists['guest-1']).toEqual(['a']));
     await waitFor(() => expect(stored()).toEqual([]));
     expect(pressed(button)).toBe('true');
 

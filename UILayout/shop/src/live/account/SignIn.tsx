@@ -7,7 +7,7 @@ import { useText } from '../../i18n/core';
 import { SignedOutOnly, useAuthForm } from './Form';
 import { mailText } from './mailText';
 import { AuthFrame, PasswordInput } from './Frame';
-import { isAddress } from './rules';
+import { emailIn, isAddress } from './rules';
 import { securityText } from './securityText';
 import { session, useAccount } from './session';
 import { accountText } from './text';
@@ -16,9 +16,9 @@ export function SignIn() {
   const text = useText(accountText);
   const security = useText(securityText);
   const mail = useText(mailText);
-  const { note } = useAccount();
+  const { note, asked } = useAccount();
   const { state } = useLocation();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => emailIn(state) || (asked ?? ''));
   const [password, setPassword] = useState('');
   const form = useAuthForm({
     check: () => ({
@@ -42,6 +42,13 @@ export function SignIn() {
             <div role="alert">
               <Banner tone="warning" title={security.maybeChanged}>
                 {security.maybeChangedBody}
+              </Banner>
+            </div>
+          )}
+          {note === 'registerUnanswered' && (
+            <div role="alert">
+              <Banner tone="warning" title={text.maybeRegistered}>
+                {text.maybeRegisteredBody}
               </Banner>
             </div>
           )}

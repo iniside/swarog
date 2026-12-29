@@ -9,8 +9,8 @@ import { OrderPointsLine } from '../features/points/OrderPointsLine';
 import { useI18n, useText } from '../i18n/core';
 import { loyaltyText } from '../i18n/loyalty';
 import { useAsync } from '../lib/useAsync';
-import { loadMe } from './account/me';
 import { useAccount } from './account/session';
+import { useMe } from './account/useMe';
 import { companyIgnored, readAttempt, sameOrder, useAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { Known, StepHeading } from './checkout/Frame';
@@ -116,7 +116,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
   const a = useText(approvalText).order;
   const l = useText(loyaltyText);
   const { attempt } = useAttempt();
-  const me = useAsync(() => loadMe(userId), [userId]);
+  const me = useMe(userId);
   const mine = attempt?.orderId === order.id && attempt.userId === userId ? attempt : undefined;
   /** This browser opened the order's payment page: the customer is coming back from it. */
   const back = mine?.opened === true;

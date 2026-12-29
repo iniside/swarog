@@ -13,6 +13,10 @@ import type { Details, Profile } from './profile';
 import { clean, isAddress } from './rules';
 import { useAccount } from './session';
 
+/** What the customer changed since `before` stays; every other field shows what the server holds. */
+const merge = (now: Details, before: Details, held: Details) =>
+  Object.fromEntries(Object.entries(held).map(([key, value]) => [key, now[key as keyof Details] === before[key as keyof Details] ? value : now[key as keyof Details]])) as unknown as Details;
+
 export function ProfilePage() {
   const text = useText(pagesText);
   const profile = useAsync(loadProfile, []);
@@ -35,9 +39,17 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
   const [done, setDone] = useState(false);
   // What the server holds about the address, which may differ from what is typed.
   const [email, setEmail] = useState({ address: loaded.details.contact_email, verified: loaded.verified });
+  const [readOnly, setReadOnly] = useState(loaded.emailReadOnly);
   const newest = useRef(0);
-  const take = (turn: number, held: Profile) => {
-    if (turn === newest.current) setEmail({ address: held.details.contact_email, verified: held.verified });
+  /** What the server was last known to hold. */
+  const base = useRef(loaded.details);
+  /** `sent` is the form as a save took it. */
+  const take = (turn: number, held: Profile, sent = base.current) => {
+    if (turn !== newest.current) return;
+    base.current = held.details;
+    setEmail({ address: held.details.contact_email, verified: held.verified });
+    setReadOnly(held.emailReadOnly);
+    setDetails((now) => ({ ...merge(now, sent, held.details), ...(held.emailReadOnly && { contact_email: held.details.contact_email }) }));
   };
   /** A failed read leaves what is shown. */
   const reread = () => {
@@ -47,13 +59,13 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
       () => {},
     );
   };
-  const { verified } = useAccount();
-  const seen = useRef(verified);
+  const { verified, renewed } = useAccount();
+  const seen = useRef({ verified, renewed });
   useEffect(() => {
-    if (seen.current === verified) return;
-    seen.current = verified;
+    if (seen.current.verified === verified && seen.current.renewed === renewed) return;
+    seen.current = { verified, renewed };
     reread();
-  }, [verified]);
+  }, [verified, renewed]);
   // Whether anything was typed since the save that is on its way.
   const typed = useRef(false);
   const change = (key: keyof Details) => (event: { target: { value: string } }) => {
@@ -64,7 +76,7 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
 
   const cleaned = (): Details => ({
     ...details,
-    contact_email: loaded.emailReadOnly ? details.contact_email : clean(details.contact_email),
+    contact_email: readOnly ? details.contact_email : clean(details.contact_email),
     first_name: clean(details.first_name),
     last_name: clean(details.last_name),
     phone: clean(details.phone),
@@ -77,7 +89,7 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
       return {
         first_name: tooLong(to.first_name, 100) ? text.tooLong : undefined,
         last_name: tooLong(to.last_name, 100) ? text.tooLong : undefined,
-        contact_email: !loaded.emailReadOnly && to.contact_email && !isAddress(to.contact_email) ? text.emailInvalid : undefined,
+        contact_email: !readOnly && to.contact_email && !isAddress(to.contact_email) ? text.emailInvalid : undefined,
         phone: tooLong(to.phone, 32) ? text.tooLong : /^[0-9 +\-./()]*$/.test(to.phone) ? undefined : text.phoneInvalid,
       };
     },
@@ -85,11 +97,7 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
       const sent = details;
       typed.current = false;
       const turn = ++newest.current;
-      const profile = await saveProfile(cleaned());
-      take(turn, profile);
-      const held = profile.details;
-      // What was typed meanwhile stays; every other field shows what the server holds.
-      setDetails((now) => Object.fromEntries(Object.entries(held).map(([key, value]) => [key, now[key as keyof Details] === sent[key as keyof Details] ? value : now[key as keyof Details]])) as unknown as Details);
+      take(turn, await saveProfile(cleaned()), sent);
     },
     saved: () => setDone(!typed.current),
     // The server's words name the field first.
@@ -97,7 +105,7 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
       if (status !== 400) return;
       const long = reason.endsWith('too long');
       if (reason.startsWith('phone')) return { phone: long ? text.tooLong : text.phoneInvalid };
-      if (reason.startsWith('contact email') && !loaded.emailReadOnly) return { contact_email: long ? text.tooLong : text.emailInvalid };
+      if (reason.startsWith('contact email') && !readOnly) return { contact_email: long ? text.tooLong : text.emailInvalid };
       if (reason.startsWith('first name')) return { first_name: long ? text.tooLong : text.rejectedBody };
       if (reason.startsWith('last name')) return { last_name: long ? text.tooLong : text.rejectedBody };
     },
@@ -121,8 +129,8 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
         type="email"
         autoComplete="email"
         label={text.contactEmail}
-        readOnly={loaded.emailReadOnly}
-        hint={loaded.emailReadOnly ? text.signInEmail : undefined}
+        readOnly={readOnly}
+        hint={readOnly ? text.signInEmail : undefined}
         value={details.contact_email}
         error={form.errors.contact_email}
         onChange={change('contact_email')}

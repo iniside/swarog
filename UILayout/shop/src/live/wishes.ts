@@ -118,7 +118,11 @@ window.addEventListener('pageshow', (event) => {
 
 // One account's list is never shown to whoever comes next.
 session.state.subscribe((now, before) => {
-  if (now.userId === before.userId) return;
+  if (now.userId === before.userId) {
+    // A guest may have become an account: whose list this is gets told again, and what is shown stays until then.
+    if (now.renewed !== before.renewed) toldFor = undefined;
+    return;
+  }
   set({ user: now.userId, account: undefined, left: undefined, mode: 'unknown', ...(before.userId && { pending: {} }) });
 });
 
@@ -229,10 +233,10 @@ let holder = '';
 async function tell(): Promise<void> {
   await known();
   set({ copy: readCopy() });
-  const { status, userId } = session.state.getState();
+  const { status, userId, renewed } = session.state.getState();
   const who = status === 'signedIn' ? userId : '';
   if (who === toldFor && get().mode !== 'failed' && get().mode !== 'unknown') return;
-  const still = () => signedIn(userId);
+  const still = () => signedIn(userId) && session.state.getState().renewed === renewed;
   const browser = (account = '') => {
     toldFor = who;
     holder = account;
@@ -344,11 +348,11 @@ export async function setWish(target: WishTarget, on: boolean, { by = session.st
 
 /** Keeps the list in step with who is signed in, and learns the families of what is on it. */
 export function useWishSync() {
-  const { status, userId } = useAccount();
+  const { status, userId, renewed } = useAccount();
   useEffect(() => {
     session.start();
     void inTurn(tell);
-  }, [status, userId]);
+  }, [status, userId, renewed]);
   const unresolved = useWishes((state) =>
     wishedIds(state)
       .filter((id) => !state.families[id] && !state.unknown[id])

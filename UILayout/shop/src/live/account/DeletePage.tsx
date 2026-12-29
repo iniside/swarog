@@ -3,16 +3,16 @@ import { Button } from '@kovan/ds/components/Button';
 import { Checkbox } from '@kovan/ds/components/Choice';
 import { Banner } from '@kovan/ds/components/Feedback';
 import { useText } from '../../i18n/core';
-import { useAsync } from '../../lib/useAsync';
-import { beginDelete, deleteAccount, loadMe } from './me';
+import { beginDelete, deleteAccount } from './me';
 import { pagesText, refusalBody } from './pagesText';
 import { securityText } from './securityText';
 import type { Deletion } from './session';
+import { useMe } from './useMe';
 
 export function DeletePage() {
   const text = useText(securityText);
   const shared = useText(pagesText);
-  const me = useAsync(loadMe, []);
+  const me = useMe();
   // The server's ticket stands for the first step; `sure` is the second.
   const [ticket, setTicket] = useState('');
   const [sure, setSure] = useState(false);

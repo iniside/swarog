@@ -110,7 +110,8 @@ function Pages() {
 
 export function Overview() {
   const text = useText(accountText);
-  const profile = useAsync(loadProfile, []);
+  const { renewed } = useAccount();
+  const profile = useAsync(loadProfile, [renewed]);
   const signOut = useSignOut();
   return (
     <div className="flex flex-col items-start gap-6">

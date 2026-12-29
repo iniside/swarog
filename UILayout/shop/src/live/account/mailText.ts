@@ -57,6 +57,7 @@ const en = {
 
   registeredTitle: 'Your account is created',
   registeredBody: 'We have sent a mail with a link to verify your address. If it does not arrive, check your spam folder, or send it again from your profile.',
+  registeredGuestBody: 'You are the same customer as before. If your address is not verified yet, we have sent a mail with a link to do it; you can send it again from your profile.',
   dismiss: 'Close',
 };
 
@@ -119,6 +120,7 @@ const pl: typeof en = {
 
   registeredTitle: 'Konto założone',
   registeredBody: 'Wysłaliśmy mail z linkiem do potwierdzenia adresu. Jeśli nie przyjdzie, zajrzyj do spamu albo wyślij go ponownie z profilu.',
+  registeredGuestBody: 'Jesteś tym samym klientem co przedtem. Jeśli twój adres nie jest jeszcze potwierdzony, wysłaliśmy mail z linkiem; możesz wysłać go ponownie z profilu.',
   dismiss: 'Zamknij',
 };
 

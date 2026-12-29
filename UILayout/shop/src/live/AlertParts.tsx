@@ -107,7 +107,7 @@ export function VerifyAddress({ user, words }: { user: string; words?: Pick<(typ
   const x = { ...alerts, ...words };
   const [profile, setProfile] = useState<Profile | 'failed'>();
   const [round, setRound] = useState(0);
-  const { verified } = useAccount();
+  const { verified, renewed } = useAccount();
   useEffect(() => {
     let live = true;
     loadProfile(user).then(
@@ -117,7 +117,7 @@ export function VerifyAddress({ user, words }: { user: string; words?: Pick<(typ
     return () => {
       live = false;
     };
-  }, [user, verified, round]);
+  }, [user, verified, renewed, round]);
   const reread = useCallback(() => setRound((n) => n + 1), []);
   if (profile === undefined) return null;
   if (profile === 'failed') return <p className="type-small text-muted">{x.unchecked}</p>;

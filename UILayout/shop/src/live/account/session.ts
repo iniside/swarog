@@ -20,9 +20,28 @@ export const answerLost = (status: number) => status === 0 || status === 500 || 
 export type Status = 'checking' | 'signedOut' | 'signedIn' | 'off' | 'unreachable';
 
 /** Why this tab was signed out, for the page it lands on. */
-export type Note = 'deleted' | 'deleteUnanswered' | 'passwordUnanswered';
+export type Note = 'deleted' | 'deleteUnanswered' | 'passwordUnanswered' | 'registerUnanswered';
 
 export type Deletion = number | 'kept' | 'unknown';
+
+/**
+ * How a try at registering ended; 200 is registered and any other number the status of a refusal. `ended`: the session
+ * the customer saw is over and nothing was sent. `already`: this user has an account. `absent`: this server registers no
+ * guest. The rest follow a lost answer: `kept` is still a guest, `gone` has no session any more and most likely an
+ * account, `unsure` could not find out.
+ */
+export type Registration = number | 'ended' | 'already' | 'absent' | 'kept' | 'gone' | 'unsure';
+
+export interface RegisterForm {
+  email: string;
+  password: string;
+  /** The public name; a guest keeps theirs. */
+  name: string;
+  language: string;
+}
+
+/** Whether the user of this access token is a guest; undefined when nobody could tell. */
+export type AskGuest = (access: string) => Promise<boolean | undefined>;
 
 export interface AccountState {
   status: Status;
@@ -30,8 +49,14 @@ export interface AccountState {
   /** The session this tab is signed in with, as `listSessions` names it. */
   sid?: string;
   note?: Note;
+  /** With `registerUnanswered`: the email it was tried with. */
+  asked?: string;
   /** This tab has just registered: the customer is told about the mail. */
-  registered?: boolean;
+  registered?: true | 'guest';
+  /** Grows when the same user got another session: a guest became an account, or the password changed. What is read by person reads again. */
+  renewed?: number;
+  /** This server has no route for a guest who registers. */
+  guestsCannotRegister?: true;
   /** Grows when an email was verified, here or in another tab: a page showing that reads again. */
   verified?: number;
 }
@@ -44,7 +69,7 @@ export class SessionError extends Error {
   }
 }
 
-type Route = 'login' | 'register' | 'guest' | 'refresh' | 'logout' | 'password' | 'password/reset-request' | 'password/reset' | 'email/verification';
+type Route = 'login' | 'register' | 'guest' | 'guest/register' | 'refresh' | 'logout' | 'password' | 'password/reset-request' | 'password/reset' | 'email/verification';
 
 /** The access token is a JWT; its `sid` claim names the session. */
 function sidOf(access: string): string | undefined {
@@ -73,11 +98,18 @@ async function call(route: Route, body: object, timeout = TIMEOUT_MS, bearer?: s
   }
 }
 
+const reasonOf = ({ data }: { data: unknown }) => String((data as { err?: unknown } | null | undefined)?.err ?? '');
+
+/** Every refusal by a session route names its status; a server without the route answers 404 with something else. */
+const isRefusal = (data: unknown) => typeof (data as { status?: unknown } | null | undefined)?.status === 'string';
+
 export function createSession() {
   const state = createStore<AccountState>(() => ({ status: 'checking', userId: '' }));
   let token = '';
   let inFlight: Promise<number> | undefined;
   let started = false;
+  /** A guest whose registration nobody answered for. */
+  let unanswered: { userId: string; email: string } | undefined;
   const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CHANNEL);
 
   // Kept in the browser's storage, so it outlives a reload and every tab knows of it.
@@ -100,8 +132,11 @@ export function createSession() {
       note ??= 'deleteUnanswered';
       doubt(false);
     }
+    const asked = unanswered && unanswered.userId === state.getState().userId ? unanswered.email : undefined;
+    if (status === 'signedOut' && asked !== undefined) note ??= 'registerUnanswered';
+    unanswered = undefined;
     token = '';
-    state.setState({ status, userId: '', sid: undefined, registered: undefined, ...(note && { note }) });
+    state.setState({ status, userId: '', sid: undefined, registered: undefined, ...(note && { note, asked: note === 'registerUnanswered' ? asked : undefined }) });
   }
 
   /** The status an answer stands for: a 200 without a session is a failed answer. */
@@ -112,7 +147,17 @@ export function createSession() {
     token = access;
     // A live session: the account was not deleted.
     doubt(false);
-    state.setState({ status: 'signedIn', userId, sid: sidOf(access), note: undefined, ...(state.getState().userId !== userId && { registered: undefined }) });
+    if (unanswered?.userId !== userId) unanswered = undefined;
+    const before = state.getState();
+    const sid = sidOf(access);
+    state.setState({
+      status: 'signedIn',
+      userId,
+      sid,
+      note: undefined,
+      asked: undefined,
+      ...(before.userId !== userId ? { registered: undefined } : before.sid !== sid && { renewed: (before.renewed ?? 0) + 1 }),
+    });
     return 200;
   }
 
@@ -135,6 +180,59 @@ export function createSession() {
   }
 
   const rotate = () => browserLock(() => renew());
+
+  /** A sign-in that needs no session, for a caller that holds the lock. */
+  async function enter(route: 'login' | 'register' | 'guest', body: object, refused?: (reason: string) => void): Promise<number> {
+    const answer = await call(route, body);
+    const status = adopt(answer);
+    if (status !== 200) refused?.(reasonOf(answer));
+    if (status === 200) {
+      state.setState({ registered: route === 'register' || undefined });
+      channel?.postMessage('in');
+    }
+    // A closed registration is a 404 of its own; on the other routes it means there are no accounts.
+    else if (status === 404 && route !== 'register') drop('off');
+    return status;
+  }
+
+  function guestRegistered(): number {
+    unanswered = undefined;
+    state.setState({ registered: 'guest' });
+    channel?.postMessage('in');
+    return 200;
+  }
+
+  /** The signed-in guest registers, for a caller that holds the lock and has just refreshed. */
+  async function registerGuest({ email, password, language }: RegisterForm, askGuest: AskGuest, refused?: (reason: string) => void): Promise<Registration> {
+    const { userId } = state.getState();
+    // An earlier try without an answer may have gone through.
+    if (unanswered) {
+      const guest = await askGuest(token);
+      if (guest === false) return guestRegistered();
+      if (guest) unanswered = undefined;
+    }
+    const answer = await call('guest/register', { email, password, language }, TIMEOUT_MS, token);
+    const status = adopt(answer);
+    if (status === 200) return guestRegistered();
+    if (answerLost(status)) {
+      unanswered = { userId, email };
+      const renewed = await renew();
+      if (renewed === 401) return 'gone';
+      const guest = renewed === 200 ? await askGuest(token) : undefined;
+      if (guest === undefined) return 'unsure';
+      if (!guest) return guestRegistered();
+      unanswered = undefined;
+      return 'kept';
+    }
+    if (status === 404 && !isRefusal(answer.data)) {
+      state.setState({ guestsCannotRegister: true });
+      return 'absent';
+    }
+    const reason = reasonOf(answer);
+    refused?.(reason);
+    if (status === 401) await renew();
+    return status === 409 && reason.startsWith('not a guest') ? 'already' : status;
+  }
 
   /**
    * For what ends the cookie's login: alone in the browser, so no late refresh with the old cookie
@@ -182,18 +280,23 @@ export function createSession() {
     retry: () => refresh(),
 
     /** Answers the route's status; 200 is signed in. `refused` gets the server's words for any other. */
-    signIn(route: 'login' | 'register' | 'guest', body: object, refused?: (reason: string) => void): Promise<number> {
+    signIn(route: 'login' | 'guest', body: object, refused?: (reason: string) => void): Promise<number> {
+      return browserLock(() => enter(route, body, refused));
+    },
+
+    /**
+     * Registers whoever a refresh says is there: a guest keeps their user, and a new one is made only when the refresh
+     * says there is no session and the customer was not shown one. While nobody says who is there nothing is sent.
+     */
+    register(form: RegisterForm, askGuest: AskGuest, refused?: (reason: string) => void): Promise<Registration> {
+      const owner = state.getState().userId;
       return browserLock(async () => {
-        const answer = await call(route, body);
-        const status = adopt(answer);
-        if (status !== 200) refused?.(String((answer.data as { err?: unknown } | null | undefined)?.err ?? ''));
-        if (status === 200) {
-          state.setState({ registered: route === 'register' || undefined });
-          channel?.postMessage('in');
-        }
-        // A closed registration is a 404 of its own; on the other routes it means there are no accounts.
-        else if (status === 404 && route !== 'register') drop('off');
-        return status;
+        const renewed = await renew();
+        if (renewed === 200) return owner !== '' && state.getState().userId !== owner ? 'ended' : registerGuest(form, askGuest, refused);
+        if (renewed !== 401) return renewed;
+        if (owner !== '') return state.getState().note === 'registerUnanswered' ? 'gone' : 'ended';
+        const { email, password, name, language } = form;
+        return enter('register', { email, password, display_name: name, language }, refused);
       });
     },
 
@@ -203,6 +306,7 @@ export function createSession() {
         const { status } = await call('logout', {});
         if (status === 204) {
           doubt(false);
+          unanswered = undefined;
           drop('signedOut');
           channel?.postMessage('out');
         } else if (status === 404) drop('off');
@@ -224,7 +328,7 @@ export function createSession() {
           drop('signedOut', 'passwordUnanswered');
           channel?.postMessage('out');
         } else {
-          refused?.(String((answer.data as { err?: unknown } | null | undefined)?.err ?? ''));
+          refused?.(reasonOf(answer));
           if (status === 401) await renew();
         }
         return status;
@@ -266,7 +370,7 @@ export function createSession() {
       return outcome !== 200 && (doubt() || state.getState().note === 'deleteUnanswered') ? 'unknown' : outcome;
     },
 
-    clearNote: () => state.setState({ note: undefined }),
+    clearNote: () => state.setState({ note: undefined, asked: undefined }),
 
     dismissRegistered: () => state.setState({ registered: undefined }),
 

@@ -34,7 +34,7 @@ export function RegisteredNotice() {
             </Button>
           }
         >
-          {text.registeredBody}
+          {registered === 'guest' ? text.registeredGuestBody : text.registeredBody}
         </Banner>
       )}
     </div>

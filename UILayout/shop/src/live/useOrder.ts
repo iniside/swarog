@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useAccount } from './account/session';
 import { mayStillBePaid } from './checkout/settle';
 import { getOrder } from './orders';
 import type { LiveOrder } from './orders';
@@ -26,6 +27,7 @@ export interface OrderRead {
 export function useOrder(id: string, userId: string): OrderRead {
   const [state, setState] = useState<Omit<OrderRead, 'again'>>({ read: false, failed: false, asking: true });
   const [round, setRound] = useState(0);
+  const { renewed } = useAccount();
   const again = useCallback(() => setRound((n) => n + 1), []);
   useEffect(() => {
     let live = true;
@@ -54,7 +56,7 @@ export function useOrder(id: string, userId: string): OrderRead {
       live = false;
       clearTimeout(timer);
     };
-  }, [id, userId, round]);
+  }, [id, userId, round, renewed]);
   useEffect(() => {
     const shown = () => {
       if (document.visibilityState === 'visible') again();

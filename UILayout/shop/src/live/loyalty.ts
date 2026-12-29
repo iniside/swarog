@@ -127,9 +127,10 @@ export function wantPoints() {
   if (!loading && !absent && standing === undefined) void loadPoints();
 }
 
-function follow({ status, userId }: AccountState) {
-  const { owner } = useStored.getState();
-  if (status === 'signedIn' && owner !== userId) useStored.setState({ ...NOBODY, owner: userId }, true);
+function follow({ status, userId, renewed }: AccountState, before?: AccountState) {
+  const { owner, standing, loading } = useStored.getState();
+  if (owner !== '' && owner === userId && before?.renewed !== renewed && (loading || standing !== undefined)) void loadPoints();
+  else if (status === 'signedIn' && owner !== userId) useStored.setState({ ...NOBODY, owner: userId }, true);
   else if ((status === 'signedOut' || status === 'off') && owner !== '') useStored.setState(NOBODY, true);
 }
 

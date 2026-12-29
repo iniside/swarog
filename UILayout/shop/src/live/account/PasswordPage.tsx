@@ -4,21 +4,20 @@ import { Button } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import { StateView } from '../../app/StateView';
 import { useText } from '../../i18n/core';
-import { useAsync } from '../../lib/useAsync';
 import { Refused } from './api';
 import { useSaveForm } from './Form';
 import { PasswordInput } from './Frame';
-import { loadMe } from './me';
 import { pagesText } from './pagesText';
 import { passwordRules } from './rules';
 import { securityText } from './securityText';
 import { session } from './session';
 import { accountText } from './text';
+import { useMe } from './useMe';
 
 export function PasswordPage() {
   const text = useText(securityText);
   const shared = useText(pagesText);
-  const me = useAsync(loadMe, []);
+  const me = useMe();
   return (
     <>
       <div className="flex flex-col gap-2">

@@ -2,7 +2,7 @@
 import { apiKey } from '../client';
 import { send, statusOf } from './api';
 import { session } from './session';
-import type { Deletion } from './session';
+import type { Deletion, RegisterForm } from './session';
 
 export interface Me {
   /** The sign-in email, for an account with a password. */
@@ -11,13 +11,32 @@ export interface Me {
   guest: boolean;
 }
 
-export async function loadMe(as?: string): Promise<Me> {
-  const { identities = [] } = (await send('GET', '/accounts/me', undefined, as)) as { identities?: { provider: string; subject: string }[] };
+interface Answer {
+  identities?: { provider: string; subject: string }[];
+}
+
+function meOf({ identities = [] }: Answer): Me {
   return {
     email: identities.find((identity) => identity.provider === 'password')?.subject,
     guest: identities.every((identity) => identity.provider === 'guest'),
   };
 }
+
+export const loadMe = async (as?: string) => meOf((await send('GET', '/accounts/me', undefined, as)) as Answer);
+
+/** Sent past `session.authorized`: the session asks while it holds the lock a refresh would wait for. */
+async function askGuest(access: string): Promise<boolean | undefined> {
+  try {
+    const headers = { 'X-Api-Key': await apiKey(), Authorization: `Bearer ${access}` };
+    const response = await fetch('/accounts/me', { headers, credentials: 'omit', signal: AbortSignal.timeout(15_000) });
+    const answer = response.ok ? ((await response.json()) as Answer) : undefined;
+    return Array.isArray(answer?.identities) ? meOf(answer).guest : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const register = (form: RegisterForm, refused?: (reason: string) => void) => session.register(form, askGuest, refused);
 
 export interface SessionEntry {
   id: string;
