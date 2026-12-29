@@ -296,7 +296,7 @@ impl Pretended {
         }
     }
 
-    async fn list<T: DeserializeOwned>(&self, question: Asked<'_>) -> Result<Vec<T>, ProviderError> {
+    pub(crate) async fn list<T: DeserializeOwned>(&self, question: Asked<'_>) -> Result<Vec<T>, ProviderError> {
         read(&self.ask(question).await?.unwrap_or_default())
     }
 
@@ -474,6 +474,14 @@ impl PaymentProvider for Pretended {
             .await
     }
 
+    async fn list_payouts(&self, since: i64, after: Option<&str>) -> Result<PayoutList, ProviderError> {
+        self.payouts_since(since, after).await
+    }
+
+    async fn payout_page(&self, payout_ref: &str, after: Option<&str>) -> Result<PayoutPage, ProviderError> {
+        self.lines_of(payout_ref, after).await
+    }
+
     fn read_webhook(
         &self,
         headers: &[(String, String)],
@@ -495,6 +503,7 @@ impl PaymentProvider for Pretended {
             "charge" => serde_json::from_value(told.data).map(|p: Payment| WebhookFact::Charge(p.into())),
             "refund" => serde_json::from_value(told.data).map(|r: Refund| WebhookFact::Refund(r.into())),
             "dispute" => serde_json::from_value(told.data).map(|d: Dispute| WebhookFact::Dispute(d.into())),
+            "payout" => serde_json::from_value(told.data).map(WebhookFact::Payout),
             "method_removed" => {
                 serde_json::from_value(told.data).map(|m: Reference| WebhookFact::MethodRemoved { method_ref: m.r#ref })
             }

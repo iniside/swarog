@@ -21,6 +21,7 @@ mod consent;
 mod facts;
 mod fake;
 mod fake_page;
+mod fake_payouts;
 mod fake_schema;
 mod fake_sender;
 mod given_up;

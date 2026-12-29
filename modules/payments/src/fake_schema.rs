@@ -7,6 +7,7 @@
 //! - `fake_payments`, `fake_refunds`, `fake_disputes`: money that went one way and the other. They outlive the
 //!   customer and the card.
 //! - `fake_events`: every change as the webhook tells it, written in the transaction of the change.
+//! - `fake_payouts`, `fake_payout_lines`: described in `fake_payouts`.
 //!
 //! The words for a card and a state have no closed list here, as a constraint of a table that is there cannot be
 //! widened: `pretended` holds the lists, and a word it does not know is an error.
@@ -14,6 +15,8 @@
 //! Locks are taken in the order key, customer, saving, method, payment.
 
 use lifecycle::Ddl;
+
+use crate::fake_payouts;
 
 const TABLES_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS payments.fake_keys (
@@ -358,8 +361,8 @@ $$;
 "#;
 
 pub(crate) fn with_tables(ddl: Ddl) -> Ddl {
-    ddl.sql(TABLES_DDL)
-        .sql(FUNCTIONS_DDL)
+    let ddl = ddl.sql(TABLES_DDL).sql(FUNCTIONS_DDL);
+    fake_payouts::with_tables(ddl)
         .index(
             "payments.fake_savings_customer_idx",
             "CREATE INDEX fake_savings_customer_idx ON payments.fake_savings (customer_ref)",

@@ -74,6 +74,12 @@ lost for the module too and only a lookup finds it.
 - **What it forgets**, once an hour: keys older than a day, webhooks 90 days after they were taken, and savings older than a day
   that no webhook, no waiting fact and no saving without an end speaks of.
 
+- **A payout** is made by the button "Make a pretended payout" on the page "Charging providers" (operator, and only while the
+  provider is armed): the paid charges and made refunds that are in no payout yet, the oldest 200, in one payout per
+  currency, with a pretended fee of 15 in 1000 on a payment. Each is paid out once, by its reference. A choice adds a line
+  of a payment nobody made. With nothing left, no payout is made. It is told by the ordinary webhook. The function behind it
+  (`fake_payouts::pretend`) also takes payments and refunds made outside the module, at most 200; no call hands any over yet.
+
 Disputes, refunds made at the provider and payments paid later are moves of the tests (`pretended_outside.rs`).
 
 ## Stripe
@@ -386,8 +392,8 @@ the job of the thing it speaks of.
 ## Payouts
 
 What a provider paid out to the bank account, read line by line (`modules/payments/src/payouts.rs`) so that another module can find
-the payments behind a transfer. **No provider tells of its payouts yet**: the pretended one and Stripe list none, so the tables
-stay empty. No page shows them and no contract gives them out yet.
+the payments behind a transfer. Only the pretended provider has payouts so far, made on request (below); Stripe lists none.
+No page shows them and no contract gives them out yet.
 
 - **A payout** gets its row from a webhook that says its contents are final, or from a sweep of the last 30 days, which also finds one that failed. The
   sweep runs at the start of the process, once a day, and within a minute after a key of another account is entered; a long list goes on where it was. One made by hand is left out, as the provider never tells what is in it.

@@ -24,6 +24,8 @@ use crate::SECRETS_KEK_ENV;
 
 #[path = "admin_charges.rs"]
 pub(crate) mod charges_page;
+#[path = "admin_payouts.rs"]
+pub(crate) mod payouts_page;
 #[path = "admin_refunds.rs"]
 pub(crate) mod refunds_page;
 #[path = "admin_schedules.rs"]
@@ -480,6 +482,14 @@ impl PaymentsAdmin {
             contributions.push(contribution(secrets_panel(kind.name()), order, title));
             actions.push(action(set_secrets(kind.name()), secrets_panel(kind.name())));
         }
+        if self.registry.kind(crate::fake::FAKE).is_some() {
+            let order = contributions.len() as i32;
+            contributions.push(ContributionDecl {
+                order,
+                ..payouts_page::contribution()
+            });
+            actions.push(payouts_page::action());
+        }
         let order = contributions.len() as i32;
         contributions.push(contribution(RETURNS.to_owned(), order, "Return addresses".to_owned()));
         actions.push(action(SET_RETURNS.to_owned(), RETURNS.to_owned()));
@@ -546,6 +556,9 @@ impl Provider for PaymentsAdmin {
         if req.contribution == RETURNS {
             return self.returns_panel().await;
         }
+        if req.contribution == payouts_page::PANEL {
+            return self.payout_panel().await;
+        }
         if let Some(body) = self.charges_panel(&req).await? {
             return Ok(body);
         }
@@ -578,6 +591,9 @@ impl Provider for PaymentsAdmin {
         }
         if req.action == SET_RETURNS {
             return self.set_returns(&req).await;
+        }
+        if req.action == payouts_page::MAKE {
+            return self.make_payout(&req).await;
         }
         if req.action == schedules_page::SET_ZONE {
             return self.set_zone(&req).await;

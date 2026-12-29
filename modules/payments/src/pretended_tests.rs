@@ -506,6 +506,6 @@ async fn a_webhook_comes_until_it_is_taken_and_only_with_its_signature() {
         let hook = p.sign(id.clone(), body.into(), now_secs());
         p.read_webhook(&hook.headers, &hook.body)
     };
-    assert_eq!(read(r#"{"id":"1","kind":"payout","data":{}}"#), Ok(None));
+    assert_eq!(read(r#"{"id":"1","kind":"something_later","data":{}}"#), Ok(None));
     assert!(refused(read(r#"{"id":"1","kind":"charge","data":{}}"#)));
 }
