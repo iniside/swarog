@@ -1,5 +1,5 @@
 //! The real giftcards-svc binary against an empty database of its own, started twice, without its `accounts` and with
-//! it: it migrates, gets ready, answers over its own edge, as gateway-svc calls it, adds a card once `accounts` says who
+//! it: it migrates, gets ready, answers over its own edge, as gateway-svc and the portal in admin-svc call it, adds a card once `accounts` says who
 //! asks, and takes the deletion of an account from the log, one from before its first start too.
 
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use accountsapi::{Contacts, UserContact};
 use async_trait::async_trait;
 use bus::AnyTx;
-use giftcards::making::{make_card, Making, NewCard, Origin};
+use controlplane::{ControlPlane as _, InvokeCall, InvokeOutcome};
 use giftcardsapi::{
     Cards, GiveBackAnswer, HistoryPage, HoldAnswer, Holds, MyCards, NewHold, ReleaseAnswer, GUEST_ACCOUNT,
 };
@@ -184,7 +184,7 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
         assert_eq!(history(-1).await.unwrap_err().status, Status::Invalid);
         let add = async |user: &str, code: &str| cards.add_card(Identity::user(user), code.into()).await;
         if there {
-            let code = card_with_a_code(&pool).await;
+            let code = card_with_a_code(caller.clone()).await;
             let refused = add(GUEST, &code).await.unwrap_err();
             assert!(refused.msg.starts_with(GUEST_ACCOUNT), "{refused:?}");
             let added = add(BOB, &code).await;
@@ -225,29 +225,42 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Switches gift cards on and makes a card for whoever has the code.
-async fn card_with_a_code(pool: &sqlx::PgPool) -> String {
-    let mut tx = pool.begin().await.unwrap();
-    sqlx::query(
-        "INSERT INTO giftcards.settings (name, value, updated_by) VALUES ('cards', '{\"enabled\": true}', 'test')",
-    )
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    let card = NewCard {
-        key: "test/1",
-        user_id: None,
-        origin: Origin::Issued,
-        currency: "PLN",
-        value: 5_000,
-        reason: None,
-        made_by: None,
+/// The operator switches gift cards on and issues a card, over the edge as the portal in admin-svc does. The code comes back
+/// once.
+async fn card_with_a_code(caller: Arc<dyn Caller>) -> String {
+    let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
+    let manifest = portal.manifests().await.expect("the control-plane face").remove(0);
+    let call = |action: &str, input: &[(&str, &str)]| {
+        let declared = manifest.actions.iter().find(|a| a.id == action);
+        InvokeCall {
+            module: manifest.module.clone(),
+            action: declared.expect("a declared action").id.clone(),
+            entity: None,
+            input: input.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
+            expected_revision: Some(0),
+            reason: Some("a complaint".into()),
+            operator: "ola".into(),
+            item: None,
+            items: Vec::new(),
+            request_id: Some("a form".into()),
+        }
     };
-    let Making::Made { code: Some(code), .. } = make_card(&mut tx, &card).await.unwrap() else {
-        panic!("the card is new");
+    let on = portal
+        .invoke(call("change-gift-card-settings", &[("enabled", "true")]))
+        .await;
+    assert!(matches!(on, Ok(InvokeOutcome::Ok { .. })), "{on:?}");
+    let input = [
+        ("to", "nobody yet, show me the code"),
+        ("value", r#"{"amount":"50","currency":"PLN"}"#),
+    ];
+    let issue = call("issue-gift-card", &input);
+    let issued = portal.invoke(issue.clone()).await.expect("a card over the edge");
+    let InvokeOutcome::Ok { reveal: Some(code), .. } = issued else {
+        panic!("the code is shown: {issued:?}");
     };
-    tx.commit().await.unwrap();
-    code.text()
+    let again = portal.invoke(issue).await;
+    assert!(matches!(again, Ok(InvokeOutcome::NoOp { .. })), "{again:?}");
+    code.value
 }
 
 async fn wait_closed(pool: &sqlx::PgPool, card: &str, svc: &SvcProcess) {

@@ -1,10 +1,16 @@
 //! Probes for `tools/conformance`: each drives the module against a pool that cannot connect and without `accounts`.
 
+use std::sync::Arc;
+
+use controlplane::{InvokeCall, Provider as _};
 use giftcardsapi::{Cards, Holds, NewHold};
 use opsapi::{Error, Identity, Status};
 
 use crate::reading::MALFORMED_CURSOR;
 use crate::Service;
+
+/// The byte cap the provider applies to every `cp.invoke` input value.
+pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
 
@@ -94,6 +100,33 @@ pub fn conformance_order_id_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_return_key_rejected(len: usize) -> bool {
     invalid(async |svc: Service| svc.give_back("order".into(), "r".repeat(len), 1).await)
+}
+
+/// Whether an address of `len` bytes in the form that issues a card is refused as invalid. At the cap it is refused as no
+/// address, beside its field.
+#[doc(hidden)]
+pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
+    let call = InvokeCall {
+        module: crate::admin::MODULE.into(),
+        action: crate::admin::ISSUE.into(),
+        entity: None,
+        input: [(crate::admin::FIELD_EMAIL.to_owned(), "a".repeat(len))].into(),
+        expected_revision: Some(0),
+        reason: None,
+        operator: "an operator".into(),
+        item: None,
+        items: Vec::new(),
+        request_id: Some("a form".into()),
+    };
+    invalid(async |svc: Service| {
+        let admin = crate::admin::GiftcardsAdmin {
+            pool: svc.pool,
+            contacts: svc.contacts,
+            bus: Arc::new(bus::Bus::new()),
+            shop: None,
+        };
+        admin.invoke(call).await
+    })
 }
 
 /// The cards of a person, asked while the database is away: an error, never "switched off" or "no cards".

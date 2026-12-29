@@ -5,10 +5,10 @@
 //! GameOps identity, argon2id session login, lockout, CSRF), and the DB brings the
 //! app-owned durable plane with it, so the `admin.action` audit events append here like
 //! anywhere else. It hosts NO edge server and no `gateway` module: a browser reaches
-//! `/admin` through gateway-svc's HTTP passthrough. It only DIALS the twenty-five peers'
+//! `/admin` through gateway-svc's HTTP passthrough. It only DIALS the twenty-six peers'
 //! `cp.*` faces (characters, inventory, config, accounts, audit, scheduler, apikeys,
 //! wallet, notifications, mail, friends, groups, storage, authz, lorehub, tracker, store, shipping, erp,
-//! opinions, wishes, companies, payments, subscriptions, loyalty).
+//! opinions, wishes, companies, payments, subscriptions, loyalty, giftcards).
 //!
 //! Peer edge addresses come from `<PEER>_EDGE_ADDR` (defaulting to the split-proof
 //! ports); the shared dev CA (`EDGE_CA_CERT`/`EDGE_CA_KEY`) authenticates the dials.
@@ -53,7 +53,8 @@ async fn main() -> anyhow::Result<()> {
         .with_peer("companies", env_addr("COMPANIES_EDGE_ADDR", "127.0.0.1:9028"))
         .with_peer("payments", env_addr("PAYMENTS_EDGE_ADDR", "127.0.0.1:9029"))
         .with_peer("subscriptions", env_addr("SUBSCRIPTIONS_EDGE_ADDR", "127.0.0.1:9030"))
-        .with_peer("loyalty", env_addr("LOYALTY_EDGE_ADDR", "127.0.0.1:9031"));
+        .with_peer("loyalty", env_addr("LOYALTY_EDGE_ADDR", "127.0.0.1:9031"))
+        .with_peer("giftcards", env_addr("GIFTCARDS_EDGE_ADDR", "127.0.0.1:9032"));
     let mods = admin_svc::modules(&wiring);
 
     // DB on (the core admin portal owns schema `admin`; DB ⇒ durable plane); no edge server.

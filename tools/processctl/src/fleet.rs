@@ -8,17 +8,17 @@ use thiserror::Error;
 
 use crate::fleet_env::{
     ACCOUNTS_OVERRIDEABLE_ENV, BUILD_ENV_ALLOWLIST, COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV,
-    COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV, MAIL_OVERRIDEABLE_ENV,
-    MONOLITH_OVERRIDEABLE_ENV, PAYMENTS_SECRETS_KEK_ENV, PROOF_PAYMENTS_SECRETS_KEK, SERVICE_ENV_ALLOWLIST,
-    SHIPPING_CARRIER_PROVIDER_ENV, SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, SHIPPING_RETURN_DAYS_ENV,
-    SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV,
+    COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV, GIFTCARDS_SHOP_BASE_URL_ENV,
+    MAIL_OVERRIDEABLE_ENV, MONOLITH_OVERRIDEABLE_ENV, PAYMENTS_SECRETS_KEK_ENV, PROOF_PAYMENTS_SECRETS_KEK,
+    SERVICE_ENV_ALLOWLIST, SHIPPING_CARRIER_PROVIDER_ENV, SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV,
+    SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV,
     SUBSCRIPTIONS_MAILS_PER_HOUR_ENV, SUBSCRIPTIONS_SHOP_BASE_URL_ENV, WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV,
     WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
-    clear_shop_env, DEV_ALERTS_ENV, DEV_CARRIER_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV,
-    DEV_SUBSCRIPTIONS_ENV, POINTS_PROVIDER_ENV, PROOF_ALERTS_ENV, PROOF_CARRIER_ENV, PROOF_INVITATIONS_ENV,
-    PROOF_ORDER_MAIL_ENV, PROOF_SHOP_SESSION_ENV, PROOF_SUBSCRIPTIONS_ENV,
+    clear_shop_env, DEV_ALERTS_ENV, DEV_CARRIER_ENV, DEV_GIFTCARDS_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV,
+    DEV_SHOP_SESSION_ENV, DEV_SUBSCRIPTIONS_ENV, POINTS_PROVIDER_ENV, PROOF_ALERTS_ENV, PROOF_CARRIER_ENV,
+    PROOF_GIFTCARDS_ENV, PROOF_INVITATIONS_ENV, PROOF_ORDER_MAIL_ENV, PROOF_SHOP_SESSION_ENV, PROOF_SUBSCRIPTIONS_ENV,
 };
 
 /// The prefix of every google key accounts reads (`accountsapi::GOOGLE_ENV_KEYS`). Both
@@ -1126,6 +1126,7 @@ pub fn game_backend_fleet_with_environment(
             "payments-svc",
             "subscriptions-svc",
             "loyalty-svc",
+            "giftcards-svc",
         ],
     );
     for (name, port) in [
@@ -1154,6 +1155,7 @@ pub fn game_backend_fleet_with_environment(
         ("PAYMENTS", 9029),
         ("SUBSCRIPTIONS", 9030),
         ("LOYALTY", 9031),
+        ("GIFTCARDS", 9032),
     ] {
         peer(&mut admin.env, name, port);
     }
@@ -1190,6 +1192,7 @@ pub fn game_backend_fleet_with_environment(
         COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV,
     ];
     subscriptions.overrideable_env = &[SUBSCRIPTIONS_SHOP_BASE_URL_ENV, SUBSCRIPTIONS_MAILS_PER_HOUR_ENV];
+    giftcards.overrideable_env = &[GIFTCARDS_SHOP_BASE_URL_ENV];
 
     accounts.env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
     accounts.env.insert("ACCOUNTS_COOKIE_SECURE".into(), "0".into());
@@ -1230,6 +1233,7 @@ pub fn game_backend_fleet_with_environment(
         &mut companies,
         &mut payments,
         &mut subscriptions,
+        &mut giftcards,
     ] {
         for key in service.overrideable_env {
             if let Some(value) = environment.value(key) {
@@ -1286,6 +1290,9 @@ pub fn game_backend_fleet_with_environment(
         clear_shop_env(&mut subscriptions.env);
         let (key, value) = PROOF_SUBSCRIPTIONS_ENV;
         subscriptions.env.insert(key.into(), value.into());
+        clear_shop_env(&mut giftcards.env);
+        let (key, value) = PROOF_GIFTCARDS_ENV;
+        giftcards.env.insert(key.into(), value.into());
         for (key, value) in PROOF_SHOP_SESSION_ENV {
             accounts.env.insert(key.into(), value.into());
         }
@@ -1437,6 +1444,7 @@ pub fn game_backend_monolith(
             DEV_ALERTS_ENV,
             DEV_INVITATIONS_ENV,
             DEV_SUBSCRIPTIONS_ENV,
+            DEV_GIFTCARDS_ENV,
             DEV_CARRIER_ENV,
         ]) {
             env.insert(key.into(), value.into());

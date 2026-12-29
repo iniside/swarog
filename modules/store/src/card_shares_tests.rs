@@ -13,6 +13,7 @@ use crate::order_tests::reasons;
 use crate::partial_refund_call_tests::events;
 use crate::partial_refunds::{NotAsked, PartialRefund, PartialRefundRequest, PARTIAL_REFUND_FUNCTIONS_DDL};
 use crate::payment_methods::tests::{Kit, Placed};
+use crate::payments::RefundRequest;
 use crate::refunds::MAX_JOB_ATTEMPTS;
 use crate::tests::unique;
 use crate::webhooks::InProcessSink;
@@ -197,6 +198,46 @@ async fn a_part_the_provider_never_made_gives_the_card_nothing_and_frees_its_sha
     give_back(&k, &p).await;
     assert_eq!(returns(&k, &p).await, [row("waiting", PART), row("returned", PART)]);
     assert_eq!((cards.left(CARD), problems(&k, &p).await), (PART, vec![]));
+    k.close().await;
+}
+
+/// The newer refund gave the card all of it, so giftcards refuses the share of the older one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_a_newer_refund_took_does_not_count_twice() {
+    let Some((k, cards)) = with_card(PART).await else {
+        return;
+    };
+    let p = mixed_heard(&k).await;
+    ask(&k, &p, DUE - 1_000).await;
+    providers(&k, &p).await;
+    let older = ask(&k, &p, 1_800).await;
+    let never_made = "UPDATE store.partial_refunds SET state = 'failed' WHERE id = $1";
+    sqlx::query(never_made).bind(&older.id).execute(&k.pool).await.unwrap();
+    let newer = ask(&k, &p, 1_000 + PART).await;
+    providers(&k, &p).await;
+    give_back(&k, &p).await;
+    assert_eq!(cards.left(CARD), PART);
+    k.fake.fail_refund(&newer.id, "the account is closed").await.unwrap();
+    assert_eq!(k.order(&p).await.refunded_in_parts, Some(DUE - 1_000 + PART));
+
+    let made = RefundRequest {
+        order_id: p.id.clone(),
+        payment_ref: sqlx::query_scalar("SELECT payment_ref FROM store.orders WHERE id = $1")
+            .bind(&p.id)
+            .fetch_one(&k.pool)
+            .await
+            .unwrap(),
+        amount: 1_000,
+        currency: "PLN".into(),
+        idempotency_key: older.id.clone(),
+    };
+    k.fake.make_part(&made).await.unwrap();
+    k.svc().look_up_parked_refund(&older.id).await.unwrap();
+    cards.go(Goes::GivesBack(GiveBackAnswer::TooMuch { left: 0 }));
+    give_back(&k, &p).await;
+    assert_eq!(returns(&k, &p).await, [row("refused", 800), row("returned", PART)]);
+    assert_eq!(k.order(&p).await.refunded_in_parts, Some(TOTAL));
+    above_the_rest(&k, &p, 1).await;
     k.close().await;
 }
 

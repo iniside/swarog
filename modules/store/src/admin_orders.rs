@@ -1,6 +1,7 @@
 //! The Orders page: the queue, the payment mismatches, the refund history and the refund actions.
 
 use super::delivery::vat_label;
+use super::order_cards::{wholly_by_card, OrderCard, RETURN_CARD};
 use super::refunds::ORDER_KIND;
 use super::*;
 use serde::Deserialize;
@@ -18,6 +19,8 @@ pub(super) struct RefundTarget {
     mismatch: bool,
     /// Its refund failed after it was made, so the order is no longer a paid one.
     failed: bool,
+    /// What goes back to a gift card beside this payment.
+    to_card: i64,
 }
 
 fn order_tone(state: &str) -> Option<Tone> {
@@ -96,16 +99,21 @@ pub(super) fn refund_confirm(t: &RefundTarget, order_id: &str) -> ConfirmSpec {
             t.provider
         )
     };
+    let mut impact = vec![
+        ("Provider".to_string(), text(CellKind::Mono, t.provider.clone())),
+        ("Payment ref".to_string(), text(CellKind::Mono, t.payment_ref.clone())),
+        ("Order".to_string(), text(CellKind::Mono, order_id)),
+        ("Amount".to_string(), text(CellKind::Mono, money(t.amount, &t.currency))),
+    ];
+    if t.to_card > 0 {
+        let to_card = text(CellKind::Mono, money(t.to_card, &t.currency));
+        impact.push(("Back to the gift card".to_string(), to_card));
+    }
     ConfirmSpec {
         title: format!("Refund payment {}?", t.payment_ref),
         body,
         tone: ConfirmTone::Danger,
-        impact: vec![
-            ("Provider".to_string(), text(CellKind::Mono, t.provider.clone())),
-            ("Payment ref".to_string(), text(CellKind::Mono, t.payment_ref.clone())),
-            ("Order".to_string(), text(CellKind::Mono, order_id)),
-            ("Amount".to_string(), text(CellKind::Mono, money(t.amount, &t.currency))),
-        ],
+        impact,
         reason: ReasonReq::None,
         reason_hint: None,
         type_to_confirm: None,
@@ -173,7 +181,16 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
                  NULLIF(concat_ws(' ', NULLIF(co.postal_code, ''), NULLIF(co.city, '')), ''), \
                  NULLIF(co.country, '')) AS company_address, rc.percent AS recurring_percent, \
        CASE WHEN ch.state IN ('asked', 'standing', 'cancelling') THEN ch.state END AS charge, \
-       to_char(ch.asked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS charge_asked, ch.last_error AS charge_error \
+       to_char(ch.asked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS charge_asked, ch.last_error AS charge_error, \
+       (SELECT jsonb_build_object('card_id', c.card_id, 'number', c.card_number, 'amount', c.amount, 'state', c.state, \
+               'left', CASE WHEN o.paid_provider <> 'giftcards' THEN store.card_left(o.id) ELSE 0 END, \
+               'returns', (SELECT jsonb_object_agg(t.state, t.sum) FROM ( \
+                   SELECT r.state, sum(r.amount) FROM store.card_returns r \
+                    WHERE r.order_id = o.id AND NOT (r.state = 'waiting' AND EXISTS ( \
+                          SELECT 1 FROM store.partial_refunds f WHERE f.id = r.part AND f.state = 'failed')) \
+                    GROUP BY r.state) t)) \
+          FROM store.order_cards c \
+         WHERE c.order_id = o.id AND c.state NOT IN ('asking', 'releasing', 'released')) AS card \
   FROM store.orders o \
   LEFT JOIN store.recurring_orders rc ON rc.order_id = o.id \
   LEFT JOIN store.recurring_charges ch ON ch.order_id = o.id \
@@ -279,6 +296,7 @@ struct OrderRow {
     charge: Option<String>,
     charge_asked: Option<String>,
     charge_error: Option<String>,
+    card: Option<sqlx::types::Json<OrderCard>>,
 }
 
 /// The tab that lists an order of the state.
@@ -326,9 +344,11 @@ SELECT provider, payment_ref, amount, currency, false FROM store.failed_returns 
  ORDER BY 1, 2";
 
 const REFUND_ORDER_SQL: &str = "\
-SELECT state, paid_provider, payment_ref, store.payment_amount(id, paid_provider), currency FROM store.orders WHERE id = $1";
+SELECT state, paid_provider, payment_ref, store.payment_amount(id, paid_provider), currency, \
+       CASE WHEN paid_provider <> 'giftcards' THEN store.card_left(id) END \
+  FROM store.orders WHERE id = $1";
 
-type RefundOrderRow = (String, Option<String>, Option<String>, i64, String);
+type RefundOrderRow = (String, Option<String>, Option<String>, i64, String, Option<i64>);
 
 /// A done refund of a payment that is not its order's own paid payment was a mismatch
 /// refund, whose verification cleared the mismatch row.
@@ -613,7 +633,7 @@ impl StoreAdmin {
             .fetch_optional(&self.svc.pool)
             .await
             .map_err(internal)?;
-        let Some((state, provider, payment_ref, amount, currency)) = order else {
+        let Some((state, provider, payment_ref, amount, currency, to_card)) = order else {
             return Err(Error::not_found(format!("store: no order {order_id}")));
         };
         if let (true, Some(provider), Some(payment_ref)) =
@@ -626,6 +646,7 @@ impl StoreAdmin {
                 currency,
                 mismatch: false,
                 failed: false,
+                to_card: to_card.unwrap_or(0),
             });
         }
         let mut found: Vec<(String, String, i64, String, bool)> = sqlx::query_as(ORDER_MISMATCHES_SQL)
@@ -641,6 +662,7 @@ impl StoreAdmin {
                 currency,
                 mismatch,
                 failed: !mismatch,
+                to_card: 0,
             }),
             _ => Err(Error::conflict(format!(
                 "store: order {order_id} has no single payment to refund; refund by payment ref"
@@ -670,6 +692,7 @@ impl StoreAdmin {
                 currency,
                 mismatch: true,
                 failed: false,
+                to_card: 0,
             },
         ))
     }
@@ -753,6 +776,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         charge,
         charge_asked,
         charge_error,
+        card,
     } = r;
     let mut total_cell = text(CellKind::Mono, money(total, &currency));
     total_cell
@@ -852,6 +876,11 @@ fn order_item_row(r: OrderRow) -> QueueItem {
     }
     if reasons.iter().any(|r| r == "refund_failed") {
         actions.push(SETTLE_PROBLEMS.to_string());
+    }
+    if card.as_ref().is_some_and(|c| c.waits_for_operator(&state)) {
+        actions.push(RETURN_CARD.to_string());
+    }
+    if actions.iter().any(|a| a != REFUND) {
         // Names the order in the audit row of the action.
         entity = Some(EntityRef {
             kind: ORDER_KIND.to_string(),
@@ -860,6 +889,7 @@ fn order_item_row(r: OrderRow) -> QueueItem {
     }
     let method = paid_method.as_deref().and_then(method_label);
     let mut payment = match payment {
+        Some(paid) if wholly_by_card(&paid) => text(CellKind::Text, "paid wholly by gift card"),
         Some(paid) => Cell {
             more: Vec::from_iter(method.map(|m| text(CellKind::Text, format!("paid by {m}")))),
             ..text(CellKind::Ref, paid)
@@ -883,6 +913,9 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         )
     });
     payment.more.extend(error);
+    if let Some(card) = &card {
+        payment.more.extend(card.cells(&state, &currency));
+    }
     let company = company_name.zip(company_number).map(|(name, number)| {
         [
             text(CellKind::Text, format!("for {name}")),

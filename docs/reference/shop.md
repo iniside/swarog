@@ -48,7 +48,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 | `wishes-svc` | `STORE_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`) | `cmd/wishes-svc/src/main.rs:16-18` |
 | `companies-svc` | `ACCOUNTS_EDGE_ADDR` | `cmd/companies-svc/src/main.rs` |
 | `subscriptions-svc` | `STORE_EDGE_ADDR`, `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`), `SHIPPING_EDGE_ADDR`, `ACCOUNTS_EDGE_ADDR` | `cmd/subscriptions-svc/src/main.rs` |
-| `giftcards-svc` | `ACCOUNTS_EDGE_ADDR` | an optional peer: without it only adding a card is refused; `cmd/giftcards-svc/src/lib.rs` |
+| `giftcards-svc` | `ACCOUNTS_EDGE_ADDR` | an optional peer: without it only adding a card and issuing one to an account are refused; `cmd/giftcards-svc/src/lib.rs` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
 | `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `COMPANIES_EDGE_ADDR`, `PAYMENTS_EDGE_ADDR`, `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`), `LOYALTY_EDGE_ADDR` (default `127.0.0.1:9031`) | the shop's admin pages; `cmd/admin-svc/src/main.rs` |
 | `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`), `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`), `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`), `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`), `LOYALTY_EDGE_ADDR` (default `127.0.0.1:9031`), `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`); `STORE_HTTP_ADDR`, `PAYMENTS_HTTP_ADDR` | `PAYMENTS_HTTP_ADDR` is the origin of `/payments/pretended` and `/payments/webhooks` ([payments.md](payments.md)); `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
@@ -903,7 +903,9 @@ the shop page do not count extras. The page says so.
   - A payment that comes for a cancelled order that ever had a card and is not what is due is a mismatch that is refunded by itself.
   - A whole refund asks each side for its own part: the provider for what it was paid, and `giftcards` for what is left of the card's
     part once the order is refunded (`modules/store/src/card_returns.rs`). A return that gets no answer or is refused is shown among the
-    refund problems. After a dispute the card gets nothing by itself; the operator sees its part there.
+    refund problems. After a dispute the card gets nothing by itself: an operator gives its part back, once, with
+    *Give the gift card its part back…* on the order. The Payment column of the Orders page tells what the card paid and what of it went back
+    (`modules/store/src/admin_order_cards.rs`).
 - **After a mismatched payment** (`modules/store/src/payments.rs`). The order still has one recorded session. When the order got a mismatched
   payment at the session's provider, `begin_payment` first asks that provider how the session stands. A session that brought such a
   payment is spent, whether or not the money was asked back: the press opens a new one for the full amount, at any provider. Any other
@@ -1399,7 +1401,8 @@ The store's worker sends them (`modules/store/src/partial_refund_worker.rs`):
   provider, the refund is `done` without asking it. Refunds of an order paid wholly by the card are made at `giftcards`.
 - When the provider's part fails after that, the refund is `failed` and the share stays on the card. Limits, what is shown as left or
   refunded and a later whole refund count it, all by `store.refunded_in_parts` and `store.card_left`. `store.refund_on_card`
-  splits the share: the lines first, then the delivery.
+  splits the share: the lines first, then the delivery. Shares above what the card paid count once: a refund that failed and is found made
+  later may meet a newer one that took its share, and `giftcards` refuses the second.
 - It never changes the order's state and emits no `store.order_refunded`. Each time it becomes `done` or `failed` the same
   transaction emits `store.partial_refund_settled` with `outcome` `made` or `failed`, so one made and failed later gives two
   events, in that order. The optional `card_share` tells what of the amounts goes to the gift card; of a `failed` one it stays there. A `parked` one gives none, also when a failed refund is taken back: a consumer then sees `failed` and,
@@ -1443,7 +1446,8 @@ providers make partial refunds ([store-stripe](store-stripe.md), Partial refunds
 first, and finds them by order id or number:
 
 - *Refund an amount…*, on the newest refund of an order with something left. It names no products. The key is the id of the open form, so
-  a form sent twice is one refund. A refusal ends the form, because its key stays refused; a new form has a new key.
+  a form sent twice is one refund. A refusal ends the form, because its key stays refused; a new form has a new key. On an order with a
+  gift card the form tells how much the provider gives back first and how much can go to the card.
 - *Look up at the provider*, on a parked refund. It sends nothing.
 - *Refund problem handled…*, on an order with `refund_failed` in the queue. The form shows what is open (`store.open_refund_problems`,
   `modules/store/src/refund_problems.rs`) and takes a note of at most 500 bytes, kept in `store.refund_settlements` and shown on the order.
@@ -1557,6 +1561,7 @@ a boot, in this order:
 | `COMPANIES_APPROVAL_MAILS_PER_HOUR` | companies | 100 | How many mails about requests for approval the whole deployment sends in an hour, together, a whole number from 1; the others wait. Another value fails startup. |
 | `SUBSCRIPTIONS_SHOP_BASE_URL` | subscriptions | empty | The shop's public address for the links in the mails about subscriptions, by the rule of `SHIPPING_SHOP_BASE_URL`. Another value fails startup. Unset, nobody can start a subscription, no mail goes out and nothing after a first delivery is charged ([subscriptions.md](subscriptions.md)). |
 | `SUBSCRIPTIONS_MAILS_PER_HOUR` | subscriptions | 100 | How many mails about subscriptions the whole deployment sends in an hour, together, a whole number from 1 to 1000000; the others wait, and so do the charges they tell of. Another value fails startup. |
+| `GIFTCARDS_SHOP_BASE_URL` | giftcards | empty | The shop's public address for the link in the mail with the code of a gift card, by the rule of `SHIPPING_SHOP_BASE_URL`. Another value fails startup. Unset, an operator can issue cards but send none by mail ([giftcards.md](giftcards.md)). |
 | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `ERP_EDGE_ADDR`, `STORE_HTTP_ADDR` | split only | see **The split** | Peer addresses. |
 
 The module variables are also listed in `.env.example`, `compose.yaml`, `compose.dev.yaml` and the installers' hints.
@@ -1807,7 +1812,7 @@ catalogue with the storefront key and no bearer: a product, the 401 and 403 of t
 its picture's bytes, a filtered and a text listing, and a price cut shown as a reduction. `[SU1]`-`[SU4]`
 (`shop_account_checks.rs`) register on `/accounts/session`, refresh by cookie, save an address and delete the account, which
 empties the address book. The split proof fleet sets `ACCOUNTS_SHOP_*` for them (`tools/processctl/src/fleet_shop.rs`). It also
-sets `SHIPPING_SHOP_BASE_URL`, `WISHES_SHOP_BASE_URL`, `COMPANIES_SHOP_BASE_URL` and `SUBSCRIPTIONS_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address. Every fleet sets `SHIPPING_POINTS_PROVIDER=fake`.
+sets `SHIPPING_SHOP_BASE_URL`, `WISHES_SHOP_BASE_URL`, `COMPANIES_SHOP_BASE_URL`, `SUBSCRIPTIONS_SHOP_BASE_URL` and `GIFTCARDS_SHOP_BASE_URL`, as `devctl up monolith` does with its own shop's address. Every fleet sets `SHIPPING_POINTS_PROVIDER=fake`.
 `devctl up monolith` sets `SHIPPING_CARRIER_PROVIDER=fake`; the split proof fleet sets it with `SHIPPING_FAKE_CARRIER_STEP_SECONDS=0`, so that a parcel moves
 there only by a click, and the proof monolith has no carrier.
 

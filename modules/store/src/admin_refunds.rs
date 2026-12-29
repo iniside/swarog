@@ -6,6 +6,7 @@ use std::time::Duration;
 use controlplane::decode_money;
 use storeapi::RefundRefusal;
 
+use super::order_cards::share_cell;
 use super::*;
 use crate::partial_refunds::{NotAsked, PartialRefundRequest, PartialRefundState};
 use crate::refund_problems::{OpenProblems, RefundProblem, SettleOutcome, MAX_SETTLE_NOTE_BYTES};
@@ -39,8 +40,9 @@ SELECT r.id, r.order_id, n.number, r.lines_amount + r.delivery_amount, r.currenc
          AND NOT EXISTS (SELECT 1 FROM store.partial_refunds l \
                           WHERE l.order_id = r.order_id AND (l.created_at, l.id) > (r.created_at, r.id)) \
          AND o.total > (SELECT p.taken FROM store.refunded_in_parts(o.id) p), \
-       count(*) OVER () \
+       count(*) OVER (), t.amount, t.state \
   FROM store.partial_refunds r JOIN store.orders o ON o.id = r.order_id \
+  LEFT JOIN store.card_returns t ON t.order_id = r.order_id AND t.part = r.id \
   LEFT JOIN store.order_numbers n ON n.order_id = o.id \
  WHERE $1::text IS NULL OR o.id ILIKE $1 OR n.number ILIKE $1 OR o.user_id ILIKE $1 OR r.payment_ref ILIKE $1 \
  ORDER BY r.state = 'parked' DESC, r.created_at DESC, r.id DESC LIMIT $2";
@@ -57,16 +59,20 @@ type PartialRow = (
     Option<String>,
     bool,
     i64,
+    Option<i64>,
+    Option<String>,
 );
 
-/// The order behind one of its partial refunds, with what is left to refund and what the provider returned
-/// outside the store.
+/// The order behind one of its partial refunds, with what is left to refund, what the provider returned
+/// outside the store, and what of the payment at the provider and of the gift card beside it is left.
 const ORDER_OF_REFUND_SQL: &str = "\
 SELECT o.id, n.number, o.currency, \
        (o.total - (SELECT p.taken FROM store.refunded_in_parts(o.id) p))::bigint, \
        COALESCE((SELECT t.outside_amount FROM store.returned_payments t \
-                  WHERE t.provider = o.paid_provider AND t.payment_ref = o.payment_ref), 0) \
+                  WHERE t.provider = o.paid_provider AND t.payment_ref = o.payment_ref), 0), \
+       p.provider_left, p.card_left \
   FROM store.partial_refunds r JOIN store.orders o ON o.id = r.order_id \
+  LEFT JOIN LATERAL store.left_of_parts(o.id, '') p ON true \
   LEFT JOIN store.order_numbers n ON n.order_id = o.id \
  WHERE r.id = $1";
 
@@ -76,6 +82,8 @@ struct RefundedOrder {
     currency: String,
     left: i64,
     outside: i64,
+    /// Of the payment at the provider and of the card beside it; without a card there is none of these.
+    parts: Option<(i64, i64)>,
 }
 
 pub(super) fn refund_actions() -> [ActionDecl; 3] {
@@ -251,12 +259,13 @@ impl StoreAdmin {
     }
 
     async fn order_of_refund_row(&self, refund_id: &str) -> Result<RefundedOrder, Error> {
-        let row: Option<(String, Option<String>, String, i64, i64)> = sqlx::query_as(ORDER_OF_REFUND_SQL)
+        type OrderOfRefund = (String, Option<String>, String, i64, i64, Option<i64>, Option<i64>);
+        let row: Option<OrderOfRefund> = sqlx::query_as(ORDER_OF_REFUND_SQL)
             .bind(refund_id)
             .fetch_optional(&self.svc.pool)
             .await
             .map_err(internal)?;
-        let (id, number, currency, left, outside) =
+        let (id, number, currency, left, outside, at_provider, on_card) =
             row.ok_or_else(|| Error::not_found("store: no such partial refund"))?;
         Ok(RefundedOrder {
             name: number.unwrap_or_else(|| id.clone()),
@@ -264,6 +273,7 @@ impl StoreAdmin {
             currency,
             left,
             outside,
+            parts: at_provider.zip(on_card).filter(|(_, on_card)| *on_card > 0),
         })
     }
 
@@ -280,10 +290,19 @@ impl StoreAdmin {
         } else {
             String::new()
         };
+        let parts = match order.parts {
+            None => String::new(),
+            Some((0, on_card)) => format!(" It goes to the gift card, up to {}.", money(on_card, &order.currency)),
+            Some((at_provider, on_card)) => format!(
+                " The payment provider gives back the first {}, and what is above that, up to {}, goes to the gift card.",
+                money(at_provider, &order.currency),
+                money(on_card, &order.currency)
+            ),
+        };
         let fields = vec![
             Field {
                 kind: FieldKind::Money(vec![order.currency.clone()]),
-                help: Some(format!("At most {}.", money(order.left, &order.currency))),
+                help: Some(format!("At most {}.{parts}", money(order.left, &order.currency))),
                 ..string_field(FIELD_SUM, "Amount")
             },
             Field {
@@ -301,7 +320,7 @@ impl StoreAdmin {
             )),
             reason: ReasonReq::Optional,
             reason_label: Some("Why".to_string()),
-            reason_hint: Some("Kept in the audit log".to_string()),
+            reason_hint: Some("Kept in the audit log. Write no personal details here.".to_string()),
             ..form(fields, "Refund")
         })
     }
@@ -423,7 +442,23 @@ impl StoreAdmin {
 }
 
 fn partial_row(r: PartialRow) -> Row {
-    let (id, order_id, number, amount, currency, state, requested, changed, last_error, newest_with_rest, _) = r;
+    let (
+        id,
+        order_id,
+        number,
+        amount,
+        currency,
+        state,
+        requested,
+        changed,
+        last_error,
+        newest_with_rest,
+        _,
+        share,
+        share_state,
+    ) = r;
+    let shared = share.zip(share_state);
+    let shared = shared.map(|(share, stands)| share_cell(share, &stands, &state, &currency));
     let tone = match state.as_str() {
         "done" => Tone::Ok,
         "failed" | "parked" => Tone::Err,
@@ -451,7 +486,10 @@ fn partial_row(r: PartialRow) -> Row {
         }),
         cells: vec![
             order,
-            text(CellKind::Mono, money(amount, &currency)),
+            Cell {
+                more: shared.into_iter().collect(),
+                ..text(CellKind::Mono, money(amount, &currency))
+            },
             toned(CellKind::Badge, state, Some(tone)),
             text(CellKind::Time, requested),
             text(CellKind::Time, changed),

@@ -83,6 +83,8 @@ Admin user '$USERNAME' is ready. Next steps for a public deployment:
   - SUBSCRIPTIONS_SHOP_BASE_URL=https://<your-shop>/   on the process hosting subscriptions (optional): the shop's public
       address, where the links of the mails about subscriptions lead. Unset, nobody can subscribe to a product and no
       delivery of a subscription is charged. SUBSCRIPTIONS_MAILS_PER_HOUR (optional, unset = 100) limits these mails.
+  - GIFTCARDS_SHOP_BASE_URL=https://<your-shop>/   on the process hosting giftcards (optional): the shop's public address,
+      where the link of a mail with a gift card leads. Unset, the admin can issue cards but not send one by mail.
   - PAYMENTS_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting payments (optional): the key that
       seals the secrets of the providers for saved payment methods. Keep it; a changed KEK strands the stored secrets.
       Unset, none can be set up there. The checkout of the shop does not use it.

@@ -787,6 +787,7 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
         "SUBSCRIPTIONS_MAILS_PER_HOUR",
         "read only with SUBSCRIPTIONS_SHOP_BASE_URL",
     ),
+    ("GIFTCARDS_SHOP_BASE_URL", "the load run mails no gift card"),
     ("COMPANIES_SHOP_BASE_URL", "the load run invites nobody to a company"),
     (
         "COMPANIES_INVITATION_MAILS_PER_HOUR",

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::na;
 use crate::input_inventory::{Exposure, InputKey};
-use crate::model::{CapCase, Convention, Entry, Fixture, InputPolicy, OutageCase, OutageClass, Stance};
+use crate::model::{CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase, OutageClass, Stance};
 
 const HISTORY_CALL: &str = "giftcards.cardHistory";
 const ADD_CALL: &str = "giftcards.addCard";
@@ -87,10 +87,26 @@ pub(crate) fn entry() -> Entry {
     Entry {
         module: "giftcards",
         stances: vec![
-            (Convention::EnvValidation, na("giftcards reads no environment variable")),
+            (
+                Convention::EnvValidation,
+                Stance::Applies(Fixture::EnvValidation(vec![EnvCase {
+                    var: "GIFTCARDS_SHOP_BASE_URL",
+                    bad_value: "shop.example/kovan/",
+                    expect: "invalid GIFTCARDS_SHOP_BASE_URL: must be an absolute http or https URL",
+                }])),
+            ),
             (
                 Convention::InputByteCaps,
                 Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "cp.invoke giftcards input value",
+                        cap: giftcards::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
+                        exact: false,
+                        writer: Some("giftcards"),
+                        credential: None,
+                        proves: &[],
+                        probe: Arc::new(giftcards::conformance::conformance_cp_invoke_input_rejected),
+                    },
                     CapCase {
                         name: "giftcards history cursor",
                         cap: giftcardsapi::MAX_CURSOR_BYTES,

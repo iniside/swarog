@@ -38,14 +38,21 @@ LANGUAGE sql STABLE AS $fn$
 $fn$;
 
 -- The partial refunds of an order together: `made` is with the customer, `taken` counts also those without an end, and
--- `taken_delivery` is the part of it for the delivery. Of a failed one the share on the card counts.
+-- `taken_delivery` is the part of it for the delivery. Of a failed one the share on the card counts. Shares above what the
+-- card paid count once: a refund that failed and is found made later may meet one that took its share meanwhile, and
+-- giftcards refuses the second.
 CREATE OR REPLACE FUNCTION store.refunded_in_parts(
 	p_order text, OUT made numeric, OUT taken numeric, OUT taken_delivery numeric
 )
 LANGUAGE sql STABLE AS $fn$
-	SELECT COALESCE(sum(c.lines_amount::numeric + c.delivery_amount) FILTER (WHERE r.state IN ('done', 'failed')), 0),
-	       COALESCE(sum(c.lines_amount::numeric + c.delivery_amount), 0), COALESCE(sum(c.delivery_amount), 0)
+	SELECT COALESCE(sum(c.lines_amount::numeric + c.delivery_amount) FILTER (WHERE r.state IN ('done', 'failed')), 0)
+	         - GREATEST(sum(t.amount) FILTER (WHERE r.state IN ('done', 'failed')) - store.card_part(p_order), 0),
+	       COALESCE(sum(c.lines_amount::numeric + c.delivery_amount), 0)
+	         - GREATEST(sum(t.amount) - store.card_part(p_order), 0),
+	       COALESCE(sum(c.delivery_amount), 0)
 	  FROM store.partial_refunds r
+	  LEFT JOIN store.card_returns t ON t.order_id = r.order_id AND t.part = r.id
+	   AND (r.state <> 'failed' OR t.state <> 'waiting')
 	 CROSS JOIN LATERAL store.refund_on_card(r.id) k
 	 CROSS JOIN LATERAL (
 	       SELECT CASE WHEN r.state = 'failed' THEN k.lines_amount ELSE r.lines_amount END AS lines_amount,
@@ -60,37 +67,46 @@ LANGUAGE sql STABLE AS $fn$
 	       SELECT sum(t.amount) FROM store.card_returns t WHERE t.order_id = p_order AND t.state <> 'waiting'), 0), 0)::bigint
 $fn$;
 
+-- What an order paid with a card and at a provider outside can still give back in parts, but for the refund `p_except`: the
+-- provider first, then the card. Nothing for an order without such a card.
+CREATE OR REPLACE FUNCTION store.left_of_parts(
+	p_order text, p_except text, OUT order_card_id text, OUT provider_left bigint, OUT card_left bigint
+)
+LANGUAGE sql STABLE AS $fn$
+	SELECT c.id,
+	       GREATEST(store.provider_due(o.id)
+	         - COALESCE((SELECT sum(store.provider_share(r.id)) FROM store.partial_refunds r
+	                      WHERE r.order_id = o.id AND r.id <> p_except AND r.state <> 'failed'), 0)
+	         - COALESCE((SELECT t.outside_amount FROM store.returned_payments t
+	                      WHERE t.provider = o.paid_provider AND t.payment_ref = o.payment_ref), 0), 0)::bigint,
+	       -- The waiting share of a refund that is under way is taken, that of a failed one is not.
+	       GREATEST(c.amount - COALESCE((
+	           SELECT sum(t.amount) FROM store.card_returns t
+	            WHERE t.order_id = o.id
+	              AND (t.state <> 'waiting'
+	                   OR EXISTS (SELECT 1 FROM store.partial_refunds r WHERE r.id = t.part AND r.state <> 'failed'))), 0), 0)::bigint
+	  FROM store.orders o JOIN store.order_cards c ON c.order_id = o.id
+	 WHERE o.id = p_order AND o.paid_provider <> 'giftcards' AND c.state NOT IN ('asking', 'releasing', 'released')
+$fn$;
+
 -- Keeps the card's share of a refund just asked for: what is left of the provider's part does not cover it. The caller holds
 -- the order.
 CREATE OR REPLACE FUNCTION store.plan_card_share(p_refund text) RETURNS void
 LANGUAGE plpgsql VOLATILE AS $fn$
 DECLARE
-	v_refund   store.partial_refunds;
-	v_card     store.order_cards;
-	v_provider numeric;
-	v_left     numeric;
-	v_share    numeric;
+	v_refund store.partial_refunds;
+	v_left   record;
+	v_share  bigint;
 BEGIN
 	SELECT r.* INTO v_refund FROM store.partial_refunds r WHERE r.id = p_refund;
-	SELECT c.* INTO v_card FROM store.order_cards c
-	 WHERE c.order_id = v_refund.order_id AND c.state NOT IN ('asking', 'releasing', 'released');
-	IF NOT FOUND OR v_refund.provider = 'giftcards' THEN
+	SELECT l.* INTO v_left FROM store.left_of_parts(v_refund.order_id, p_refund) l;
+	IF v_left.order_card_id IS NULL OR v_refund.provider = 'giftcards' THEN
 		RETURN;
 	END IF;
-	v_provider := store.provider_due(v_refund.order_id)
-	    - COALESCE((SELECT sum(store.provider_share(o.id)) FROM store.partial_refunds o
-	                 WHERE o.order_id = v_refund.order_id AND o.id <> p_refund AND o.state <> 'failed'), 0)
-	    - COALESCE((SELECT t.outside_amount FROM store.returned_payments t
-	                 WHERE t.provider = v_refund.provider AND t.payment_ref = v_refund.payment_ref), 0);
-	-- The waiting share of a refund that is under way is taken, that of a failed one is not.
-	v_left := v_card.amount - COALESCE((
-	    SELECT sum(t.amount) FROM store.card_returns t
-	     WHERE t.order_id = v_refund.order_id
-	       AND (t.state <> 'waiting' OR EXISTS (SELECT 1 FROM store.partial_refunds o WHERE o.id = t.part AND o.state <> 'failed'))), 0);
-	v_share := LEAST(v_left, v_refund.lines_amount + v_refund.delivery_amount - GREATEST(v_provider, 0));
+	v_share := LEAST(v_left.card_left, v_refund.lines_amount + v_refund.delivery_amount - v_left.provider_left);
 	IF v_share > 0 THEN
 		INSERT INTO store.card_returns (order_card_id, part, order_id, amount, currency, state)
-		VALUES (v_card.id, p_refund, v_refund.order_id, v_share, v_refund.currency, 'waiting');
+		VALUES (v_left.order_card_id, p_refund, v_refund.order_id, v_share, v_refund.currency, 'waiting');
 	END IF;
 END
 $fn$;

@@ -4,16 +4,16 @@ use accountsapi::DEV_GAME_CLIENT_ID;
 
 use crate::fleet_env::{
     COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV, COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV,
-    PAYMENTS_SECRETS_KEK_ENV, PROOF_PAYMENTS_SECRETS_KEK, SHIPPING_CARRIER_PROVIDER_ENV,
+    GIFTCARDS_SHOP_BASE_URL_ENV, PAYMENTS_SECRETS_KEK_ENV, PROOF_PAYMENTS_SECRETS_KEK, SHIPPING_CARRIER_PROVIDER_ENV,
     SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV,
     SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV, SUBSCRIPTIONS_MAILS_PER_HOUR_ENV,
     SUBSCRIPTIONS_SHOP_BASE_URL_ENV, WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV,
     WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
-    DEV_ALERTS_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, DEV_SUBSCRIPTIONS_ENV,
-    POINTS_PROVIDER_ENV, PROOF_ALERTS_ENV, PROOF_INVITATIONS_ENV, PROOF_ORDER_MAIL_ENV, PROOF_SHOP_ORIGIN,
-    PROOF_SHOP_SESSION_ENV, PROOF_SUBSCRIPTIONS_ENV,
+    DEV_ALERTS_ENV, DEV_GIFTCARDS_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV,
+    DEV_SUBSCRIPTIONS_ENV, POINTS_PROVIDER_ENV, PROOF_ALERTS_ENV, PROOF_GIFTCARDS_ENV, PROOF_INVITATIONS_ENV,
+    PROOF_ORDER_MAIL_ENV, PROOF_SHOP_ORIGIN, PROOF_SHOP_SESSION_ENV, PROOF_SUBSCRIPTIONS_ENV,
 };
 use crate::fleet_tests::{ambient, inputs};
 use crate::{game_backend_fleet_with_environment, game_backend_monolith, EnvironmentSnapshot, FleetFlavor};
@@ -146,25 +146,35 @@ fn store_reaches_its_optional_peers_without_waiting_for_them() {
     }
 }
 
-/// Alerts can be asked for in a local monolith and in the wishes-svc of the split `Proof` fleet. A shell reaches
-/// the development fleets only, and there only the process that hosts wishes.
+/// Alerts can be asked for and gift cards mailed in a local monolith and in the wishes-svc and giftcards-svc of the split
+/// `Proof` fleet. A shell reaches the development fleets only, and there only the process that hosts the module.
 #[test]
-fn the_shop_address_of_the_alerts_reaches_only_the_process_that_hosts_wishes() {
-    let shell = ambient(&[WISHES_SHOP_BASE_URL_ENV]);
-    let set = shell.value(WISHES_SHOP_BASE_URL_ENV);
+fn the_shop_address_of_alerts_and_gift_cards_reaches_only_the_process_that_hosts_them() {
+    assert_eq!(
+        (DEV_ALERTS_ENV.0, DEV_GIFTCARDS_ENV.0),
+        (WISHES_SHOP_BASE_URL_ENV, GIFTCARDS_SHOP_BASE_URL_ENV)
+    );
+    shop_address_reaches_only("wishes-svc", DEV_ALERTS_ENV, PROOF_ALERTS_ENV);
+    shop_address_reaches_only("giftcards-svc", DEV_GIFTCARDS_ENV, PROOF_GIFTCARDS_ENV);
+}
+
+fn shop_address_reaches_only(host: &str, dev: (&'static str, &str), proof: (&str, &str)) {
+    let key = dev.0;
+    let shell = ambient(&[key]);
+    let set = shell.value(key);
     let none = EnvironmentSnapshot::from_values([]);
-    let (dev, proof) = (Some(DEV_ALERTS_ENV.1), Some(PROOF_ALERTS_ENV.1));
+    let (dev, proof) = (Some(dev.1), Some(proof.1));
     for (flavor, environment, monolith, split) in [
         (FleetFlavor::Development, &none, dev, None),
         (FleetFlavor::Development, &shell, set, set),
         (FleetFlavor::Proof, &none, None, proof),
         (FleetFlavor::Proof, &shell, None, proof),
     ] {
-        let address = |env: &BTreeMap<String, String>| env.get(WISHES_SHOP_BASE_URL_ENV).cloned();
+        let address = |env: &BTreeMap<String, String>| env.get(key).cloned();
         let spec = game_backend_monolith(&inputs(), flavor, environment);
         assert_eq!(address(&spec.env).as_deref(), monolith, "{flavor:?} monolith");
         for svc in game_backend_fleet_with_environment(&inputs(), flavor, environment).services() {
-            let want = split.filter(|_| svc.name == "wishes-svc");
+            let want = split.filter(|_| svc.name == host);
             assert_eq!(address(&svc.env).as_deref(), want, "{flavor:?} {}", svc.name);
         }
     }

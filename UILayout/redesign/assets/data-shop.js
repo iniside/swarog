@@ -23,14 +23,14 @@ DATA.shop = (() => {
   ];
   const orders = [
 { id: "o-7d31", user: "NightOwl_77", source: "erp", state: "pending", total: 48900, currency: CUR, provider: "", ref: "", at: "2026-12-20 18:20", note: "reservation expires in 14 min", attention: [] },
-{ id: "o-7c08", user: "MiraVoss", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_9a1e", at: "2026-12-20 17:41", sums: ["lines 270.00 PLN", "extras 49.00 PLN", "1 × KVN-PAN-26: Gift wrap 9.00 PLN", "1 × KVN-PAN-26: Engraving 40.00 PLN, text: Ala"], attention: [] },
+{ id: "o-7c08", user: "MiraVoss", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_9a1e", at: "2026-12-20 17:41", sums: ["lines 270.00 PLN", "extras 49.00 PLN", "1 × KVN-PAN-26: Gift wrap 9.00 PLN", "1 × KVN-PAN-26: Engraving 40.00 PLN, text: Ala"], card: { id: "gc-2", number: "GC-3F8T-0017", amount: 5000, left: 0, lines: ["20.00 PLN is back on it"] }, attention: [] },
 { id: "o-7b52", user: "kestrel", source: "erp", state: "refunded", total: 12900, currency: CUR, provider: "fake", ref: "pay_fk_8d20", at: "2026-12-19 11:05", choice: "refund", chosenAt: "2026-12-20 10:10", attention: [] },
 { id: "o-7a90", user: "Volkhv", source: "own", state: "paid", total: 10000, currency: CUR, provider: "fake", ref: "pay_fk_77c3", at: "2026-12-20 09:12", choice: "wait", chosenAt: "2026-12-20 11:40", attention: [{ reason: "out_of_stock", since: "2026-12-20 09:12" }] },
 { id: "o-79e4", user: "MiraVoss", source: "erp", state: "paid", total: 62000, currency: CUR, provider: "fake", ref: "pay_fk_5b2e", at: "2026-12-19 22:48", attention: [{ reason: "paid_after_cancel", since: "2026-12-19 23:31" }] },
 { id: "o-79a0", user: "kestrel", source: "erp", state: "pending", total: 48900, currency: CUR, provider: "", ref: "", at: "2026-12-19 16:02", attention: [{ reason: "payment_mismatch", since: "2026-12-19 16:09" }] },
 { id: "o-78a7", user: "Volkhv", source: "erp", state: "paid", total: 31900, currency: CUR, provider: "fake", ref: "pay_fk_41dd", method: "BLIK", at: "2026-12-18 13:30", attention: [{ reason: "refund_failed", since: "2026-12-19 08:00" }] },
 { id: "o-7955", user: "NightOwl_77", source: "erp", state: "refunded", total: 8900, currency: CUR, provider: "fake", ref: "pay_fk_3f09", at: "2026-12-17 10:14", attention: [] },
-{ id: "o-78f2", user: "Volkhv", source: "erp", state: "chargeback", total: 62000, currency: CUR, provider: "fake", ref: "pay_fk_2c71", at: "2026-12-16 20:50", attention: [] },
+{ id: "o-78f2", user: "Volkhv", source: "erp", state: "chargeback", total: 62000, currency: CUR, provider: "fake", ref: "pay_fk_2c71", at: "2026-12-16 20:50", card: { id: "gc-3", number: "GC-9P4L-0022", amount: 10000, left: 10000, lines: ["100.00 PLN of it was not given back after the dispute"] }, attention: [] },
   ];
   // store.payment_mismatches: a verified payment that does not match its order (amount, currency or another payment).
   const mismatches = [
@@ -73,6 +73,17 @@ DATA.shop = (() => {
   const payoutLook = { tone: "err", text: "The last look for payouts at stripe failed on 2026-12-20 17:40 UTC: the key may not read payouts. At the provider, give the restricted key the rights to read payouts, the balance, charges and disputes, or enter a key that has them on Economy → Charging providers. It is tried again by itself every ten minutes. The last look that worked ended on 2026-12-19 17:30 UTC. Until a look works, payouts can be missing here, and \"Paid, but in no payout\" can miss orders." };
   // store.payout_missing: paid more than 14 days ago and in no payout.
   const missingPayouts = [{ order: "o-7610", provider: "fake", total: 62000, currency: CUR, paid: "2026-12-05 22:48", days: 15, why: "its payout failed" }];
+  // giftcards.cards with their movements [at, what, amount, order, why, made by] and operator_changes [at, operator, change, why].
+  const giftCards = [
+{ id: "gc-1", number: "GC-7K2M-0031", state: "not added yet", since: "2026-12-20 18:40", user: "", left: 5000, held: 0, value: 5000, origin: "issued by an operator", made: "2026-12-20 18:40", owned: "",
+  lines: [["2026-12-20 18:40", "made with", 5000, "", "For a parcel that came late", "ola"]], changes: [] },
+{ id: "gc-2", number: "GC-3F8T-0017", state: "active", since: "2026-12-14 10:05", user: "MiraVoss", left: 5500, held: 2000, value: 10000, origin: "issued by an operator", made: "2026-12-13 09:00", owned: "2026-12-14 10:05",
+  lines: [["2026-12-20 18:10", "taken by an order", -2000, "o-7d31", "", ""], ["2026-12-20 18:00", "refunded", 2000, "o-7c08", "", ""], ["2026-12-20 17:41", "taken by an order", -5000, "o-7c08", "", ""], ["2026-12-15 12:00", "correction", 500, "", "Paid in cash for an order", "ola"], ["2026-12-13 09:00", "made with", 10000, "", "A prize", "mira"]], changes: [] },
+{ id: "gc-3", number: "GC-9P4L-0022", state: "blocked", since: "2026-12-18 09:30", user: "Volkhv", left: 0, held: 0, value: 10000, origin: "issued by an operator", made: "2026-12-10 11:20", owned: "2026-12-10 12:00",
+  lines: [["2026-12-16 20:50", "taken by an order", -10000, "o-78f2", "", ""], ["2026-12-10 11:20", "made with", 10000, "", "A complaint", "ola"]], changes: [["2026-12-18 09:30", "ola", "blocked", "Its order is disputed"]] },
+{ id: "gc-4", number: "GC-1B6D-0009", state: "closed", since: "2026-12-01 08:00", user: "", left: 0, held: 0, value: 5000, origin: "issued by an operator", made: "2026-11-02 10:00", owned: "",
+  lines: [["2026-12-01 08:00", "removed, the card is closed", -5000, "", "", ""], ["2026-11-02 10:00", "made with", 5000, "", "A complaint", "ola"]], changes: [] },
+  ];
   // subscriptions.subscriptions with their periods, orders, mails and operator_changes. attention: [reason, since, detail].
   const subscriptions = [
 { id: "sub-41", user: "MiraVoss", product: "Blade oil 100 ml", wish: "2 pcs, every month", percent: 10, state: "active", since: "2026-10-22 09:14", started: "2026-10-22 09:12", next: "2026-12-22", nextNote: "not mailed yet",
@@ -128,5 +139,5 @@ fakeOrders: [
 ],
   };
   const money = (n, c) => (n / 100).toFixed(2) + " " + c;
-  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, payoutLook, missingPayouts, subscriptions, shipments, fulfilJobs, erp, money };
+  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, extras, payouts, payoutLook, missingPayouts, subscriptions, giftCards, shipments, fulfilJobs, erp, money };
 })();

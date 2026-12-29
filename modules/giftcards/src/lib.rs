@@ -3,14 +3,18 @@
 //!
 //! `Cards` tells a person what cards they have and what came and went on each (`reading`), and adds one by its code
 //! (`adding`, `code`), after `accounts` said that the caller is no guest. All of it says "switched off" until the setting is
-//! on. Cards are made by `making`, which no call reaches yet. `user.deleted` marks the account and closes its cards
-//! (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`.
+//! on. Cards are made by `making`: the operator gives one away (`issuing`) on the admin's pages (`admin`), where the setting
+//! is too. `user.deleted` marks the account and closes its cards (`purge`). The tables, and the rules each writer of them
+//! keeps, are described in `schema`.
 
 mod adding;
+mod admin;
+mod admin_schema;
 mod code;
 #[doc(hidden)]
 pub mod conformance;
 mod holding;
+mod issuing;
 #[doc(hidden)]
 pub mod making;
 mod purge;
@@ -143,6 +147,13 @@ impl Module for GiftcardsModule {
             },
         );
         let svc = self.service(ctx)?;
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::GiftcardsAdmin {
+            pool: svc.pool.clone(),
+            contacts: self.contacts.clone(),
+            bus: ctx.bus().clone(),
+            shop: shopaddress::from_env(issuing::SHOP_BASE_URL_ENV).map_err(anyhow::Error::msg)?,
+        });
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         for op in giftcardsapi::cards_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);

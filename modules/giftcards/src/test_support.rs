@@ -2,11 +2,15 @@ use std::sync::Arc;
 
 use accountsapi::{Contacts, UserContact};
 use async_trait::async_trait;
+use controlplane::{
+    EntityRef, FormSpec, InvokeCall, InvokeOutcome, PanelBody, PanelQuery, PrepareCall, Provider, Then,
+};
 use giftcardsapi::{AddedCard, Card, Cards};
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
 use testdb::test_pool;
 
+use crate::admin::{GiftcardsAdmin, FIELD_VALUE, MODULE};
 use crate::making::{make_card, Making, NewCard, Origin};
 use crate::Service;
 
@@ -168,4 +172,90 @@ pub(crate) async fn balance(pool: &PgPool, card: &str) -> i64 {
     .unwrap();
     assert_eq!(balance, sum, "the ledger of {card}");
     balance
+}
+
+pub(crate) fn admin_of(pool: &PgPool, answer: Result<UserContact, Error>, shop: Option<&str>) -> GiftcardsAdmin {
+    let transport = asyncevents::testing::transport(pool.clone());
+    GiftcardsAdmin {
+        pool: pool.clone(),
+        contacts: service_of(pool, answer).contacts,
+        bus: Arc::new(bus::Bus::with_transport(transport.handle())),
+        shop: shop.map(|shop| shop.parse().unwrap()),
+    }
+}
+
+pub(crate) fn admin(pool: &PgPool) -> GiftcardsAdmin {
+    admin_of(pool, Ok(contact(Some(false))), None)
+}
+
+pub(crate) fn zloty(amount: &str) -> (&'static str, String) {
+    let value = serde_json::json!({ "amount": amount, "currency": "PLN" });
+    (FIELD_VALUE, value.to_string())
+}
+
+/// The submit of a form that was opened at `revision`; `form` is the id of the form.
+pub(crate) fn submit(
+    action: &str,
+    item: Option<&str>,
+    revision: u64,
+    form: &str,
+    input: &[(&str, String)],
+) -> InvokeCall {
+    InvokeCall {
+        module: MODULE.into(),
+        action: action.into(),
+        entity: None,
+        input: input.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect(),
+        expected_revision: Some(revision),
+        reason: Some("a complaint".into()),
+        operator: "ola".into(),
+        item: item.map(Into::into),
+        items: Vec::new(),
+        request_id: Some(form.into()),
+    }
+}
+
+/// The form an operator opens.
+pub(crate) async fn open(admin: &GiftcardsAdmin, action: &str, item: Option<&str>) -> FormSpec {
+    let call = PrepareCall {
+        module: MODULE.into(),
+        action: action.into(),
+        entity: None,
+        item: item.map(Into::into),
+        items: Vec::new(),
+        operator: "ola".into(),
+    };
+    let Then::Form(form) = admin.prepare(call).await.unwrap() else {
+        panic!("{action} opens a form");
+    };
+    assert_eq!(controlplane::form_spec_errors(&form), [""; 0]);
+    form
+}
+
+/// A panel of the page of the card, or of the list without one.
+pub(crate) async fn panel(admin: &GiftcardsAdmin, id: &str, card: Option<&str>, search: Option<&str>) -> PanelBody {
+    let query = PanelQuery {
+        module: MODULE.into(),
+        contribution: id.into(),
+        entity: card.map(|id| EntityRef {
+            kind: "gift_card".into(),
+            id: id.into(),
+        }),
+        search: search.map(Into::into),
+        cursor: None,
+        before: None,
+        queue_state: None,
+        range: None,
+        params: Default::default(),
+        refs: Vec::new(),
+    };
+    admin.panel(query).await.unwrap()
+}
+
+/// The field a form was refused for, with why.
+pub(crate) fn wrong(outcome: InvokeOutcome) -> (String, String) {
+    match outcome {
+        InvokeOutcome::FieldErrors(errors) if errors.len() == 1 => errors.into_iter().next().unwrap(),
+        other => panic!("expected one field error, got {other:?}"),
+    }
 }

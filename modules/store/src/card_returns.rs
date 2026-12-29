@@ -125,6 +125,9 @@ const QUEUE_LEFT_BEHIND_SQL: &str = "\
 SELECT store.queue_card_return($1, NULL, NULL) \
  WHERE EXISTS (SELECT 1 FROM store.open_refund_problems($1) p WHERE p.kind = 'card_kept')";
 
+const REFUSED_SQL: &str = "\
+SELECT EXISTS (SELECT 1 FROM store.card_returns WHERE order_id = $1 AND part = $2 AND state = 'refused')";
+
 const CLAIM_SQL: &str = "\
 WITH due AS ( \
   SELECT order_card_id, part FROM store.card_returns WHERE next_attempt_at <= now() \
@@ -236,6 +239,8 @@ impl PaymentProvider for ByCard {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DisputedCard {
     Queued,
+    /// Ended at once: `giftcards` never took this part off the card, so it has nowhere to go back to.
+    Refused,
     /// All of it was queued before, by an operator or by refunds.
     Standing,
     /// No gift card paid a part of the order.
@@ -264,10 +269,6 @@ impl Service {
     }
 
     /// Gives the card's part of a disputed order back, once.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the operator's page has no button for it yet")
-    )]
     pub(crate) async fn return_card_of_dispute(
         &self,
         order_id: &str,
@@ -279,15 +280,27 @@ impl Service {
                 "the note must be 1..={MAX_SETTLE_NOTE_BYTES} bytes"
             )));
         }
-        let outcome: String = sqlx::query_scalar("SELECT store.return_card_of_dispute($1, $2, $3)")
+        let mut outcome: String = sqlx::query_scalar("SELECT store.return_card_of_dispute($1, $2, $3)")
             .bind(order_id)
             .bind(operator)
             .bind(note)
             .fetch_one(&self.pool)
             .await
             .map_err(internal)?;
+        if outcome == "queued" {
+            let refused: bool = sqlx::query_scalar(REFUSED_SQL)
+                .bind(order_id)
+                .bind(WHOLE)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(internal)?;
+            if refused {
+                outcome = "refused".to_owned();
+            }
+        }
         Ok(match outcome.as_str() {
             "queued" => DisputedCard::Queued,
+            "refused" => DisputedCard::Refused,
             "standing" => DisputedCard::Standing,
             "no_card" => DisputedCard::NoCard,
             "not_disputed" => DisputedCard::NotDisputed,

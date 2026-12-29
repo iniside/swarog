@@ -25,6 +25,9 @@ tracing-subscriber = { workspace = true }
 [dev-dependencies]
 accountsapi = { workspace = true }
 async-trait = { workspace = true }
+# The operator's pages over the edge, as admin-svc asks for them.
+controlplane = { workspace = true }
+controlplanerpc = { workspace = true }
 accountsevents = { workspace = true }
 asyncevents = { workspace = true }
 bus = { workspace = true }

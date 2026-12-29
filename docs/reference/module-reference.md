@@ -201,7 +201,7 @@ with refunds, and tells the person how they stand; the operator switches it on a
 ## Gift cards
 
 `giftcards` (`GiftcardsModule` `modules/giftcards/src/lib.rs`) keeps gift cards that customers will pay with in the shop: an account
-adds one by its code and reads what is on it; they start switched off. See [giftcards](giftcards.md).
+adds one by its code and reads what is on it, and operators issue, block and correct them; they start switched off. See [giftcards](giftcards.md).
 
 ## Reading order
 

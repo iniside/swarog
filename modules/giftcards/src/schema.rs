@@ -25,6 +25,8 @@
 //!   `held` ends as `released` or `spent` and never changes again. A refused hold is `released` from the start, with the
 //!   answer in `refusal`. `amount` is off the balance while the hold is not released.
 //! - `returns`: what was given back of a spent hold, together never more than its `amount`; written under its row.
+//! - `operator_changes`: that an operator blocked or unblocked a card, and why; a row is only added, under the card's row,
+//!   and the page that changes a card names the last one it saw (`admin_schema`).
 //! - `wrong_codes`: how many wrong codes an account tried in the hour that began with the first of them, written under
 //!   the account's lock. It goes with the account.
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`giftcards.lock_user`).
@@ -274,6 +276,16 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
         .sql(SCHEMA_DDL)
         .sql(FUNCTIONS_DDL)
         .sql(crate::holding::FUNCTIONS_DDL)
+        .sql(crate::admin_schema::TABLES_DDL)
+        .sql(crate::admin_schema::FUNCTIONS_DDL)
+        .index(
+            "giftcards.cards_created_at",
+            "CREATE INDEX cards_created_at ON giftcards.cards (created_at DESC, id DESC)",
+        )
+        .index(
+            "giftcards.operator_changes_card_id",
+            "CREATE INDEX operator_changes_card_id ON giftcards.operator_changes (card_id, id)",
+        )
         .index(
             "giftcards.cards_user_id",
             "CREATE INDEX cards_user_id ON giftcards.cards (user_id)",

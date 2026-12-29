@@ -6,8 +6,7 @@ it. `store` requires the module and it does not know `store`. The plan is
 [2026-12-29-1000-gift-cards-plan.md](../plans/2026-12-29-1000-gift-cards-plan.md).
 
 **What works now.** A signed-in customer adds a card by its code and reads what is on it and what came and went, once gift cards
-are switched on. They are off at the start and nothing switches them on yet but a row in the database; nothing but the tests makes a card yet
-(`modules/giftcards/src/making.rs`), and there is no admin page. A card can be put on an unpaid order and pays it whole or in part; a refund of the order, whole or in part, gives the card its part back
+are switched on. They are off at the start; an operator switches them on and gives cards away (**The admin**). Nothing sells a card yet. A card can be put on an unpaid order and pays it whole or in part; a refund of the order, whole or in part, gives the card its part back
 ([shop.md](shop.md), **A gift card on an order**).
 
 | Call, signed in | What it answers | Wire method |
@@ -31,6 +30,25 @@ cards out. No dev role but the full one holds the operations yet.
 - A guest is refused, and so is an account without an email address, which `accounts` does not tell apart from a guest without one. While it
   does not answer, or does not say who is a guest, no card is added (503) and nothing is counted.
 
+## The admin
+
+The page Gift cards of the Shop section (`modules/giftcards/src/admin.rs`, `admin_card.rs`, role operator or admin) has the switch, the
+list of the cards by state, found by number, card id or user id, and the form that issues one. Each card has a page with its ledger.
+
+- **The switch.** Switch the cards on only when every `store` process knows them: an older one parks refunds to cards and asks a provider
+  for the whole total. Of two operators with the form open the second is told that the setting changed.
+- **Issuing** (`issuing.rs`), at most 10 000 PLN, always with a reason. For an account the card is there at once, and a guest is refused.
+  For an email address the code goes in a mail, Polish or English, requested in the transaction that makes the card; the address is not kept
+  with the card. It needs `GIFTCARDS_SHOP_BASE_URL`, cards that are on and a process that takes the mails. Otherwise the code is
+  shown to the operator once: the portal keeps it for at most five minutes until it is shown. One form makes one card, and a repeat never
+  tells the code again; the way out is to block that card and issue another.
+- **Block and unblock**, with a reason. A blocked card is held by no new order and added by nobody. A hold that stands is
+  still spent or released, and returns still land.
+- **A correction** adds a line to the ledger, never below zero, with a reason the owner does not see. It is refused when anything moved on
+  the card since the form was opened.
+- A closed card cannot be changed. The reasons stay after an account is deleted, so the forms ask for no personal data in them.
+- The card's part of an order, and giving it back after a dispute, are on the Orders page of the store ([shop.md](shop.md)).
+
 ## Holds
 
 `Holds` (`api/giftcards/api/src/holds.rs`, wire-only, `modules/giftcards/src/holding.rs`) is what `store` calls. `hold` takes an amount off the
@@ -48,14 +66,15 @@ ledgers, closes them and forgets whose they were. Later nothing is made for the 
 
 ## The split
 
-The fleets of `tools/processctl` run `giftcards-svc` with HTTP on 8115 and its edge on 9032. gateway-svc and store-svc reach it at
+The fleets of `tools/processctl` run `giftcards-svc` with HTTP on 8115 and its edge on 9032. gateway-svc, store-svc and admin-svc reach it at
 `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`). For store-svc it is an optional peer: without it the process stays ready
 and sells. giftcards-svc dials accounts-svc at
-`ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`), an optional peer too: without it only adding a card is refused.
+`ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`), an optional peer too: without it only adding a card and issuing one to an account are refused. `GIFTCARDS_SHOP_BASE_URL` is the shop's public address for the link in the mails; a
+value that is no http or https address fails the start.
 
 ## Data
 
 Schema `giftcards` (`modules/giftcards/src/schema.rs`): `settings` (a JSON value per name; `cards` holds `enabled`), `cards` (made once
-per key, with the balance), `movements` (the ledger, only added to; its lines always add up to the balance), `wrong_codes` and
-`purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes that lock and
+per key, with the balance), `movements` (the ledger, only added to; its lines always add up to the balance), `operator_changes` (who blocked or unblocked a card, and why),
+`wrong_codes` and `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes that lock and
 checks the mark first. `giftcards.add_movement` changes a balance and its ledger together, and a balance below zero is an error.

@@ -97,6 +97,8 @@ Write-Host "      COMPANIES_INVITATION_MAILS_PER_HOUR and COMPANIES_APPROVAL_MAI
 Write-Host "  - SUBSCRIPTIONS_SHOP_BASE_URL=https://<your-shop>/   on the process hosting subscriptions (optional): the shop's public"
 Write-Host "      address, where the links of the mails about subscriptions lead. Unset, nobody can subscribe to a product and no"
 Write-Host "      delivery of a subscription is charged. SUBSCRIPTIONS_MAILS_PER_HOUR (optional, unset = 100) limits these mails."
+Write-Host "  - GIFTCARDS_SHOP_BASE_URL=https://<your-shop>/   on the process hosting giftcards (optional): the shop's public address,"
+Write-Host "      where the link of a mail with a gift card leads. Unset, the admin can issue cards but not send one by mail."
 Write-Host "  - PAYMENTS_SECRETS_KEK=<openssl rand -base64 32>   on the process hosting payments (optional): the key that"
 Write-Host "      seals the secrets of the providers for saved payment methods. Keep it; a changed KEK strands the stored secrets."
 Write-Host "      Unset, none can be set up there. The checkout of the shop does not use it."

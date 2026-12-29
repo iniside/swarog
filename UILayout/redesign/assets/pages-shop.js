@@ -86,16 +86,21 @@ render: () => {
   // ---------- store: orders ----------
   P.refundByRef = (provider, ref) => {
 const mm = S.mismatches.find(x => x.ref === ref);
+const paid = S.orders.find(o => ref && o.ref === ref);
 UI.modal(`${frag({ module: "store", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon warn">${icon("coins")}</div><div><h2>Refund payment ${esc(ref)}</h2><div class="muted" style="font-size:12px">Refunds by payment ref, with the payment provider ${esc(provider)}.</div></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
   { label: "Provider", value: provider, mono: true, disabled: true },
   { label: "Payment ref", value: ref, mono: true, required: true, help: "The payment to refund; it may belong to an order or sit in the mismatch list." },
-  { label: "Amount", value: mm ? m(mm.amount, mm.currency) : "full payment", disabled: true, help: "The store refunds the whole payment." },
+  { label: "Amount", value: mm ? m(mm.amount, mm.currency) : "full payment", disabled: true, help: "The store refunds the whole payment." + (paid && paid.card ? ` Back to the gift card: ${m(paid.card.amount, paid.currency)}.` : "") },
 ] })}${mm ? `<div class="banner info" style="margin-top:10px">${icon("info")} After the provider verifies the refund, the <span class="tag">payment_mismatch</span> reason on ${esc(mm.order)} is cleared and its mismatch row is removed. The refund stays in the refund history.</div>` : ""}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn danger" onclick="UI.closeModal();UI.toast('Refund requested')">Request refund</button></div>`);
   };
   const sub = text => `<div class="muted" style="font-size:11.5px">${text}</div>`;
   // Only a paid order's customer still waits; the choice stays on the order after it.
   const choiceLabel = o => o.choice === "refund" ? "customer asked for money back" : o.state === "paid" ? "customer waits" : "customer chose to wait";
+  // The operator alone gives the card's part back after a dispute, once; the bank decides only about the provider's part.
+  P.returnCard = id => { const o = S.orders.find(x => x.id === id); UI.modal(`${frag({ module: "store", point: "table.row", prim: "Form" }, `<div class="modal-head"><div class="modal-icon info">${icon("coins")}</div><div><h2>Give the gift card its part back</h2><div class="muted" style="font-size:12px">${m(o.card.left, o.currency)} goes back to the gift card of the customer, once. The bank decides only about the part paid at the payment provider, and this does not change it.</div></div></div><div class="modal-body">${UI.form({ actions: false, fields: [{ label: "Why", required: true, value: "", help: "Kept with the order and in the audit log. Write no personal details here." }] })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('The gift card gets its part back')">Give back</button></div>`); };
+  const cardPart = o => o.card ? sub(`${m(o.card.amount, o.currency)} from a gift card <a href="gift-cards.html?c=${o.card.id}">${esc(o.card.number)}</a>`) + o.card.lines.map(sub).join("") : "";
   const ordActions = o => {
+if (o.card && o.card.left) return `<span class="row" style="justify-content:flex-end;gap:4px"><button class="btn sm" onclick="PAGES.returnCard('${o.id}')">${icon("coins")} Give the gift card its part back…</button></span>`;
 const ref = o.ref || (S.mismatches.find(x => x.order === o.id) || {}).ref;
 if (!o.attention.length || !ref) return "";
 return `<span class="row" style="justify-content:flex-end;gap:4px"><button class="btn sm danger" onclick="PAGES.refundByRef('fake','${ref}')">${icon("coins")} Refund</button></span>`;
@@ -120,7 +125,7 @@ render: () => {
         cols: [{ label: "Order" }, { label: "User" }, { label: "State" }, { label: "Needs attention" }, { label: "Total", num: true }, { label: "Payment" }, { label: "Created" }, { label: "" }],
         rows: list.map(o => [mono(o.id), UI.userCell(o.user), badge(o.state, orderTone[o.state]),
           o.attention.map(a => badge(reasonLabel[a.reason], reasonTone[a.reason]) + sub("since " + a.since)).join("") + (o.choice ? badge(choiceLabel(o), "info") + sub("chosen " + o.chosenAt) : "") || dash,
-          `<span class="mono">${m(o.total, o.currency)}</span>` + (o.sums || []).map(t => sub(esc(t))).join(""), o.ref ? `<span class="tag">${o.provider}:${o.ref}</span>` + (o.method ? sub("paid by " + o.method) : "") : (S.mismatches.find(x => x.order === o.id) && !after ? none("unpaid; mismatch payment below") : none("no payment")),
+          `<span class="mono">${m(o.total, o.currency)}</span>` + (o.sums || []).map(t => sub(esc(t))).join(""), o.ref ? `<span class="tag">${o.provider}:${o.ref}</span>` + (o.method ? sub("paid by " + o.method) : "") + cardPart(o) : (S.mismatches.find(x => x.order === o.id) && !after ? none("unpaid; mismatch payment below") : none("no payment")),
           dim(o.at), ordActions(o)]),
         total: `${list.length} orders`, page: "1 / 1" }) : UI.stateBlock("empty", { title: "Nothing in this state", detail: "No order needs attention.", icon: "check", actions: "" })) + waitNote });
   const mp = panel({ c: pg("store", "DataTable"), flush: true, title: "Payment mismatches", meta: String(mism.length),
@@ -245,6 +250,55 @@ render: () => {
   const pretend = panel({ c: pg("store", "Form"), title: "Pretended payout",
     body: `<div style="padding:12px 14px"><div class="muted" style="font-size:12px;margin-bottom:8px">Puts the payments and refunds of the pretended checkout that are in no payout yet, the oldest first and at most 200 at once, into one payout per currency, together with the pretended charges. No money moves, and nothing is paid out twice. Shown only while the pretended provider is on.</div>${UI.form({ actions: false, fields: [{ label: "Add a line that fits no order", type: "select", typeName: "enum", value: "no", options: ["no", "yes"] }] })}<button class="btn primary" onclick="UI.toast('Made 1 pretended payout')">Make a pretended payout</button></div>` });
   return P.head("Payouts", "What the payment providers sent to the bank account, and the orders it was for.", "") + `<div class="stack">${t}${miss}${pretend}</div>`;
+},
+  };
+
+  // ---------- gift cards ----------
+  const giftTone = { active: "ok", "not added yet": "info", blocked: "err", closed: "" };
+  const giftOwner = c => c.user ? UI.userCell(c.user) : none("nobody");
+  const giftLeft = c => `<span class="mono">${m(c.left, S.currency)}</span>` + (c.held ? sub(`and ${m(c.held, S.currency)} held by orders`) : "");
+  const WHY = { label: "Why, for the other operators. No personal data belongs here: no name, address or phone number", required: true, value: "", help: "At most 500 characters." };
+  const giftForm = (title, ic, note, fields, submit) => UI.modal(`${frag({ module: "giftcards", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon info">${icon(ic)}</div><div><h2>${title}</h2><div class="muted" style="font-size:12px">${note}</div></div></div><div class="modal-body">${UI.form({ actions: false, fields })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('${submit}: done')">${submit}</button></div>`);
+  const GIFT_SWITCH = "Switch gift cards on only when every store process runs this version: an older one stops at refunds to cards and asks the payment provider for the whole total. Switched off, customers see no cards, add none and pay with none; what was paid with a card stays paid, and money still goes back to cards.";
+  const GIFT_FORMS = {
+settings: () => giftForm("Change settings", "edit", GIFT_SWITCH, [{ label: "Gift cards are on", type: "select", typeName: "bool", value: "yes", options: ["yes", "no"] }], "Save settings"),
+issue: () => giftForm("Issue a gift card", "plus", "An account has the card at once, without a code. To an email address the code goes by mail, and only there. Otherwise the code is shown to you once, right after this form, and nobody can see it again.", [
+  { label: "Who gets it", type: "select", typeName: "enum", value: "an account", options: ["an account", "an email address", "nobody yet, show me the code"] }, { label: "User id", value: "", mono: true, help: "Only for an account. It must be one that can sign in, not a guest." },
+  { label: "Email", value: "", help: "Only for an email address. It is not kept with the card." }, { label: "Language of the mail", type: "select", typeName: "enum", value: "Polish", options: ["Polish", "English"] }, { label: "Value (PLN)", required: true, value: "", help: "What is on the card at the start." }, WHY], "Issue the card"),
+block: () => giftForm("Block the card", "ban", "No order can take money from the card, and nobody can add it by its code. An order that holds money of it can still be paid, and refunds still go back to it.", [WHY], "Block"),
+unblock: () => giftForm("Unblock the card", "check", "The card can be used again as before.", [WHY], "Unblock"),
+correct: () => giftForm("Correct what is on the card", "edit", "The owner sees the correction in the history, without the reason. It cannot be changed: a wrong one is put right by another one.", [{ label: "What to do", type: "select", typeName: "enum", value: "add to the card", options: ["add to the card", "take off the card"] }, { label: "Amount (PLN)", required: true, value: "" }, WHY], "Correct"),
+  };
+  P.giftForm = what => GIFT_FORMS[what]();
+  const giftDetail = c => {
+const at = prim => ({ module: "giftcards", point: "entity.gift_card.tab", prim });
+const cols = (...labels) => labels.map(label => ({ label }));
+const moves = c.state === "closed" ? [] : [[c.state === "blocked" ? "unblock" : "block", c.state === "blocked" ? "Unblock…" : "Block…"], ["correct", "Correct…"]];
+const buttons = `<span class="row" style="justify-content:flex-end;gap:4px">${moves.map(([w, l]) => `<button class="btn sm ${w === "block" ? "danger" : ""}" onclick="PAGES.giftForm('${w}')">${l}</button>`).join("")}</span>`;
+const list = (title, heads, rows, empty) => panel({ c: at("DataTable"), flush: true, title, body: rows.length ? table({ pager: false, cols: cols(...heads), rows }) : UI.stateBlock("empty", { title: empty, detail: "", actions: "" }) });
+const state = list("State", ["State", "Since (UTC)", "On the card", "Held by orders", ""], [[badge(c.state, giftTone[c.state]), dim(c.since), m(c.left, S.currency), m(c.held, S.currency), buttons]]);
+const facts = panel({ c: at("PropertyList"), title: "About the card", body: `<div style="padding:12px 14px">${props([["Number", mono(c.number)], ["Belongs to", giftOwner(c)], ["Made with", m(c.value, S.currency)], ["Comes from", c.origin], ["Made (UTC)", dim(c.made)], ["Added to the account (UTC)", c.owned ? dim(c.owned) : dash]])}</div>` });
+const ledger = list("What came and went", ["When (UTC)", "What", "Amount", "Order", "Why", "Made by"], c.lines.map(l => [dim(l[0]), l[1], m(l[2], S.currency), l[3] ? `<a href="store-orders.html">${mono(l[3])}</a>` : dash, l[4] ? esc(l[4]) : dash, l[5] || dash]), "Nothing yet");
+const changes = list("Blocked and unblocked", ["When (UTC)", "Operator", "Change", "Why"], c.changes.map(x => [dim(x[0]), x[1], badge(x[2], ""), esc(x[3])]), "The card was never blocked");
+return P.head("Gift card " + esc(c.number), `${c.origin} · made ${c.made} UTC`, badge(c.state, giftTone[c.state])) + `<div class="stack">${state}${facts}${ledger}${changes}</div>`;
+  };
+  P.giftCards = {
+meta: { nav: "gift-cards", crumbs: [shop, ["Gift cards"]] },
+render: () => {
+  const one = S.giftCards.find(c => c.id === qs().get("c"));
+  if (one) return giftDetail(one);
+  const tab = P.giftTab || "active";
+  const within = (c, k) => k === "all" || c.state === k;
+  const counts = [["active", "Active"], ["not added yet", "Not added yet"], ["blocked", "Blocked"], ["closed", "Closed"], ["all", "All"]].map(([k, l]) => `<div class="q-count ${tab === k ? "on" : ""}" onclick="PAGES.giftTab='${k}';REG.render()"><div class="n">${S.giftCards.filter(c => within(c, k)).length}</div><div class="l">${l}</div></div>`).join("");
+  const list = S.giftCards.filter(c => within(c, tab));
+  const settings = panel({ c: pg("giftcards", "PropertyList"), title: "Settings", tools: `<button class="btn sm" onclick="PAGES.giftForm('settings')">${icon("edit")} Change settings…</button>`,
+    body: `<div style="padding:12px 14px">${props([["Gift cards", badge("on", "ok")], ["Changed (UTC)", dim("2026-12-20 09:00") + " ola"]])}<div class="muted" style="font-size:12px;margin-top:8px">${GIFT_SWITCH}</div></div>` });
+  const code = qs().get("issued") ? `<div class="banner ok">${icon("check")} Code of the card GC-7K2M-0031: <span class="mono">K7QF-X2MN-94RT-HB3W-PD6C-VY8J</span>. Shown only now. Whoever has it can add the card to their account.</div>` : "";
+  const t = panel({ c: pg("giftcards", "WorkQueue"), flush: true, title: "Cards", tools: `<button class="btn primary" onclick="PAGES.giftForm('issue')">${icon("plus")} Issue a card…</button>`,
+    body: `<div class="q-counts">${counts}</div>` + table({ searchPlaceholder: "Number of a card, or id of a card or user",
+      cols: [{ label: "Number" }, { label: "State" }, { label: "On the card" }, { label: "Made with" }, { label: "Belongs to" }, { label: "Comes from" }, { label: "Made (UTC)" }],
+      rows: list.map(c => [`<a href="gift-cards.html?c=${c.id}">${mono(c.number)}</a>`, badge(c.state, giftTone[c.state]), giftLeft(c), m(c.value, S.currency), giftOwner(c), c.origin, dim(c.made)]), total: `${list.length} cards`, page: "1 / 1" }) });
+  return P.head("Gift cards", "Cards customers pay with: what is on them, whose they are, and giving one away.", "") + code + `<div class="stack">${settings}${t}</div>`;
 },
   };
 

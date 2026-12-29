@@ -15,6 +15,8 @@ lifecycle = { workspace = true }
 edge = { workspace = true }
 bus = { workspace = true }
 opsapi = { workspace = true }
+# The admin's Gift cards pages.
+controlplane = { workspace = true }
 giftcardsapi = { workspace = true }
 # The edge register_server face of the giftcards contract (its own glue).
 giftcardsrpc = { workspace = true }
@@ -22,15 +24,23 @@ giftcardsrpc = { workspace = true }
 accountsapi = { workspace = true }
 # The purge tombstone and the closing of cards on `user.deleted`.
 accountsevents = { workspace = true }
+# The command that mails the code of a card, its address, the shop's public address and how an amount is written.
+mailevents = { workspace = true }
+emailaddress = { workspace = true }
+shopaddress = { workspace = true }
+mailtext = { workspace = true }
+url = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 rand = { workspace = true }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time", "macros"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The log the mails are requested in.
+asyncevents = { workspace = true }
 testdb = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

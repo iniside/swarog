@@ -34,6 +34,8 @@ mod extras;
 mod families;
 #[path = "admin_methods.rs"]
 mod methods;
+#[path = "admin_order_cards.rs"]
+mod order_cards;
 #[path = "admin_orders.rs"]
 mod orders;
 #[path = "admin_payout_looks.rs"]
@@ -55,6 +57,7 @@ use extras::{extra_actions, extras_contribution, extras_nav, extras_page, EDIT_E
 use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
 use methods::{method_actions, method_label, CHANGE_METHOD_CHOICE, METHOD_CHOICES};
+use order_cards::{card_action, RETURN_CARD};
 use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
 use payouts::{
     payout_actions, payout_contributions, payout_kind, payouts_nav, payouts_page, CHECK_PAYOUTS, MISSING, NAV_PAYOUTS,
@@ -600,6 +603,7 @@ pub(crate) fn manifest() -> Manifest {
         .chain(method_actions())
         .chain(price_list_actions())
         .chain(refund_actions())
+        .chain([card_action()])
         .chain(payout_actions())
         .collect(),
         search: Vec::new(),
@@ -870,6 +874,7 @@ impl Provider for StoreAdmin {
             REFUND_AMOUNT => self.refund_amount(&req).await,
             LOOK_UP_REFUND => self.look_up_refund(req.item.as_deref()).await,
             SETTLE_PROBLEMS => self.settle_problems(&req).await,
+            RETURN_CARD => self.return_card(&req).await,
             NEW_DELIVERY => self.new_delivery(&req).await,
             EDIT_DELIVERY => self.edit_delivery(&req).await,
             NEW_EXTRA => self.new_extra(&req).await,
@@ -907,6 +912,10 @@ impl Provider for StoreAdmin {
                 .settle_problems_form(order_item(req.item.as_deref())?)
                 .await
                 .map(Then::Form),
+            RETURN_CARD => {
+                let order_id = order_item(req.item.as_deref())?;
+                self.return_card_form(order_id).await.map(Then::Form)
+            }
             REFUND => {
                 let order_id = order_item(req.item.as_deref())?;
                 let target = self.refund_target(order_id).await?;

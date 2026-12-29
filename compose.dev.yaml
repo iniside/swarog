@@ -54,6 +54,7 @@ services:
       - COMPANIES_APPROVAL_MAILS_PER_HOUR
       - SUBSCRIPTIONS_SHOP_BASE_URL=http://localhost:${SWAROG_HTTP_PORT:-8080}/kovan/
       - SUBSCRIPTIONS_MAILS_PER_HOUR
+      - GIFTCARDS_SHOP_BASE_URL=http://localhost:${SWAROG_HTTP_PORT:-8080}/kovan/
     depends_on:
       admin-seed:
         condition: service_completed_successfully
