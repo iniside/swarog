@@ -26,6 +26,10 @@ impl CarrierProvider for Named {
         "Test carrier"
     }
 
+    fn takes_earlier_orders(&self) -> bool {
+        true
+    }
+
     async fn track(&self, _parcel_id: &str, _tracking: &str) -> anyhow::Result<Answer> {
         anyhow::bail!("nothing here asks the carrier")
     }
@@ -72,7 +76,7 @@ pub(crate) async fn lease(pool: &PgPool, order_id: &str) -> ClaimedParcel {
 }
 
 /// An event `seconds` from now.
-fn event(key: &str, seconds: i64, state: impl Into<Option<ParcelState>>) -> ParcelEvent {
+pub(crate) fn event(key: &str, seconds: i64, state: impl Into<Option<ParcelState>>) -> ParcelEvent {
     let away = Duration::from_secs(seconds.unsigned_abs());
     let now = SystemTime::now();
     ParcelEvent {
@@ -84,7 +88,7 @@ fn event(key: &str, seconds: i64, state: impl Into<Option<ParcelState>>) -> Parc
     }
 }
 
-fn answer(events: Vec<ParcelEvent>) -> Answer {
+pub(crate) fn answer(events: Vec<ParcelEvent>) -> Answer {
     Answer {
         parcel: Some(Tracked {
             events,
@@ -127,7 +131,7 @@ pub(crate) async fn asked(pool: &PgPool, parcel: &ClaimedParcel) -> bool {
 }
 
 /// The numbers of an order's parcels, the oldest first, each with whether it is the current one.
-async fn parcels(pool: &PgPool, order_id: &str) -> Vec<(String, bool)> {
+pub(crate) async fn parcels(pool: &PgPool, order_id: &str) -> Vec<(String, bool)> {
     sqlx::query_as("SELECT tracking, replaced_at IS NULL FROM shipping.parcels WHERE order_id = $1 ORDER BY created_at")
         .bind(order_id)
         .fetch_all(pool)

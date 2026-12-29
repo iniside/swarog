@@ -1,7 +1,6 @@
 //! What a carrier says about a parcel. A provider is asked only through `Carrier`, which bounds how long an answer may
 //! take and how many calls run at once, and refuses an answer that cannot be kept. The words here are the shop's own;
 //! a provider translates its carrier's.
-#![cfg_attr(not(test), expect(dead_code))]
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -114,8 +113,12 @@ pub(crate) struct Answer {
 /// A source of what happens to parcels. A call is dropped when it takes too long.
 #[async_trait]
 pub(crate) trait CarrierProvider: Send + Sync {
-    /// The carrier's name as the customer reads it, 1 to 64 bytes.
+    /// The carrier's name as the customer reads it, 1 to 64 bytes. Parcels keep it, and only a carrier of the same name
+    /// is asked about them.
     fn name(&self) -> &str;
+
+    /// Whether orders shipped before the carrier was set get a parcel too.
+    fn takes_earlier_orders(&self) -> bool;
 
     /// What the carrier knows about `tracking`, the number of the parcel `parcel_id` of `shipping.parcels`.
     async fn track(&self, parcel_id: &str, tracking: &str) -> anyhow::Result<Answer>;
@@ -152,6 +155,7 @@ impl Carrier {
     }
 
     /// The pretended carrier while it is the one set, for the clicks of an operator.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn fake(&self) -> Option<&FakeCarrier> {
         self.fake.as_deref()
     }
@@ -171,6 +175,12 @@ impl Carrier {
     /// `None` when no provider is set: then no parcel is made.
     pub(crate) fn name(&self) -> Option<&str> {
         self.provider.as_deref().map(CarrierProvider::name)
+    }
+
+    pub(crate) fn takes_earlier_orders(&self) -> bool {
+        self.provider
+            .as_deref()
+            .is_some_and(CarrierProvider::takes_earlier_orders)
     }
 
     /// Asks about one parcel; a call over the cap waits for its turn within the time limit. The `Err` is what the

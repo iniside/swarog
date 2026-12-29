@@ -119,6 +119,15 @@ impl Service {
             .execute(&mut *conn)
             .await
             .map_err(bus::Error::transport)?;
+            // The events and the way of the pretended carrier go with the parcel.
+            sqlx::query(
+                "DELETE FROM shipping.parcels p USING shipping.shipments s \
+                  WHERE p.order_id = s.order_id AND s.user_id = $1",
+            )
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(bus::Error::transport)?;
             sqlx::query("DELETE FROM shipping.saved_addresses WHERE user_id = $1")
                 .bind(user_id)
                 .execute(&mut *conn)

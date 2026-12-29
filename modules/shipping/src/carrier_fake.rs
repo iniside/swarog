@@ -1,7 +1,6 @@
 //! A pretended carrier for trying the shop out: it takes any number and walks its parcel from the sender to the door or
 //! the locker, or back. The way is kept in `shipping.fake_carrier_parcels`, so every process tells the same one. Steps that
 //! came due by time are made when somebody asks, each at the moment it was due.
-#![cfg_attr(not(test), expect(dead_code))]
 
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -139,6 +138,7 @@ impl Step {
 }
 
 /// What an operator does to a parcel.
+#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Click {
     /// Its next step.
@@ -290,6 +290,7 @@ impl FakeCarrier {
     }
 
     /// Does what an operator clicked to a parcel of `shipping.parcels` and makes it due for a question at once.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn click(&self, parcel_id: &str, click: Click) -> Result<Clicked, Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let due = sqlx::query(DUE_SQL)
@@ -315,6 +316,11 @@ impl FakeCarrier {
 impl CarrierProvider for FakeCarrier {
     fn name(&self) -> &str {
         "Test Express"
+    }
+
+    /// It would mark orders as delivered that were really sent.
+    fn takes_earlier_orders(&self) -> bool {
+        false
     }
 
     async fn track(&self, parcel_id: &str, _tracking: &str) -> anyhow::Result<Answer> {

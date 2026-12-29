@@ -26,6 +26,10 @@ impl CarrierProvider for Scripted {
         "scripted"
     }
 
+    fn takes_earlier_orders(&self) -> bool {
+        true
+    }
+
     async fn track(&self, _parcel_id: &str, tracking: &str) -> anyhow::Result<Answer> {
         self.asked.lock().unwrap().push(tracking.to_owned());
         let next = self.answers.lock().unwrap().pop();

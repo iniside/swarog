@@ -931,7 +931,16 @@ up itself and keeps the locker's own address, with the code first in the second 
 
 `SHIPPING_CARRIER_PROVIDER` names the carrier `shipping` asks about a shipped order's tracking number (`modules/shipping/src/carrier.rs`). While it is
 set, an order gets a parcel (`shipping.parcels`) when it is shipped with a number or its number is corrected; white space alone is no number. Unset, no
-order gets one. No process asks the carrier yet: the worker comes with the next step of the plan (`docs/plans/2026-12-29-0040-parcel-tracking-plan.md`).
+order gets one.
+
+- **Asking** (`parcel_worker.rs`). A worker of every `shipping` process with a carrier asks about the parcels that are due, each under a lease of a minute, and
+  the carrier says how long to wait for the next question. No answer changes nothing: the last state stays, the error is kept, and the parcel is asked about again
+  after a pause that grows to 5 minutes. An answer is stored only while the order is shipped with that number, not wholly refunded and its account exists.
+- **The end.** Nobody asks after delivered or returned, after an event that shows somebody else's parcel, and after 30 days from the making of the parcel
+  (`gave_up_at`). A corrected number starts a new parcel.
+- **Orders shipped before the setting.** A real carrier takes those shipped with a number in the 30 days before the start of the process; the pretended one takes none.
+  A parcel is asked about only by the carrier it was made for (`shipping.parcels.carrier`), so one made under another setting waits until that is back.
+- **A parcel delivered by the carrier** is only stored so far; the order becomes delivered by the ERP or an operator.
 
 `fake` is a pretended carrier, "Test Express" (`modules/shipping/src/carrier_fake.rs`), and logs a warning at start. **It marks real orders as delivered**, so it is
 for trying the shop out only. It takes any number and keeps the way of each parcel in `shipping.fake_carrier_parcels`:
@@ -1456,7 +1465,7 @@ and the mark stays as it was. The checks that wait are the rows of `opinions.ref
 
 - `shipping` stores the address. `user.deleted` plants a tombstone and the shared `user-purge` sweep deletes the
   user's addresses, those of the orders with their emails, languages and parcel lockers and those of the address book, and the user's
-  mail jobs, and the note and the operator's texts of the user's returns; shipment status rows stay, and so do a
+  mail jobs, the parcels of the user's orders with their events, and the note and the operator's texts of the user's returns; shipment status rows stay, and so do a
   return's lines, states and amounts (`modules/shipping/src/lib.rs:1-5`).
 - `opinions` stores the reviews with their signatures. `user.deleted` plants a tombstone, from which on the user's
   reviews are neither read by them nor written, and the shared `user-purge` sweep deletes the reviews with their texts,

@@ -17,7 +17,6 @@ UPDATE shipping.parcels \
  WHERE id = $1 AND generation = $2 AND next_ask_at IS NOT NULL";
 
 /// A parcel leased for one question. The lease is over when `generation` in the table is no longer this one.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClaimedParcel {
     pub(crate) id: String,
@@ -28,7 +27,6 @@ pub(crate) struct ClaimedParcel {
 }
 
 /// What became of an answer.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stored {
     Kept {
@@ -70,7 +68,6 @@ pub(crate) async fn make_parcel(
 }
 
 /// Stores an answer of `Carrier::track`. The account and the shipment stay locked until the caller's transaction ends.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) async fn store_answer(
     conn: &mut PgConnection,
     parcel: &ClaimedParcel,
@@ -116,7 +113,6 @@ pub(crate) async fn store_answer(
 }
 
 /// Records that a question had no answer: what the carrier told before stays, and it is asked again after a pause.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) async fn store_no_answer(conn: &mut PgConnection, parcel: &ClaimedParcel, error: &str) -> Result<(), Error> {
     sqlx::query(NO_ANSWER_SQL)
         .bind(&parcel.id)
