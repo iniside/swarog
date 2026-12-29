@@ -20,6 +20,29 @@ pub const AUTO_REFUND_AFTER_ENV: &str = "STORE_AUTO_REFUND_AFTER";
 
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(60);
 
+/// Whose refunds a pass works on. The charges of `payments` have passes of their own, so one that does not answer delays no
+/// refund at another provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lane {
+    Providers,
+    Charges,
+}
+
+/// Whether a row of `provider` is in the lane whose [`Lane::is_charges`] is `$2`.
+macro_rules! in_lane {
+    ($provider:literal) => {
+        concat!("(", $provider, " = 'payments') = $2")
+    };
+}
+
+pub(crate) use in_lane;
+
+impl Lane {
+    pub(crate) fn is_charges(self) -> bool {
+        self == Lane::Charges
+    }
+}
+
 pub(crate) const MAX_JOB_ATTEMPTS: i32 = 8;
 
 const BACKOFF_MAX_SECS: f64 = 300.0;
@@ -75,15 +98,17 @@ pub enum JobOutcome {
     Park(String),
 }
 
-const CLAIM_JOB_SQL: &str = "\
-WITH due AS ( \
-  SELECT id FROM store.payment_jobs WHERE state = 'pending' AND next_attempt_at <= now() \
-   ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
-) \
-UPDATE store.payment_jobs j SET attempts = j.attempts + 1, generation = j.generation + 1, \
-       next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
-  FROM due WHERE j.id = due.id \
-RETURNING j.id, j.kind, j.order_id, j.provider, j.ref, j.amount, j.currency, j.attempts, j.generation";
+const CLAIM_JOB_SQL: &str = concat!(
+    "WITH due AS ( \
+       SELECT id FROM store.payment_jobs WHERE state = 'pending' AND next_attempt_at <= now() AND ",
+    in_lane!("provider"),
+    " ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
+     ) \
+     UPDATE store.payment_jobs j SET attempts = j.attempts + 1, generation = j.generation + 1, \
+            next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
+       FROM due WHERE j.id = due.id \
+     RETURNING j.id, j.kind, j.order_id, j.provider, j.ref, j.amount, j.currency, j.attempts, j.generation"
+);
 
 const FINISH_JOB_SQL: &str = "\
 UPDATE store.payment_jobs SET state = $3, last_error = $4, \
@@ -111,6 +136,10 @@ BEGIN
 		UNION ALL
 		SELECT m.order_id, 1 FROM store.payment_mismatches m
 		 WHERE m.provider = p_provider AND m.payment_ref = p_ref
+		UNION ALL
+		-- Of a refunded order, whose refund failed after it was made.
+		SELECT f.order_id, 2 FROM store.failed_returns f
+		 WHERE f.provider = p_provider AND f.payment_ref = p_ref
 	) p ORDER BY p.pick LIMIT 1;
 
 	-- What is checked is read after the lock, in statements of their own: a snapshot older than it misses the
@@ -122,8 +151,13 @@ BEGIN
 		RETURN 'unknown';
 	END IF;
 	IF NOT v_own OR v_state NOT IN ('paid', 'fulfilled') THEN
-		SELECT m.amount, m.currency INTO v_amount, v_currency FROM store.payment_mismatches m
-		 WHERE m.provider = p_provider AND m.payment_ref = p_ref AND m.order_id = v_order;
+		SELECT k.amount, k.currency INTO v_amount, v_currency FROM (
+			SELECT m.order_id, m.amount, m.currency FROM store.payment_mismatches m
+			 WHERE m.provider = p_provider AND m.payment_ref = p_ref
+			UNION ALL
+			SELECT f.order_id, f.amount, f.currency FROM store.failed_returns f
+			 WHERE f.provider = p_provider AND f.payment_ref = p_ref
+		) k WHERE k.order_id = v_order LIMIT 1;
 		IF NOT FOUND THEN
 			RETURN 'unknown';
 		END IF;
@@ -211,7 +245,9 @@ WITH known AS ( \
 SELECT EXISTS (SELECT 1 FROM known)";
 
 const CLEAR_MISMATCH_SQL: &str = "\
-WITH cleared AS ( \
+WITH given_again AS ( \
+  DELETE FROM store.failed_returns WHERE provider = $1 AND payment_ref = $2 \
+), cleared AS ( \
   DELETE FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2 \
   RETURNING order_id, amount, currency, created_at \
 ), kept AS ( \
@@ -325,11 +361,11 @@ impl Service {
         request_auto_refunds_on(&mut conn, after).await.map_err(internal)
     }
 
-    /// Runs due payment jobs, one claimed row at a time, until none is due or `max` ran.
-    pub async fn drain_payment_jobs(&self, max: usize) -> Result<usize, Error> {
+    /// Runs due payment jobs of the lane, one claimed row at a time, until none is due or `max` ran.
+    pub(crate) async fn drain_payment_jobs_of(&self, lane: Lane, max: usize) -> Result<usize, Error> {
         let mut ran = 0;
         while ran < max {
-            let Some(job) = self.claim_job().await? else {
+            let Some(job) = self.claim_job_of(lane).await? else {
                 break;
             };
             let outcome = self.attempt_job(&job).await;
@@ -339,9 +375,10 @@ impl Service {
         Ok(ran)
     }
 
-    pub(crate) async fn claim_job(&self) -> Result<Option<ClaimedJob>, Error> {
+    pub(crate) async fn claim_job_of(&self, lane: Lane) -> Result<Option<ClaimedJob>, Error> {
         let row: Option<JobRow> = sqlx::query_as(CLAIM_JOB_SQL)
             .bind(JOB_LEASE.as_secs_f64())
+            .bind(lane.is_charges())
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;

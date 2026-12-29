@@ -3,8 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use opsapi::Identity;
-use paymentsapi::RefundAnswer;
-use paymentsevents::ChargeChange;
+use paymentsapi::{Dispute, DisputeState, Refund, RefundAnswer, RefundState};
 use storeapi::RecurringGiveUp::{Closing, GivenUp as Gone, Paid as WasPaid};
 use storeapi::{CheckoutSession, Order, OrderState, RecurringGiveUp};
 
@@ -14,15 +13,23 @@ use crate::order_tests::{available, order, paid_events, payment, reasons};
 use crate::orders::cancel_expired_on;
 use crate::payment_tests::{fake, session_id};
 use crate::recurring::tests::{opened, wanted};
+use crate::refunds::Lane;
 use crate::vat::tests::Kit;
 use crate::{FakeAction, FakeProvider};
 
 const NOT_DECLINED: RecurringCharge = RecurringCharge::GivenUp { declined: None };
 
+type Returned = (Vec<Refund>, Vec<Dispute>);
+
 /// A `payments` that a test makes answer.
 #[derive(Default)]
 pub(crate) struct Bank {
     held: Mutex<BTreeMap<String, (NewCharge, Charge)>>,
+    returns: Mutex<BTreeMap<String, Returned>>,
+    /// The provider account of its charges was replaced: nothing is given back.
+    pub(crate) replaced: AtomicBool,
+    /// It does not know yet how to tell what went back.
+    pub(crate) older: AtomicBool,
     refuses: Mutex<Option<Result<ChargeAnswer, Error>>>,
     /// No call gets an answer, and none is taken.
     away: AtomicBool,
@@ -43,11 +50,77 @@ impl Bank {
         (!away).then_some(()).ok_or_else(|| Error::unavailable("away"))
     }
 
-    fn put(&self, order_id: &str, change: impl FnOnce(&mut Charge)) {
+    pub(crate) fn refunds(&self, order_id: &str) -> Vec<Refund> {
+        self.returns
+            .lock()
+            .unwrap()
+            .get(order_id)
+            .map_or(vec![], |r| r.0.clone())
+    }
+
+    /// Refunds of the order in one state go to another one.
+    pub(crate) fn turn(&self, order_id: &str, from: RefundState, to: RefundState) {
+        let mut returns = self.returns.lock().unwrap();
+        for refund in &mut returns.get_mut(order_id).unwrap().0 {
+            if refund.state == from {
+                refund.state = to;
+                refund.refund_ref = Some(format!("re-{}", refund.id));
+            }
+        }
+    }
+
+    /// A refund without a key is one made at the provider.
+    pub(crate) fn give_back(&self, order_id: &str, key: Option<String>, amount: i64, state: RefundState) -> Refund {
+        let mut returns = self.returns.lock().unwrap();
+        let refunds = &mut returns.entry(order_id.to_owned()).or_default().0;
+        let refund = Refund {
+            id: format!("{order_id}-{}", refunds.len()),
+            key,
+            state,
+            amount,
+            currency: self.held.lock().unwrap()[order_id].1.currency.clone(),
+            refund_ref: None,
+        };
+        refunds.push(refund.clone());
+        refund
+    }
+
+    pub(crate) fn dispute(&self, order_id: &str, state: DisputeState) {
+        let amount = self.held.lock().unwrap()[order_id].1.amount;
+        self.returns.lock().unwrap().entry(order_id.to_owned()).or_default().1 = vec![Dispute {
+            dispute_ref: format!("dp-{order_id}"),
+            state,
+            amount,
+            currency: self.held.lock().unwrap()[order_id].1.currency.clone(),
+        }];
+    }
+
+    /// Refunds made and disputes not won.
+    fn gone(&self, key: &str) -> i64 {
+        let (refunds, disputes) = self.returns.lock().unwrap().get(key).cloned().unwrap_or_default();
+        let made = refunds.iter().filter(|r| r.state == RefundState::Made);
+        let taken = disputes.iter().filter(|d| d.state != DisputeState::Won);
+        made.map(|r| r.amount).chain(taken.map(|d| d.amount)).sum()
+    }
+
+    fn told_of(&self, key: &str, charge: Charge) -> Charge {
+        if self.older.load(Ordering::SeqCst) {
+            return charge;
+        }
+        let (refunds, disputes) = self.returns.lock().unwrap().get(key).cloned().unwrap_or_default();
+        Charge {
+            returned: Some(self.gone(key)),
+            refunds: Some(refunds),
+            disputes: Some(disputes),
+            ..charge
+        }
+    }
+
+    pub(crate) fn put(&self, order_id: &str, change: impl FnOnce(&mut Charge)) {
         change(&mut self.held.lock().unwrap().get_mut(order_id).unwrap().1);
     }
 
-    fn ends(&self, order_id: &str, state: ChargeState) {
+    pub(crate) fn ends(&self, order_id: &str, state: ChargeState) {
         self.put(order_id, |c| {
             c.state = state;
             c.decline_reason = (state == ChargeState::Declined).then_some(DeclineReason::NoFunds);
@@ -97,7 +170,8 @@ impl Charges for Bank {
     async fn charge_by_key(&self, caller: String, key: String) -> Result<Option<Charge>, Error> {
         self.here().await?;
         assert_eq!(caller, "store");
-        Ok(self.held.lock().unwrap().get(&key).map(|(_, c)| c.clone()))
+        let held = self.held.lock().unwrap().get(&key).map(|(_, c)| c.clone());
+        Ok(held.map(|c| self.told_of(&key, c)))
     }
 
     async fn cancel_charge(&self, caller: String, key: String) -> Result<CancelAnswer, Error> {
@@ -116,20 +190,52 @@ impl Charges for Bank {
         Ok(CancelAnswer::Ended(charge.clone()))
     }
 
-    async fn refund_charge(&self, _: String, _: String, _: String, _: i64) -> Result<RefundAnswer, Error> {
-        unreachable!("store gives no charge back yet")
+    async fn refund_charge(
+        &self,
+        caller: String,
+        key: String,
+        refund_key: String,
+        amount: i64,
+    ) -> Result<RefundAnswer, Error> {
+        self.here().await?;
+        assert_eq!(caller, "store");
+        let held = self.held.lock().unwrap().get(&key).map(|(_, c)| c.clone());
+        let Some(charge) = held else {
+            return Ok(RefundAnswer::NoSuchCharge);
+        };
+        if !is_paid(&charge) {
+            return Ok(RefundAnswer::NotPaid);
+        }
+        let refunds = self.refunds(&key);
+        if let Some(refund) = refunds.iter().find(|r| r.key.as_ref() == Some(&refund_key)) {
+            return Ok(match refund.amount == amount {
+                true => RefundAnswer::Refund(refund.clone()),
+                false => RefundAnswer::OtherContents,
+            });
+        }
+        if self.replaced.load(Ordering::SeqCst) {
+            return Err(Error::unavailable("the account of the charge was replaced"));
+        }
+        let waiting = refunds.iter().filter(|r| r.state == RefundState::Waiting);
+        let gone = self.gone(&key);
+        let left = charge.amount - gone - waiting.map(|r| r.amount).sum::<i64>();
+        Ok(if amount > left {
+            RefundAnswer::TooMuch { left: left.max(0) }
+        } else {
+            RefundAnswer::Refund(self.give_back(&key, Some(refund_key), amount, RefundState::Waiting))
+        })
     }
 }
 
-struct World {
-    k: Kit,
-    bank: Arc<Bank>,
+pub(crate) struct World {
+    pub(crate) k: Kit,
+    pub(crate) bank: Arc<Bank>,
     fake: Arc<FakeProvider>,
     product: String,
 }
 
 impl World {
-    async fn new() -> Option<World> {
+    pub(crate) async fn new() -> Option<World> {
         let k = Kit::new().await?;
         let plane = asyncevents::Plane::new(k.pool.clone(), testdb::dsn().to_string()).unwrap();
         plane.migrate().await.unwrap();
@@ -140,58 +246,72 @@ impl World {
         Some(World { k, bank, fake, product })
     }
 
-    fn svc(&self) -> &Service {
+    pub(crate) fn svc(&self) -> &Service {
         self.k.s.svc()
     }
 
     /// One lamp of 100, for 900 and the delivery.
-    async fn open(&self) -> Order {
+    pub(crate) async fn open(&self) -> Order {
         opened(&self.k, &wanted(&self.k, &self.product, 1, 10)).await
     }
 
-    async fn charge(&self, o: &Order) -> RecurringCharge {
+    pub(crate) async fn charge(&self, o: &Order) -> RecurringCharge {
         self.svc().charge_recurring_order(&o.id, "card").await.unwrap()
     }
 
     /// An order whose charge `payments` has taken.
-    async fn charging(&self) -> Order {
+    pub(crate) async fn charging(&self) -> Order {
         let o = self.open().await;
         assert_eq!(self.charge(&o).await, RecurringCharge::Charging);
         o
     }
 
-    async fn give_up(&self, o: &Order) -> RecurringGiveUp {
+    pub(crate) async fn give_up(&self, o: &Order) -> RecurringGiveUp {
         self.svc().give_up_recurring_order(&o.id).await.unwrap()
     }
 
-    async fn run(&self, sql: &'static str, o: &Order) {
+    pub(crate) async fn run(&self, sql: &'static str, o: &Order) {
         sqlx::query(sql).bind(&o.id).execute(&self.k.pool).await.unwrap();
     }
 
     /// Every charge that is to be asked about again is due now.
-    async fn work(&self) {
+    pub(crate) async fn work(&self) {
         let due = "UPDATE store.recurring_charges SET next_attempt_at = now() WHERE next_attempt_at IS NOT NULL";
         sqlx::query(due).execute(&self.k.pool).await.unwrap();
         self.svc().drain_recurring_charges(20).await.unwrap();
     }
 
-    async fn event(&self, o: &Order, caller: &str) {
-        let changed = ChargeChanged {
-            charge_id: "c".into(),
-            caller: caller.into(),
-            key: o.id.clone(),
-            user_id: o.user_id.clone(),
-            change: ChargeChange::Succeeded,
-            provider: "bank".into(),
-            amount: o.total,
-            currency: o.currency.clone(),
-        };
+    pub(crate) async fn event(&self, o: &Order, caller: &str) {
         let mut conn = self.k.pool.acquire().await.unwrap();
-        wake(&mut conn, &changed).await.unwrap();
+        wake(&mut conn, caller, &o.id).await.unwrap();
+    }
+
+    /// An order whose charge has paid it.
+    pub(crate) async fn paid(&self) -> Order {
+        let o = self.charging().await;
+        self.bank.ends(&o.id, ChargeState::Succeeded);
+        self.told(&o).await;
+        assert_eq!(self.state(&o).await, OrderState::Paid);
+        o
+    }
+
+    /// Every refund that goes through `payments` is due now.
+    pub(crate) async fn give_back(&self) {
+        for due in [
+            "UPDATE store.payment_jobs SET next_attempt_at = now() WHERE state = 'pending'",
+            "UPDATE store.partial_refunds SET next_attempt_at = now() WHERE state IN ('pending', 'sent')",
+            "UPDATE store.returned_payments SET next_attempt_at = now() WHERE state = 'open'",
+        ] {
+            sqlx::query(due).execute(&self.k.pool).await.unwrap();
+        }
+        let svc = self.svc();
+        svc.drain_payment_jobs_of(Lane::Charges, 20).await.unwrap();
+        svc.drain_partial_refunds_of(Lane::Charges, 20).await.unwrap();
+        svc.drain_returned_payments_of(Lane::Charges, 20).await.unwrap();
     }
 
     /// The event of `payments` arrives and the worker runs.
-    async fn told(&self, o: &Order) {
+    pub(crate) async fn told(&self, o: &Order) {
         self.event(o, "store").await;
         self.svc().drain_recurring_charges(20).await.unwrap();
     }
@@ -208,7 +328,7 @@ impl World {
         cancel_expired_on(&mut conn, 100).await.unwrap();
     }
 
-    async fn state(&self, o: &Order) -> OrderState {
+    pub(crate) async fn state(&self, o: &Order) -> OrderState {
         order(self.svc(), &o.id).await.state
     }
 
@@ -216,7 +336,7 @@ impl World {
         available(self.svc(), &self.product).await
     }
 
-    async fn press(&self, o: &Order, provider: &str) -> Result<CheckoutSession, Error> {
+    pub(crate) async fn press(&self, o: &Order, provider: &str) -> Result<CheckoutSession, Error> {
         let who = Identity::user(&o.user_id);
         self.svc()
             .begin_payment(who, o.id.clone(), provider.into(), None, None)
@@ -229,7 +349,7 @@ impl World {
     }
 
     /// The customer pays at the pretended provider, and its webhook arrives.
-    async fn pay(&self, session: &CheckoutSession, o: &Order) {
+    pub(crate) async fn pay(&self, session: &CheckoutSession, o: &Order) {
         self.fake
             .hosted_page(&session_id(&session.redirect_url), FakeAction::Pay)
             .await
@@ -259,7 +379,7 @@ impl World {
     }
 
     /// The refunds queued for the order: provider, amount.
-    async fn refunds(&self, o: &Order) -> Vec<(String, i64)> {
+    pub(crate) async fn refunds(&self, o: &Order) -> Vec<(String, i64)> {
         sqlx::query_as("SELECT provider, amount FROM store.payment_jobs WHERE kind = 'refund' AND order_id = $1")
             .bind(&o.id)
             .fetch_all(&self.k.pool)
@@ -267,7 +387,7 @@ impl World {
             .unwrap()
     }
 
-    async fn sent(&self, o: &Order) -> i64 {
+    pub(crate) async fn sent(&self, o: &Order) -> i64 {
         paid_events(&self.k.pool, &o.id).await
     }
 }
@@ -565,7 +685,7 @@ async fn money_that_does_not_fit_the_order_goes_back() {
     }
     assert_eq!(w.give_up(&stopped).await, Closing);
     w.bank.ends(&paid.id, ChargeState::Succeeded);
-    w.svc().drain_payment_jobs(10).await.unwrap();
+    w.svc().drain_payment_jobs_of(Lane::Charges, 10).await.unwrap();
     w.work().await;
     assert_eq!(w.bank.state(&stopped.id), Some(ChargeState::Cancelled));
     assert_eq!((w.give_up(&stopped).await, w.refunds(&stopped).await.len()), (Gone, 0));
@@ -594,7 +714,10 @@ async fn money_that_does_not_fit_the_order_goes_back() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_payments_that_does_not_answer_holds_up_no_refund_of_another_order() {
     let Some(w) = World::new().await else { return };
-    let (charged, refunded) = (w.charging().await, w.open().await);
+    let (charged, returning, refunded) = (w.charging().await, w.paid().await, w.open().await);
+    w.svc().request_refund(&returning.id).await.unwrap();
+    let first = "UPDATE store.payment_jobs SET next_attempt_at = now() - interval '1 hour' WHERE order_id = $1";
+    w.run(first, &returning).await;
     let session = w.press(&refunded, "fake").await.unwrap();
     w.pay(&session, &refunded).await;
     w.svc().request_refund(&refunded.id).await.unwrap();

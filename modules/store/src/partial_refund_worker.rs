@@ -16,7 +16,7 @@ use crate::payments::{
     PartRefusal, PaymentProvider, ProviderError, ProviderRefund, RefundQuery, RefundRequest, RefundStanding,
 };
 use crate::refund_problems::settle_attention_on;
-use crate::refunds::{backoff_secs, MAX_JOB_ATTEMPTS};
+use crate::refunds::{backoff_secs, in_lane, Lane, MAX_JOB_ATTEMPTS};
 use crate::service::{internal, Service};
 
 /// Longer than the three provider calls one attempt makes at most.
@@ -30,16 +30,18 @@ const CONFIRM_POLL: Duration = Duration::from_secs(300);
 /// How long after its call ended a request may still reach the provider.
 const LATE_SEND_GRACE: Duration = Duration::from_secs(120);
 
-const CLAIM_SQL: &str = "\
-WITH due AS ( \
-  SELECT id FROM store.partial_refunds WHERE state IN ('pending', 'sent') AND next_attempt_at <= now() \
-   ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
-) \
-UPDATE store.partial_refunds r SET attempts = r.attempts + 1, generation = r.generation + 1, \
-       next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
-  FROM due WHERE r.id = due.id \
-RETURNING r.id, r.order_id, r.provider, r.payment_ref, r.lines_amount + r.delivery_amount, r.currency, r.state, \
-          r.provider_ref, r.attempts, r.generation";
+const CLAIM_SQL: &str = concat!(
+    "WITH due AS ( \
+       SELECT id FROM store.partial_refunds WHERE state IN ('pending', 'sent') AND next_attempt_at <= now() AND ",
+    in_lane!("provider"),
+    " ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
+     ) \
+     UPDATE store.partial_refunds r SET attempts = r.attempts + 1, generation = r.generation + 1, \
+            next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
+       FROM due WHERE r.id = due.id \
+     RETURNING r.id, r.order_id, r.provider, r.payment_ref, r.lines_amount + r.delivery_amount, r.currency, r.state, \
+               r.provider_ref, r.attempts, r.generation"
+);
 
 const CLAIM_PARKED_SQL: &str = "\
 UPDATE store.partial_refunds r SET generation = r.generation + 1 WHERE r.id = $1 AND r.state = 'parked' \
@@ -346,11 +348,11 @@ pub(crate) async fn take_back_on(conn: &mut PgConnection, refund_ids: &[String])
 }
 
 impl Service {
-    /// Sends and looks up due partial refunds, one claimed row at a time, until none is due or `max` ran.
-    pub(crate) async fn drain_partial_refunds(&self, max: usize) -> Result<usize, Error> {
+    /// Sends and looks up due partial refunds of the lane, one claimed row at a time, until none is due or `max` ran.
+    pub(crate) async fn drain_partial_refunds_of(&self, lane: Lane, max: usize) -> Result<usize, Error> {
         let mut ran = 0;
         while ran < max {
-            let Some(refund) = self.claim_partial_refund().await? else {
+            let Some(refund) = self.claim_partial_refund_of(lane).await? else {
                 break;
             };
             let answer = self.attempt_partial_refund(&refund).await?;
@@ -360,9 +362,10 @@ impl Service {
         Ok(ran)
     }
 
-    pub(crate) async fn claim_partial_refund(&self) -> Result<Option<ClaimedRefund>, Error> {
+    pub(crate) async fn claim_partial_refund_of(&self, lane: Lane) -> Result<Option<ClaimedRefund>, Error> {
         let row: Option<ClaimTuple> = sqlx::query_as(CLAIM_SQL)
             .bind(REFUND_LEASE.as_secs_f64())
+            .bind(lane.is_charges())
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;

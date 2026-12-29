@@ -11,7 +11,7 @@ use crate::orders::LOCK_ORDER_PRODUCTS_SQL;
 use crate::partial_refund_worker::{lock_order_on, looked_up, record_standing_on, take_back_on, REFUND_LEASE};
 use crate::payments::{made_once, ProviderRefund, RefundStanding, VerifiedReversal};
 use crate::refund_problems::settle_attention_on;
-use crate::refunds::{backoff_secs, MAX_JOB_ATTEMPTS};
+use crate::refunds::{backoff_secs, in_lane, Lane, MAX_JOB_ATTEMPTS};
 use crate::service::{internal, Service};
 
 /// `open` waits for the lookup, `unclear` failed it often enough to be shown and is still retried, `settled` has
@@ -52,16 +52,19 @@ SELECT EXISTS (SELECT 1 FROM store.orders WHERE id = $3 AND total <= $4) \
    AND NOT EXISTS (SELECT 1 FROM store.partial_refunds \
                     WHERE order_id = $3 AND provider = $1 AND payment_ref = $2 AND state <> 'failed')";
 
-const CLAIM_SQL: &str = "\
-WITH due AS ( \
-  SELECT provider, payment_ref FROM store.returned_payments WHERE state <> 'settled' AND next_attempt_at <= now() \
-   ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
-) \
-UPDATE store.returned_payments t SET attempts = t.attempts + 1, generation = t.generation + 1, \
-       next_attempt_at = now() + make_interval(secs => $1) \
-  FROM due WHERE t.provider = due.provider AND t.payment_ref = due.payment_ref \
-RETURNING t.provider, t.payment_ref, t.order_id, t.reversal_ref, t.attempts, t.generation, \
-          ARRAY(SELECT r.id FROM store.partial_refunds r WHERE r.order_id = t.order_id AND r.state = 'failed')";
+const CLAIM_SQL: &str = concat!(
+    "WITH due AS ( \
+       SELECT provider, payment_ref FROM store.returned_payments \
+        WHERE state <> 'settled' AND next_attempt_at <= now() AND ",
+    in_lane!("provider"),
+    " ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED \
+     ) \
+     UPDATE store.returned_payments t SET attempts = t.attempts + 1, generation = t.generation + 1, \
+            next_attempt_at = now() + make_interval(secs => $1) \
+       FROM due WHERE t.provider = due.provider AND t.payment_ref = due.payment_ref \
+     RETURNING t.provider, t.payment_ref, t.order_id, t.reversal_ref, t.attempts, t.generation, \
+               ARRAY(SELECT r.id FROM store.partial_refunds r WHERE r.order_id = t.order_id AND r.state = 'failed')"
+);
 
 const SETTLE_SQL: &str = "\
 UPDATE store.returned_payments SET state = 'settled', outside_amount = $4, last_error = NULL, updated_at = now() \
@@ -122,11 +125,11 @@ async fn note_returned_on(conn: &mut PgConnection, fact: &VerifiedReversal) -> R
 }
 
 impl Service {
-    /// Asks for the refunds of each due payment and records the answer, until none is due or `max` ran.
-    pub(crate) async fn drain_returned_payments(&self, max: usize) -> Result<usize, Error> {
+    /// Asks for the refunds of each due payment of the lane and records the answer, until none is due or `max` ran.
+    pub(crate) async fn drain_returned_payments_of(&self, lane: Lane, max: usize) -> Result<usize, Error> {
         let mut ran = 0;
         while ran < max {
-            let Some(returned) = self.claim_returned_payment().await? else {
+            let Some(returned) = self.claim_returned_payment_of(lane).await? else {
                 break;
             };
             let answer = match self.holder(&returned.provider) {
@@ -139,9 +142,10 @@ impl Service {
         Ok(ran)
     }
 
-    pub(crate) async fn claim_returned_payment(&self) -> Result<Option<ReturnedPayment>, Error> {
+    pub(crate) async fn claim_returned_payment_of(&self, lane: Lane) -> Result<Option<ReturnedPayment>, Error> {
         let row: Option<ReturnedTuple> = sqlx::query_as(CLAIM_SQL)
             .bind(REFUND_LEASE.as_secs_f64())
+            .bind(lane.is_charges())
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
@@ -164,7 +168,10 @@ impl Service {
         answer: Result<Vec<ProviderRefund>, String>,
     ) -> Result<(), Error> {
         let answer = match answer {
-            Ok(refunds) => self.record_listed(returned, &refunds).await?,
+            Ok(refunds) => {
+                self.record_listed(&returned.order_id, &returned.failed, &refunds)
+                    .await?
+            }
             Err(m) => Err(m),
         };
         let mut tx = self.pool.begin().await.map_err(internal)?;
@@ -218,16 +225,18 @@ impl Service {
 
     /// Records what the listing says of the store's own refunds; the money returned outside them. The transaction
     /// takes the order's lock first: locking the products before it would number the transaction too early, and the
-    /// events of one refund would reach consumers out of order.
-    async fn record_listed(
+    /// events of one refund would reach consumers out of order. `failed` are the store's refunds that had failed before
+    /// the provider was asked.
+    pub(crate) async fn record_listed(
         &self,
-        returned: &ReturnedPayment,
+        order_id: &str,
+        failed: &[String],
         refunds: &[ProviderRefund],
     ) -> Result<Result<i64, String>, Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        lock_order_on(&mut tx, &returned.order_id).await?;
+        lock_order_on(&mut tx, order_id).await?;
         let ours: Vec<String> = sqlx::query_scalar("SELECT id FROM store.partial_refunds WHERE order_id = $1")
-            .bind(&returned.order_id)
+            .bind(order_id)
             .fetch_all(&mut *tx)
             .await
             .map_err(internal)?;
@@ -246,14 +255,14 @@ impl Service {
             match held.refund_id.as_ref().filter(|id| ours.contains(id)) {
                 // The same id also failed once; the refund that stands speaks for it.
                 Some(id) if !held.stands() && standing.contains(id) => {}
-                Some(id) => record_standing_on(&self.bus, &mut tx, &returned.order_id, id, held).await?,
+                Some(id) => record_standing_on(&self.bus, &mut tx, order_id, id, held).await?,
                 None if matches!(held.standing, RefundStanding::Failed(_)) => {}
                 None => outside = outside.saturating_add(held.amount.max(0)),
             }
         }
-        let back: Vec<String> = standing.into_iter().filter(|id| returned.failed.contains(id)).collect();
+        let back: Vec<String> = standing.into_iter().filter(|id| failed.contains(id)).collect();
         take_back_on(&mut tx, &back).await?;
-        settle_attention_on(&mut tx, &returned.order_id).await?;
+        settle_attention_on(&mut tx, order_id).await?;
         tx.commit().await.map_err(internal)?;
         Ok(Ok(outside))
     }

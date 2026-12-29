@@ -138,7 +138,8 @@ const MARK_PAID_SQL: &str = concat!(
 const PAID_ROW_SQL: &str = "\
 SELECT user_id, source, state, currency, total, paid_provider, payment_ref, \
        (SELECT c.company_id FROM store.order_companies c WHERE c.order_id = orders.id), \
-       EXISTS (SELECT 1 FROM store.recurring_orders r WHERE r.order_id = orders.id) \
+       EXISTS (SELECT 1 FROM store.recurring_orders r WHERE r.order_id = orders.id), \
+       EXISTS (SELECT 1 FROM store.purged_users u WHERE u.user_id = orders.user_id) \
   FROM store.orders WHERE id = $1 FOR UPDATE";
 
 /// The recorded session at another provider, and with the paid session `$3` the order's other known ones at this one.
@@ -225,6 +226,7 @@ type PaidRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    bool,
     bool,
 );
 
@@ -506,17 +508,29 @@ impl Service {
             .fetch_optional(&mut *conn)
             .await
             .map_err(internal)?;
-        let Some((user_id, source, state, currency, total, paid_provider, payment_ref, company_id, recurring)) = row
+        let Some((
+            user_id,
+            source,
+            state,
+            currency,
+            total,
+            paid_provider,
+            payment_ref,
+            company_id,
+            recurring,
+            account_gone,
+        )) = row
         else {
             return Err(Error::not_found("no such order"));
         };
         let another_payment = payment_ref.is_some()
             && (paid_provider.as_deref() != Some(fact.provider.as_str())
                 || payment_ref.as_deref() != Some(fact.payment_ref.as_str()));
-        // The next try of a subscription is another order, so one that was given up is never sent.
-        let given_up = recurring && state == "cancelled";
-        if fact.currency != currency || fact.amount != total || another_payment || given_up {
-            keep_mismatch_on(conn, fact, recurring && state != "pending").await?;
+        // The next try of a subscription is another order, so one that was given up is never sent, and nothing can be sent
+        // once the account is gone.
+        let unsendable = recurring && (state == "cancelled" || (state == "pending" && account_gone));
+        if fact.currency != currency || fact.amount != total || another_payment || unsendable {
+            keep_mismatch_on(conn, fact, unsendable || (recurring && state != "pending")).await?;
             return Ok(PaidOutcome::Mismatch);
         }
         let outcome = match state.as_str() {

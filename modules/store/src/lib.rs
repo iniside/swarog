@@ -16,6 +16,7 @@ mod card_words;
 mod cart_products;
 mod cart_rule;
 mod catalog;
+mod charge_returns;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "no caller outside the tests until the admin saves the setting")
@@ -505,9 +506,11 @@ impl Module for StoreModule {
             .sql(method_change::SESSION_CLOSINGS_DDL)
             .sql(session_end::SESSION_ENDS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_TABLES_DDL)
+            .sql(charge_returns::FAILED_RETURNS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_FUNCTIONS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)
             .sql(refunds::REFUND_FUNCTIONS_DDL)
+            .sql(charge_returns::FAILED_RETURNS_FUNCTIONS_DDL)
             .sql(media::MEDIA_TABLES_DDL)
             .sql(media::MEDIA_FUNCTIONS_DDL)
             .sql(media_lists::MEDIA_LIST_FUNCTIONS_DDL)
@@ -705,7 +708,17 @@ impl Module for StoreModule {
             |mut delivery, e: paymentsevents::ChargeChanged| {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    recurring_charges::wake(conn, &e).await
+                    recurring_charges::wake(conn, &e.caller, &e.key).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            recurring_charges::CHARGE_REVERSED_SUB,
+            &paymentsevents::CHARGE_REVERSED,
+            |mut delivery, e: paymentsevents::ChargeReversed| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    recurring_charges::wake(conn, &e.caller, &e.key).await
                 })
             },
         );

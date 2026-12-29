@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 use crate::partial_refund_worker::lock_order_on;
 use crate::payments::{PaymentStatus, StatusQuery};
 use crate::recurring_charges::CHARGED;
-use crate::refunds::{backoff_secs, request_auto_refunds_on, JOB_LEASE, MAX_JOB_ATTEMPTS};
+use crate::refunds::{backoff_secs, request_auto_refunds_on, Lane, JOB_LEASE, MAX_JOB_ATTEMPTS};
 use crate::service::{internal, Service};
 
 /// The reconciliation's consumer-owned subscription id — a durable contract.
@@ -119,14 +119,25 @@ impl TxHandler for ReconcileSweep {
 }
 
 impl Service {
-    /// One worker pass: due payment jobs, partial refunds, payments returned beside them, payment checks and
-    /// session take-overs.
+    /// One worker pass at the payment providers: due payment jobs, partial refunds, payments returned beside them, payment
+    /// checks and session take-overs.
     pub async fn reconcile_pass(&self, max: usize) -> Result<(), Error> {
-        self.drain_payment_jobs(max).await?;
-        self.drain_partial_refunds(max).await?;
-        self.drain_returned_payments(max).await?;
+        self.give_back(Lane::Providers, max).await?;
         self.drain_payment_checks(max).await?;
         self.drain_takeovers(max).await?;
+        Ok(())
+    }
+
+    /// One worker pass at `payments`: the due charges of recurring orders and what goes back of them.
+    pub(crate) async fn charges_pass(&self, max: usize) -> Result<(), Error> {
+        self.drain_recurring_charges(max).await?;
+        self.give_back(Lane::Charges, max).await
+    }
+
+    async fn give_back(&self, lane: Lane, max: usize) -> Result<(), Error> {
+        self.drain_payment_jobs_of(lane, max).await?;
+        self.drain_partial_refunds_of(lane, max).await?;
+        self.drain_returned_payments_of(lane, max).await?;
         Ok(())
     }
 
@@ -274,15 +285,13 @@ impl Service {
     }
 }
 
-/// The charges of recurring orders have passes of their own beside the others, so a `payments` that does not answer
-/// delays no refund, expiry or check of another order.
+/// The charges of recurring orders and their refunds have passes of their own beside the others, so a `payments` that does
+/// not answer delays no refund, expiry or check of another order.
 pub(crate) fn spawn_worker(svc: Arc<Service>, stop: watch::Receiver<bool>) -> JoinHandle<()> {
     tokio::spawn(async move {
         tokio::join!(
             every_tick(stop.clone(), || svc.reconcile_pass(WORKER_BATCH)),
-            every_tick(stop, || async {
-                svc.drain_recurring_charges(WORKER_BATCH).await.map(|_| ())
-            }),
+            every_tick(stop, || svc.charges_pass(WORKER_BATCH)),
         );
     })
 }

@@ -854,8 +854,18 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 - **The internal provider** is in no list, takes no checkout and no webhook, and an order paid by it has no `paid_provider` for the customer. The
   admin Orders page shows its payment as `payments:<order id>`.
 - **Money that comes too late.** A payment of a recurring order that was given up or already paid, by a charge or by hand, never revives or pays
-  it: it is kept as mismatched and its refund is queued at once. A refund at the internal provider has no answer yet, so that job
-  parks for the operator.
+  it: it is kept as mismatched and its refund is queued at once. The same goes for one that comes when the account is deleted, also of an
+  order that is still open; an order paid before the deletion stays paid.
+- **Money back** (`modules/store/src/charge_returns.rs`). A refund of a charge, whole or in part, goes the ordinary ways of **Refunds and
+  chargebacks** below, with the store's id of it as its key at `payments`. The event `payments.charge_reversed` only makes `store` ask.
+  - These refunds have passes of their own beside those at other providers, so a `payments` that does not answer delays no other refund.
+  - A refund made for the whole marks the order `refunded`. An open or a lost dispute marks it `chargeback`, and one won later leaves it
+    so; one that was won before `store` asked changes nothing.
+  - Money that has to go back while a dispute is open waits for its end: it goes back when the dispute is won and not when it is lost.
+  - A whole refund that fails after it was made is in `store.failed_returns` (a mismatched payment is held again), the order stays `refunded` and
+    has `refund_failed`. Only the operator repeats it, with **Refund**, and that request has a new key.
+  - A part returned at the provider itself is shown to the operator, as for other providers.
+  - A charge `payments` can no longer give back, as after its provider account was replaced, parks for the operator after eight tries.
 - **Upgrade every `store` process before the first charge**: an older one sends a paid order that was given up.
 - **Giving up** (`give_up_recurring_order`) cancels an open order. While a charge stands it only asks for that to be cancelled, and the order
   ends with it. `Closing` means its provider session or charge may still bring a payment: ask

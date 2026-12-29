@@ -6,13 +6,15 @@ use super::*;
 use crate::vat::{breakdown, Taxed};
 
 /// The payment a refund of an order takes: the order's own payment while it is paid, else
-/// its one mismatched payment.
+/// its one mismatched payment or the one whose refund failed after it was made.
 pub(super) struct RefundTarget {
     provider: String,
     payment_ref: String,
     amount: i64,
     currency: String,
     mismatch: bool,
+    /// Its refund failed after it was made, so the order is no longer a paid one.
+    failed: bool,
 }
 
 fn order_tone(state: &str) -> Option<Tone> {
@@ -255,8 +257,10 @@ const MISMATCH_SQL: &str = "\
 SELECT order_id, amount, currency FROM store.payment_mismatches WHERE provider = $1 AND payment_ref = $2";
 
 const ORDER_MISMATCHES_SQL: &str = "\
-SELECT provider, payment_ref, amount, currency FROM store.payment_mismatches WHERE order_id = $1 \
- ORDER BY provider, payment_ref";
+SELECT provider, payment_ref, amount, currency, true FROM store.payment_mismatches WHERE order_id = $1 \
+UNION ALL \
+SELECT provider, payment_ref, amount, currency, false FROM store.failed_returns WHERE order_id = $1 \
+ ORDER BY 1, 2";
 
 const REFUND_ORDER_SQL: &str = "\
 SELECT state, paid_provider, payment_ref, total, currency FROM store.orders WHERE id = $1";
@@ -527,20 +531,22 @@ impl StoreAdmin {
                 amount: total,
                 currency,
                 mismatch: false,
+                failed: false,
             });
         }
-        let mut found: Vec<(String, String, i64, String)> = sqlx::query_as(ORDER_MISMATCHES_SQL)
+        let mut found: Vec<(String, String, i64, String, bool)> = sqlx::query_as(ORDER_MISMATCHES_SQL)
             .bind(order_id)
             .fetch_all(&self.svc.pool)
             .await
             .map_err(internal)?;
         match (found.pop(), found.is_empty()) {
-            (Some((provider, payment_ref, amount, currency)), true) => Ok(RefundTarget {
+            (Some((provider, payment_ref, amount, currency, mismatch)), true) => Ok(RefundTarget {
                 provider,
                 payment_ref,
                 amount,
                 currency,
-                mismatch: true,
+                mismatch,
+                failed: !mismatch,
             }),
             _ => Err(Error::conflict(format!(
                 "store: order {order_id} has no single payment to refund; refund by payment ref"
@@ -569,13 +575,14 @@ impl StoreAdmin {
                 amount,
                 currency,
                 mismatch: true,
+                failed: false,
             },
         ))
     }
 
     pub(super) async fn refund(&self, order_id: &str) -> Result<InvokeOutcome, Error> {
         let target = self.refund_target(order_id).await?;
-        if target.mismatch {
+        if target.mismatch || target.failed {
             self.svc
                 .request_refund_payment(&target.provider, &target.payment_ref)
                 .await?;

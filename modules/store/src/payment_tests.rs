@@ -12,13 +12,42 @@ use crate::order_tests::{
     available, cleanup, committed, fed_product, level, line, order, paid_events, payment, reasons, user, wired,
 };
 use crate::orders::cancel_expired_on;
+use crate::partial_refund_worker::ClaimedRefund;
 use crate::payments::{
     CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderFact, ProviderSession, RefundRequest,
     SignedWebhook, StatusQuery, VerifiedEvent, WebhookSink,
 };
-use crate::refunds::{auto_refund_after, JobOutcome};
+use crate::refunds::{auto_refund_after, ClaimedJob, JobOutcome, Lane};
+use crate::returned_payments::ReturnedPayment;
 use crate::tests::{unique, DB_LOCK};
 use crate::{FakeAction, FakeProvider, PaidOutcome, ReversalOutcome, Service, VerifiedPayment, VerifiedReversal};
+
+/// The passes over the refunds at payment providers.
+impl Service {
+    pub(crate) async fn drain_payment_jobs(&self, max: usize) -> Result<usize, Error> {
+        self.drain_payment_jobs_of(Lane::Providers, max).await
+    }
+
+    pub(crate) async fn claim_job(&self) -> Result<Option<ClaimedJob>, Error> {
+        self.claim_job_of(Lane::Providers).await
+    }
+
+    pub(crate) async fn drain_partial_refunds(&self, max: usize) -> Result<usize, Error> {
+        self.drain_partial_refunds_of(Lane::Providers, max).await
+    }
+
+    pub(crate) async fn claim_partial_refund(&self) -> Result<Option<ClaimedRefund>, Error> {
+        self.claim_partial_refund_of(Lane::Providers).await
+    }
+
+    pub(crate) async fn drain_returned_payments(&self, max: usize) -> Result<usize, Error> {
+        self.drain_returned_payments_of(Lane::Providers, max).await
+    }
+
+    pub(crate) async fn claim_returned_payment(&self) -> Result<Option<ReturnedPayment>, Error> {
+        self.claim_returned_payment_of(Lane::Providers).await
+    }
+}
 
 struct Other;
 

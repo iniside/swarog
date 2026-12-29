@@ -1,5 +1,6 @@
 //! Charging a recurring order through the module `payments`: the charge is recorded as the order's payment session at an
-//! internal provider before it is asked for, a worker follows it to its end, and an event only makes the worker ask.
+//! internal provider before it is asked for, a worker follows it to its end, and an event only makes the worker ask. What goes
+//! back of it is in `charge_returns`.
 //!
 //! While a charge stands the order and its stock end at `infinity`, so the sweep, the stock and an older store leave them
 //! alone, and `infinity` on a pending order says that it is being charged.
@@ -11,15 +12,15 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use opsapi::{Error, Status};
 use paymentsapi::{CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, DeclineReason, NewCharge};
-use paymentsevents::ChargeChanged;
 use sqlx::PgConnection;
 use storeapi::{ChargeDecline, ChargeRefusal, RecurringCharge, ORDER_BEING_CHARGED};
 
+use crate::charge_returns::{self, may_be_returned};
 use crate::orders::{keep_mismatch_on, VerifiedPayment, CANCEL_ORDER_SQL, LOCK_ORDER_PRODUCTS_SQL};
 use crate::payment_methods::Method;
 use crate::payments::{
-    CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderSession, RefundRequest, StatusQuery,
-    VerifiedEvent,
+    CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderRefund, ProviderSession,
+    RefundQuery, RefundRequest, StatusQuery, VerifiedEvent,
 };
 use crate::refunds::{backoff_secs, JOB_LEASE};
 use crate::service::{internal, Service};
@@ -29,7 +30,7 @@ use crate::PaidOutcome;
 pub(crate) const CHARGED: &str = "payments";
 
 /// The word the store calls `payments` with.
-const CALLER: &str = "store";
+pub(crate) const CALLER: &str = "store";
 
 /// Byte cap on the id of a saved method.
 pub const MAX_METHOD_ID_BYTES: usize = 128;
@@ -41,6 +42,11 @@ const ASK_ON_ITS_WAY: Duration = Duration::from_secs(120);
 
 pub(crate) const CHARGE_CHANGED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "store.payments-charge-changed.v1",
+    start: bus::StartPosition::Genesis,
+};
+
+pub(crate) const CHARGE_REVERSED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "store.payments-charge-reversed.v1",
     start: bus::StartPosition::Genesis,
 };
 
@@ -102,7 +108,8 @@ END
 $fn$;
 "#;
 
-/// The time a request was sent is kept only for one that will be sent.
+/// The time a request was sent is kept only for one that will be sent. `failed` and `given_back` are read before `payments` is
+/// asked, so its answer is newer than they are.
 const CLAIM_SQL: &str = "\
 WITH due AS ( \
   SELECT order_id FROM store.recurring_charges \
@@ -117,7 +124,14 @@ UPDATE store.recurring_charges c \
 RETURNING c.order_id, c.method_id, c.state, c.give_up, c.attempts, c.generation, \
           c.asked_at <= now() - make_interval(secs => $3) AS settled, o.state = 'pending' AS pending, \
           o.user_id, o.total, o.currency, \
-          (SELECT n.number FROM store.order_numbers n WHERE n.order_id = o.id) AS number";
+          (SELECT n.number FROM store.order_numbers n WHERE n.order_id = o.id) AS number, \
+          ARRAY(SELECT r.id FROM store.partial_refunds r WHERE r.order_id = o.id AND r.state = 'failed') AS failed, \
+          EXISTS (SELECT 1 FROM store.order_reversals v \
+                   WHERE v.order_id = o.id AND v.reason = 'refund' AND v.provider = $4) \
+          OR EXISTS (SELECT 1 FROM store.mismatch_returns r \
+                      WHERE r.provider = $4 AND r.payment_ref = o.id \
+                        AND NOT EXISTS (SELECT 1 FROM store.payment_mismatches m \
+                                         WHERE m.provider = r.provider AND m.payment_ref = r.payment_ref)) AS given_back";
 
 const FENCE_SQL: &str = "SELECT generation FROM store.recurring_charges WHERE order_id = $1 FOR UPDATE";
 
@@ -168,6 +182,10 @@ struct Claimed {
     total: i64,
     currency: String,
     number: Option<String>,
+    /// The order's partial refunds that had failed.
+    failed: Vec<String>,
+    /// The whole payment had gone back.
+    given_back: bool,
 }
 
 impl Claimed {
@@ -215,7 +233,7 @@ pub(crate) fn being_charged() -> Error {
 }
 
 /// Only an `Ok` is an answer; anything else is asked again.
-async fn answer<T>(call: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+pub(crate) async fn answer<T>(call: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
     tokio::time::timeout(ANSWER_LIMIT, call)
         .await
         .unwrap_or_else(|_| Err(Error::unavailable("payments gave no answer in time")))
@@ -223,6 +241,11 @@ async fn answer<T>(call: impl Future<Output = Result<T, Error>>) -> Result<T, Er
 
 fn is_open(charge: &Charge) -> bool {
     matches!(charge.state, ChargeState::Waiting | ChargeState::NeedsCustomer)
+}
+
+/// In time or late.
+pub(crate) fn is_paid(charge: &Charge) -> bool {
+    charge.paid_late || charge.state == ChargeState::Succeeded
 }
 
 fn decline_word(reason: DeclineReason) -> &'static str {
@@ -269,13 +292,13 @@ fn payment_of(order_id: &str, charge: &Charge) -> VerifiedPayment {
     }
 }
 
-/// Has the charge of an order looked at soon; its state is asked for, never taken from the event.
-pub(crate) async fn wake(conn: &mut PgConnection, changed: &ChargeChanged) -> Result<(), bus::Error> {
-    if changed.caller != CALLER {
+/// Has the charge under a key looked at soon; how it stands is asked for, never taken from the event.
+pub(crate) async fn wake(conn: &mut PgConnection, caller: &str, key: &str) -> Result<(), bus::Error> {
+    if caller != CALLER {
         return Ok(());
     }
     sqlx::query(WAKE_SQL)
-        .bind(&changed.key)
+        .bind(key)
         .execute(conn)
         .await
         .map_err(bus::Error::transport)?;
@@ -296,11 +319,15 @@ pub(crate) async fn ask_give_up_on(conn: &mut PgConnection, order_id: &str) -> R
 struct Charged(Arc<dyn Charges>);
 
 impl Charged {
-    async fn found(&self, key: &str) -> Result<PaymentStatus, ProviderError> {
+    async fn found(&self, key: &str, with_returns: bool) -> Result<PaymentStatus, ProviderError> {
         let found = answer(self.0.charge_by_key(CALLER.to_owned(), key.to_owned())).await;
         Ok(match found.map_err(|e| ProviderError::Unavailable(e.msg))? {
-            Some(charge) if charge.paid_late || charge.state == ChargeState::Succeeded => {
-                PaymentStatus::Paid(payment_of(key, &charge))
+            Some(charge) if is_paid(&charge) => {
+                let paid = PaymentStatus::Paid(payment_of(key, &charge));
+                match with_returns {
+                    true => charge_returns::standing(key, &charge, paid)?,
+                    false => paid,
+                }
             }
             Some(charge) if is_open(&charge) => PaymentStatus::Open,
             _ => PaymentStatus::Expired,
@@ -327,17 +354,33 @@ impl PaymentProvider for Charged {
         Err(ProviderError::Rejected("charges send no webhooks here".into()))
     }
 
-    async fn refund(&self, _: &RefundRequest) -> Result<String, ProviderError> {
-        Err(ProviderError::Unavailable("a charge cannot be given back yet".into()))
+    async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError> {
+        charge_returns::refund(self.0.as_ref(), request).await
+    }
+
+    async fn refund_part(&self, request: &RefundRequest) -> Result<ProviderRefund, PartRefusal> {
+        charge_returns::refund_part(self.0.as_ref(), request).await
+    }
+
+    async fn find_refund(&self, query: &RefundQuery) -> Result<Option<ProviderRefund>, ProviderError> {
+        let refunds = self.list_refunds(&query.payment_ref).await?;
+        Ok(refunds
+            .into_iter()
+            .find(|r| r.refund_id.as_ref() == Some(&query.refund_id)))
+    }
+
+    async fn list_refunds(&self, payment_ref: &str) -> Result<Vec<ProviderRefund>, ProviderError> {
+        charge_returns::list_refunds(self.0.as_ref(), payment_ref).await
     }
 
     async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError> {
-        self.found(query.payment_ref.as_deref().unwrap_or(&query.order_id))
-            .await
+        let key = query.payment_ref.as_deref().unwrap_or(&query.order_id);
+        self.found(key, true).await
     }
 
+    /// Never `Reversed`: what went back is followed with the charge.
     async fn session_status(&self, _: &str, session_id: &str) -> Result<PaymentStatus, ProviderError> {
-        self.found(session_id).await
+        self.found(session_id, false).await
     }
 }
 
@@ -440,6 +483,7 @@ impl Service {
             .bind(JOB_LEASE.as_secs_f64())
             .bind(order_id)
             .bind(ASK_ON_ITS_WAY.as_secs_f64())
+            .bind(CHARGED)
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)
@@ -487,6 +531,9 @@ impl Service {
 
     async fn record_told(&self, claimed: &Claimed, told: Result<Told, Error>) -> Result<(), Error> {
         let id = claimed.order_id.as_str();
+        if let (true, Ok(Told::Charge(charge))) = (claimed.ended(), &told) {
+            self.record_parts(id, charge, &claimed.failed).await?;
+        }
         let mut tx = self.pool.begin().await.map_err(internal)?;
         // In the order every writer of an order takes them.
         sqlx::query(LOCK_ORDER_PRODUCTS_SQL)
@@ -522,16 +569,25 @@ impl Service {
                 again(&claimed.state, Some(&why))
             }
             Ok(Told::Charge(charge)) if claimed.ended() => {
-                if claimed.state != "paid" && (charge.paid_late || charge.state == ChargeState::Succeeded) {
+                let paid = is_paid(charge);
+                if paid && claimed.state != "paid" {
                     keep_mismatch_on(&mut tx, &payment_of(id, charge), true).await?;
                 }
+                let told = !paid || self.apply_returns_on(&mut tx, id, charge, claimed.given_back).await?;
                 if is_open(charge) {
                     again(&claimed.state, None)
-                } else if claimed.state == "refused" {
-                    // The key is used up, so another method cannot be charged under it.
-                    Next::end("unpaid", None)
                 } else {
-                    Next::end(&claimed.state, None)
+                    // The key of a refused one is used up, so another method cannot be charged under it.
+                    let state = if claimed.state == "refused" {
+                        "unpaid"
+                    } else {
+                        &claimed.state
+                    };
+                    if told {
+                        Next::end(state, None)
+                    } else {
+                        again(state, Some("payments does not tell what went back of the charge"))
+                    }
                 }
             }
             Ok(Told::Charge(charge)) => match charge.state {
@@ -578,6 +634,14 @@ impl Service {
                     .map_err(internal)?;
                 Next::end("refused", Some(refusal_word(*refusal)))
             }
+        };
+        let next = match &told {
+            // Its end is written down; the next pass takes over what went back of it.
+            Ok(Told::Charge(charge)) if !claimed.ended() && may_be_returned(charge) => Next {
+                after_secs: Some(0.0),
+                ..next
+            },
+            _ => next,
         };
         sqlx::query(MOVE_SQL)
             .bind(id)

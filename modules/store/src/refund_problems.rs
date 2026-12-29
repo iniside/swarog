@@ -51,7 +51,9 @@ LANGUAGE sql STABLE AS $fn$
 		UNION ALL
 		SELECT 'job:' || j.id, 'whole_parked', j.amount, j.currency, j.last_error
 		  FROM store.payment_jobs j, o
-		 WHERE o.state IN ('paid', 'fulfilled') AND j.kind = 'refund' AND j.provider = o.paid_provider
+		 WHERE (o.state IN ('paid', 'fulfilled')
+		        OR EXISTS (SELECT 1 FROM store.failed_returns f WHERE f.provider = j.provider AND f.payment_ref = j.ref))
+		   AND j.kind = 'refund' AND j.provider = o.paid_provider
 		   AND j.ref = o.payment_ref AND j.state = 'parked'
 		   AND store.standing_whole_refund(j.provider, j.ref) IS NOT NULL
 		UNION ALL
@@ -115,6 +117,7 @@ BEGIN
 	 WHERE j.order_id = p_order AND j.kind = 'refund' AND j.state = 'parked'
 	   AND NOT EXISTS (SELECT 1 FROM store.payment_mismatches m
 	                    WHERE m.provider = j.provider AND m.payment_ref = j.ref)
+	   AND NOT EXISTS (SELECT 1 FROM store.failed_returns f WHERE f.provider = j.provider AND f.payment_ref = j.ref)
 	   AND NOT EXISTS (SELECT 1 FROM store.orders o
 	                    WHERE o.paid_provider = j.provider AND o.payment_ref = j.ref
 	                      AND NOT EXISTS (SELECT 1 FROM store.order_reversals v
