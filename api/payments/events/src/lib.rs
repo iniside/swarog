@@ -25,6 +25,9 @@ pub enum MethodChange {
 
 /// A person's payment method changed. At most one event per `(method_id, change)`: a consumer keys on both. `user_id` is
 /// its owner, `provider` where it is kept.
+///
+/// `Removed` can arrive before `Saved` when a saving settles while the account is being deleted: who hears it asks
+/// `paymentsapi::SavedMethods::saved_method`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MethodChanged {
     pub method_id: String,

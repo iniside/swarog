@@ -136,6 +136,9 @@ impl PaymentProvider for Teller {
     async fn remove_method(&self, _: &str) -> Result<(), ProviderError> {
         unreachable!()
     }
+    async fn holds_customer(&self, _: &str) -> Result<bool, ProviderError> {
+        unreachable!()
+    }
     async fn remove_customer(&self, _: &str) -> Result<(), ProviderError> {
         unreachable!()
     }

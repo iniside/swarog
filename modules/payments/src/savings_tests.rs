@@ -1,8 +1,8 @@
 #[path = "savings_support.rs"]
-mod support;
+pub(crate) mod support;
 
 use opsapi::Status;
-use paymentsapi::SavingState as Stands;
+use paymentsapi::{MethodState, SavingState as Stands};
 use serde_json::Value;
 use testdb::test_pool;
 
@@ -18,7 +18,7 @@ fn word(e: Error) -> (Status, String) {
 }
 
 /// The events that told of the person's methods.
-async fn events(w: &World) -> Vec<Value> {
+pub(crate) async fn events(w: &World) -> Vec<Value> {
     let sql = "SELECT payload::text FROM asyncevents.events \
                 WHERE topic = 'payments.method_changed' AND payload->>'user_id' = $1";
     let told = sqlx::query_scalar::<_, String>(sql).bind(&w.user);
@@ -27,7 +27,7 @@ async fn events(w: &World) -> Vec<Value> {
 }
 
 /// What becomes of a fact of the account `account`.
-async fn take(w: &World, account: &str, fact: WebhookFact) -> Taken {
+pub(crate) async fn take(w: &World, account: &str, fact: WebhookFact) -> Taken {
     let kept = KeptFact {
         provider: w.name.to_owned(),
         account: ProviderAccount {
@@ -38,8 +38,15 @@ async fn take(w: &World, account: &str, fact: WebhookFact) -> Taken {
         fact,
         attempts: 1,
     };
-    let mut conn = w.pool.acquire().await.unwrap();
-    Taking.take_on(&mut conn, &kept).await.unwrap()
+    let mut tx = w.pool.begin().await.unwrap();
+    let taking = Taking {
+        bus: w.savings.bus.clone(),
+    };
+    let taken = taking.take_on(&mut tx, &kept).await.unwrap();
+    if taken == Taken::Done {
+        tx.commit().await.unwrap();
+    }
+    taken
 }
 
 /// A webhook makes the saving due and asks nobody itself; one of somebody else on the account ends, unless a saving of
@@ -73,7 +80,8 @@ async fn a_webhook_has_its_saving_asked_about_and_one_that_is_not_ours_ends() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert!(matches!(take(&w, "a", removed(&method)).await, Taken::NotYet(_)));
+    assert_eq!(take(&w, "b", removed(&method)).await, Taken::Done, "another account");
+    assert_eq!(w.methods().await[0].0, "active");
     assert_eq!(take(&w, "a", removed("theirs")).await, Taken::Done);
     assert_eq!(take(&w, "a", moved("theirs")).await, Taken::Done);
     w.provider.fates.lock().unwrap().push_back(Fate::AnswerLost);

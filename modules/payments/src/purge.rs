@@ -1,9 +1,15 @@
-//! A deleted account is marked, so nothing is stored for it afterwards.
+//! A deleted account is marked, so nothing is stored for it afterwards, and what is kept of it goes.
 
 use sqlx::PgConnection;
 
 pub(crate) const USER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "payments.user-deleted.v1",
+    start: bus::StartPosition::Genesis,
+};
+
+/// Takes the methods and customers of the account out, whether or not the mark is there yet.
+pub(crate) const USER_DELETED_METHODS_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "payments.user-deleted-methods.v1",
     start: bus::StartPosition::Genesis,
 };
 

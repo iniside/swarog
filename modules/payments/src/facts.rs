@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use bus::Bus;
 use lifecycle::Ddl;
 use opsapi::Error;
 use sqlx::{PgConnection, PgPool};
 
 use crate::border::{Mode, ProviderAccount, WebhookEvent, WebhookFact};
 use crate::registry::internal;
-use crate::savings;
+use crate::{methods, savings};
 
 /// `attempts` counts the claims, so it also tells the holder of the latest one. A fact without `done_at` waits.
 const TABLE_DDL: &str = r#"
@@ -149,7 +150,9 @@ pub(crate) trait TakeFact: Send + Sync {
 }
 
 /// Gives every kind of fact to the part of the module that keeps what it speaks of.
-pub(crate) struct Taking;
+pub(crate) struct Taking {
+    pub(crate) bus: Arc<Bus>,
+}
 
 #[async_trait]
 impl TakeFact for Taking {
@@ -163,7 +166,7 @@ impl TakeFact for Taking {
             WebhookFact::Refund(_) => nothing_keeps("refunds"),
             WebhookFact::Dispute(_) => nothing_keeps("disputes"),
             WebhookFact::MethodRemoved { method_ref } => {
-                savings::method_removed(conn, &kept.provider, &kept.account, method_ref).await
+                methods::gone_at_provider(conn, &self.bus, &kept.provider, &kept.account, method_ref).await
             }
         }
     }

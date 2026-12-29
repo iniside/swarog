@@ -259,7 +259,10 @@ pub trait PaymentProvider: Send + Sync {
     /// `Ok` also for a method that is gone already.
     async fn remove_method(&self, method_ref: &str) -> Result<(), ProviderError>;
 
-    /// `Ok` also for a customer that is gone already.
+    /// Whether the provider still holds the customer: somebody there can delete one. `false` only when it surely does not.
+    async fn holds_customer(&self, customer_ref: &str) -> Result<bool, ProviderError>;
+
+    /// Its saved methods and open pages go with it. `Ok` also for a customer that is gone already.
     async fn remove_customer(&self, customer_ref: &str) -> Result<(), ProviderError>;
 
     /// Checks the signature over the raw bytes, then reads them without asking the provider. `None` for an event the

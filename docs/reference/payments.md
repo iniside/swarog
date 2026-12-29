@@ -7,8 +7,8 @@ here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
 armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
-on the page of the provider. The only provider this version knows is the pretended one; nothing is charged yet, and a saved
-card cannot be removed yet.
+on the page of the provider, see it and remove it. The only provider this version knows is the pretended one; nothing is
+charged yet.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -16,8 +16,11 @@ card cannot be removed yet.
 | `GET /payments/consents/{language}`, without a sign-in | `version`, `language` (`pl`, `en`) and the `text` a person agrees to before a card is saved | `payments.savingConsent` |
 | `POST /payments/savings`, signed in, with `consent_version`, `language`, `return_url` | 201 with `saving_id` and the `url` to send the person to, relative or absolute | `payments.startSaving` |
 | `GET /payments/savings/{id}`, signed in | the caller's saving: `state` (`open`, `saved`, `declined`, `ended`) and the `method` it brought. An open one is asked about at the provider | `payments.saving` |
+| `GET /payments/methods`, signed in | `methods`: the caller's, the newest first, each with `id`, `brand`, `last_four`, expiry and `state` (`active`, `expired`) | `payments.myMethods` |
+| `DELETE /payments/methods/{id}`, signed in | 204: the method is out of use at once. Again is no error; one of somebody else is a 404 | `payments.removeMethod` |
+| No route, for another module: `paymentsapi::SavedMethods` | the method of an id with owner, provider, `state` (`active`, `expired`, `removed`), brand and last four digits; `None` when there never was one | `payments.savedMethod` |
 
-Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds all four.
+Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route.
 
 ## Providers
 
@@ -35,7 +38,7 @@ The store keeps its own providers and secrets, so a Stripe key both use is enter
 **Account and mode.** The provider tells whose key it is, and its account and mode (test or live) are sealed in one value
 with the secrets. Nothing is sent or looked up under another account or mode than it was kept with. A key of another account or
 mode needs all secrets entered again and replaces the old account, so it is refused while something is still open under
-the old one: `OPEN_ELSEWHERE_SQL` in `modules/payments/src/secrets.rs` answers that. Open pages and removals count. Methods saved
+the old one: `OPEN_ELSEWHERE_SQL` in `modules/payments/src/secrets.rs` answers that. Open pages, removals and deleted accounts that still have a customer there count. Secrets of the same account are always taken. Methods saved
 under the old account cannot be used until a key of it is entered again; the page says so before the change.
 
 **Secrets that do not open**, after the key was changed or when this version cannot read them, are all asked for again
@@ -92,9 +95,33 @@ Disputes, refunds made at the provider and payments paid later are moves of the 
   keeps the account from nothing. A webhook makes its saving due and gives it five questions again. A webhook of a saving or method that is surely not ours
   (another installation uses the account) ends; while a saving of ours waits for its reference it waits, and a removed method also while a page
   is open or `not_known`.
+- **A customer somebody deleted at the provider** is found when a page is refused: the methods that went with it are out of
+  use, and the same call starts again with a new customer.
+- **Old savings** are deleted 90 days after their end, at most 500 at a time, once an hour. The consent and the method stay.
 - **The event** `payments.method_changed` (`paymentsevents`) tells of a saved method once.
-- **A deleted account** starts no saving. What was saved meanwhile is kept as `removing`, without card data and event.
-- An open saving and a method in `removing` keep the provider's account from being changed.
+- An open saving keeps the provider's account from being changed.
+
+## Methods out of use
+
+`modules/payments/src/methods.rs`, with the functions of `methods_schema.rs`. Each way tells `payments.method_changed` once:
+
+- **Removed** by its owner, with the account, or at the provider (its webhook says so, or its customer is gone there).
+- **Expired** when the month of the card has passed, in UTC, looked for once an hour. It is still shown and can be removed;
+  it does not count for the 10 a person may have.
+
+A method the person or the account takes out of use is `removing` until the provider has removed it too, then `removed`; the row
+stays. The job of `modules/payments/src/removals.rs` asks every 5 s for what is due. Only the provider's yes ends a removal,
+also for what is gone there already; after any other answer the same is asked for again, first after a minute, then in
+doubling steps up to 6 hours, without an end. `payments.removal_tries` has the tries and the last error. While
+one is open, the provider's key cannot be replaced by one of another account. One that starts under an account replaced before
+waits until a key of it is entered again; no page shows that yet, only the log.
+
+**A deleted account** (`user.deleted`, in a subscription of its own beside the one of the mark) starts no saving. Its consents
+name nobody any more, its methods have no label and are removed, and a card whose saving completes later is removed too,
+without an event. Its customer at the provider is deleted last, when no saving is `starting` or `open` and every method is
+`removed`; what else has to end first belongs into `CLAIM_SQL` of `removals.rs`. A saving that was given up holds nothing up: the
+customer takes a card saved there along. With the customer go its savings. The email of a start without an answer stays for the
+at most 23 hours it is repeated. If that never gets an answer, a customer without a card can remain at the provider, unknown here.
 
 ## Webhooks
 
@@ -119,8 +146,7 @@ removed method are always kept.
 **Facts.** What an event told is kept in `payments.webhook_facts` once per event, with its account and mode, for 90 days
 (`modules/payments/src/facts.rs`). A job gives each fact to `Taking::take_on`, the one place where a part of the module
 takes it; its effect and the end of the fact are committed together. A fact nobody takes is given again after a pause that
-doubles from 1 s to an hour, `waits_for` says why, and after 90 days it is deleted with a line in the log. Savings take theirs; those of charges, refunds, disputes and of
-removed methods kept here wait. A fact
+doubles from 1 s to an hour, `waits_for` says why, and after 90 days it is deleted with a line in the log. Savings take theirs; those of a removed method take it out of use; those of charges, refunds and disputes wait. A fact
 tells the state at the time of its event; where it disagrees with what is kept, a lookup at the provider decides, made by
 the job of the thing it speaks of.
 
@@ -140,6 +166,6 @@ admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

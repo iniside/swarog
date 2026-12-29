@@ -1,20 +1,23 @@
 //! The tables of saved payment methods and the functions that write them.
 //!
-//! - `customers`: the one record a person has at a provider per account. `customer_ref` is its reference there, never
-//!   changed once known. While it is unknown, `founding_saving` names the saving whose start makes the record: only
+//! - `customers`: the one record a person has at a provider per account. `customer_ref` is its reference there, given up
+//!   only when the provider holds it no more (`payments.customer_gone`). While it is unknown, `founding_saving` names the saving whose start makes the record: only
 //!   that start is sent without a reference, and it is sent again until it is answered, before any other of the person.
 //! - `savings`: a page opened to save a method. `unanswered` counts the requests to open it that may have worked for
 //!   all we know; one that surely did nothing is taken off. `email` is kept only until the page is open.
 //!   `asks_left` counts how often one that is too old, or was given up, is still asked about; a webhook sets it anew.
-//! - `methods`: what was saved. Brand, digits and expiry are emptied with the account; the references stay as long as
-//!   the provider has to be asked. One in `removing` is out of use and waits to be removed at the provider.
-//! - `consents`: the text a person agreed to, word for word, with its version, language and time.
+//! - `methods`: what was saved. Brand, digits and expiry are emptied with the account; the references stay. One in
+//!   `removing` is out of use and waits to be removed at the provider (`methods_schema`).
+//! - `consents`: the text a person agreed to, word for word, with its version, language and time. After the end of the
+//!   account it names neither the person nor the saving.
 //!
 //! States are words without a closed list here, as a constraint of a table that is there cannot be widened:
 //! a saving is `starting`, `open`, `saved`, `declined`, `ended` or `not_known` (nobody could tell in time), a method
-//! `active` or `removing`, a customer `kept`.
+//! `active`, `expired`, `removing` or `removed`, a customer `kept`, `removing` or `removed`.
 //!
-//! Every writer but `due_savings`, which skips what is locked, takes the person's lock (`payments.lock_user`) first and
+//! A saving is deleted 90 days after its end (`savings::EMPTY_SQL`), or with its customer.
+//!
+//! Every writer but `due_savings` and that deletion, which skip what is locked, takes the person's lock (`payments.lock_user`) first and
 //! the provider's secrets next. An event is logged only after the person's lock is held.
 
 use lifecycle::Ddl;

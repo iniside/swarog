@@ -10,26 +10,36 @@ const LANGUAGE_RATIONALE: &str = "a closed vocabulary: payments::consent::curren
 
 const CONSENT_VERSION_RATIONALE: &str = "compared with the one version payments::consent holds: the op answers Conflict for anything else before any statement and any other call, so only that constant is ever stored";
 
-const SAVING_ID_RATIONALE: &str = "an opaque uuid: payments::savings::is_uuid admits only the 36-byte shape of hex digits and hyphens and the op answers NotFound, as for a saving of somebody else, for anything else before any statement; a bound parameter, echoed only when it names a saving of the caller";
+const SAVING_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid admits only the 36-byte shape of hex digits and hyphens and the op answers NotFound, as for a saving of somebody else, for anything else before any statement; a bound parameter, echoed only when it names a saving of the caller";
 
 const RETURN_URL_BASIS: &str = "payments::savings refuses an address over paymentsapi::MAX_RETURN_URL_BYTES as the first statement of Savings::start, before accounts and the database are asked. The \"payments return url\" CapCase drives Methods::start_saving ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
+const METHOD_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid admits only the 36-byte shape of hex digits and hyphens and the call answers as for a method nobody has for anything else before any statement; a bound lookup parameter that is never stored";
+
 /// The input policy of the payments operations that take text.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
-    let external = |method: &str, field: &str, policy| {
+    let row = |method: &str, field: &str, exposure, policy| {
         let key = InputKey {
             wire_method: method.to_owned(),
             wire_field_name: field.to_owned(),
-            exposure: Exposure::External,
+            exposure,
         };
         (key, policy)
     };
+    let external = |method: &str, field: &str, policy| row(method, field, Exposure::External, policy);
     let opaque = |rationale| InputPolicy::Opaque { rationale };
     let return_url = InputPolicy::Validated {
         cap: paymentsapi::MAX_RETURN_URL_BYTES,
         basis: RETURN_URL_BASIS,
     };
     vec![
+        external("payments.removeMethod", "method_id", opaque(METHOD_ID_RATIONALE)),
+        row(
+            "payments.savedMethod",
+            "method_id",
+            Exposure::Wire,
+            opaque(METHOD_ID_RATIONALE),
+        ),
         external("payments.saving", "saving_id", opaque(SAVING_ID_RATIONALE)),
         external("payments.savingConsent", "language", opaque(LANGUAGE_RATIONALE)),
         external(

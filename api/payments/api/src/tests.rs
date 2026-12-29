@@ -24,6 +24,8 @@ fn a_saving_is_the_callers_own_and_its_start_is_never_replayed() {
         .map(|op| (op.method.as_str(), op.path.as_str(), op.auth))
         .collect();
     let expected = [
+        ("payments.myMethods", "/payments/methods", AuthReq::User),
+        ("payments.removeMethod", "/payments/methods/{id}", AuthReq::User),
         ("payments.saving", "/payments/savings/{id}", AuthReq::User),
         ("payments.savingConsent", "/payments/consents/{language}", AuthReq::None),
         ("payments.startSaving", "/payments/savings", AuthReq::User),
@@ -36,6 +38,14 @@ fn a_saving_is_the_callers_own_and_its_start_is_never_replayed() {
         let replayed = op.retry_mode == RetryMode::OnceAfterReconnect;
         assert_eq!(replayed, op.method != "payments.startSaving", "{}", op.method);
     }
+}
+
+#[test]
+fn another_module_asks_for_a_method_without_a_route() {
+    assert!(saved_methods_rpc::describe().ops.is_empty());
+    let wire = saved_methods_rpc::wire_ops();
+    let modes: Vec<_> = wire.iter().map(|op| (op.method, op.retry_mode)).collect();
+    assert_eq!(modes, [("payments.savedMethod", RetryMode::OnceAfterReconnect)]);
 }
 
 /// An answer of a later process with more in it, and one of an open saving, which has no method.

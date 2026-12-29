@@ -463,6 +463,11 @@ impl PaymentProvider for Pretended {
             .await
     }
 
+    async fn holds_customer(&self, customer_ref: &str) -> Result<bool, ProviderError> {
+        let held = "SELECT 'held' FROM payments.fake_customers WHERE ref = $1";
+        Ok(self.ask(sqlx::query_scalar(held).bind(customer_ref)).await?.is_some())
+    }
+
     /// Payments and refunds stay, and a refund of an old payment still works.
     async fn remove_customer(&self, customer_ref: &str) -> Result<(), ProviderError> {
         self.request(sqlx::query_scalar("SELECT payments.fake_remove_customer($1)::text").bind(customer_ref))

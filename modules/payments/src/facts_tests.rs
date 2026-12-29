@@ -217,7 +217,9 @@ async fn a_fact_no_part_of_this_version_keeps_or_can_read_waits() {
     let facts = Facts {
         pool,
         providers: vec![w.provider],
-        taking: Arc::new(Taking),
+        taking: Arc::new(Taking {
+            bus: Arc::new(bus::Bus::new()),
+        }),
     };
     assert_eq!(facts.work_off(10).await.unwrap(), 1);
     let (done, _, why) = w.state().await;

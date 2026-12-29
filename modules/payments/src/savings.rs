@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use bus::{AnyTx, Bus};
 use opsapi::{Error, Identity, Status};
 use paymentsapi::{
-    MethodState, Methods, PaymentMethod, Saving, SavingConsent, StartedSaving, CONSENT_CHANGED, EMAIL_NOT_VERIFIED,
-    GUEST_ACCOUNT, MAX_METHODS_PER_PERSON, MAX_RETURN_URL_BYTES, MAX_SAVINGS_PER_HOUR, NO_PROVIDER, SAVING_PARAMETER,
+    Methods, PaymentMethods, Saving, SavingConsent, StartedSaving, CONSENT_CHANGED, EMAIL_NOT_VERIFIED, GUEST_ACCOUNT,
+    MAX_METHODS_PER_PERSON, MAX_RETURN_URL_BYTES, MAX_SAVINGS_PER_HOUR, NO_PROVIDER, SAVING_PARAMETER,
     TOO_MANY_METHODS, TOO_MANY_SAVINGS,
 };
 use paymentsevents::{MethodChange, MethodChanged, METHOD_CHANGED};
@@ -24,6 +24,7 @@ use tokio::sync::Semaphore;
 use crate::border::{Mode, ProviderAccount, ProviderError, SavedMethod, SavingPage, SavingRequest, SavingState};
 use crate::consent;
 use crate::facts::Taken;
+use crate::methods::{self, is_uuid, method_columns, Gone, MethodRow};
 use crate::registry::{internal, Armed, Registry};
 use crate::settings::{load_setting, return_origins};
 
@@ -59,19 +60,28 @@ WITH ours AS ( \
 ) \
 SELECT EXISTS (SELECT 1 FROM ours WHERE saving_ref = $4) OR NOT EXISTS (SELECT 1 FROM ours)";
 
-/// A method that nobody keeps is surely not ours unless a saving of ours can still bring it, one that was given up
-/// included.
-const REMOVED_SQL: &str = "\
-SELECT NOT EXISTS (SELECT 1 FROM payments.methods WHERE (provider, account, mode, method_ref) = ($1, $2, $3, $4)) \
-   AND NOT EXISTS (SELECT 1 FROM payments.savings \
-                    WHERE (provider, account, mode) = ($1, $2, $3) AND state IN ('starting', 'open', 'not_known'))";
+const READ_SQL: &str = concat!(
+    "SELECT s.state, s.provider, s.account, s.mode, s.saving_ref, ",
+    method_columns!(),
+    " FROM payments.savings s \
+      LEFT JOIN payments.methods m ON m.id = s.method_id AND m.state IN ('active', 'expired') \
+     WHERE s.id = $1 AND s.user_id = $2"
+);
 
-/// A card is good to the end of its month.
-const READ_SQL: &str = "\
-SELECT s.state, s.provider, s.account, s.mode, s.saving_ref, m.id AS method_id, m.brand, m.last_four, m.expiry_month, \
-       m.expiry_year, make_date(m.expiry_year, m.expiry_month, 1) + interval '1 month' <= now() AT TIME ZONE 'UTC' AS expired \
-  FROM payments.savings s LEFT JOIN payments.methods m ON m.id = s.method_id AND m.state = 'active' \
- WHERE s.id = $1 AND s.user_id = $2";
+const CUSTOMER_GONE_SQL: &str = "SELECT * FROM payments.customer_gone($1, $2)";
+
+/// Longer than any webhook of a saving still comes: the facts of webhooks are kept as long.
+const KEPT_DAYS: i32 = 90;
+
+const EMPTY_BATCH: i64 = 500;
+
+const EMPTY_SQL: &str = "\
+WITH old AS ( \
+  SELECT id FROM payments.savings \
+   WHERE settled_at < now() - make_interval(days => $1) AND state NOT IN ('starting', 'open') \
+   ORDER BY settled_at LIMIT $2 FOR UPDATE SKIP LOCKED \
+) \
+DELETE FROM payments.savings s USING old WHERE s.id = old.id";
 
 /// The start of a saving as `payments.saving_request` gives it.
 #[derive(Clone, Deserialize)]
@@ -128,29 +138,8 @@ struct SavingRow {
     account: String,
     mode: String,
     saving_ref: Option<String>,
-    method_id: Option<String>,
-    brand: Option<String>,
-    last_four: Option<String>,
-    expiry_month: Option<i16>,
-    expiry_year: Option<i16>,
-    expired: Option<bool>,
-}
-
-impl SavingRow {
-    fn method(self) -> Option<PaymentMethod> {
-        Some(PaymentMethod {
-            id: self.method_id?,
-            brand: self.brand?,
-            last_four: self.last_four?,
-            expiry_month: self.expiry_month?.try_into().ok()?,
-            expiry_year: self.expiry_year?.try_into().ok()?,
-            state: if self.expired? {
-                MethodState::Expired
-            } else {
-                MethodState::Active
-            },
-        })
-    }
+    #[sqlx(flatten)]
+    method: MethodRow,
 }
 
 pub(crate) struct Savings {
@@ -178,10 +167,6 @@ fn not_now() -> Error {
 
 fn no_such_saving() -> Error {
     Error::not_found("no such saving")
-}
-
-fn is_uuid(id: &str) -> bool {
-    id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
 fn caller(identity: &Identity) -> Result<&str, Error> {
@@ -286,7 +271,8 @@ impl Savings {
         return_origins(origins.as_ref().map(|s| &s.value))
             .check(return_url, MAX_RETURN_URL_BYTES)
             .map_err(Error::invalid)?;
-        // Again once: the operator may change the secrets between the reading and the writing.
+        // Again once: the operator may change the secrets between the reading and the writing, or somebody at the
+        // provider may have deleted the customer.
         for _ in 0..2 {
             let armed = self.registry.current().await?.ok_or_else(no_provider)?;
             match self.begin(user, &armed, &email, return_url, &consent).await? {
@@ -301,7 +287,11 @@ impl Savings {
                             }
                         }
                     }
-                    let page = self.open(&armed, &saving).await?;
+                    let page = match self.open(&armed, &saving).await {
+                        Ok(page) => page,
+                        Err(_) if self.customer_is_gone(&armed, &saving).await? => continue,
+                        Err(e) => return Err(e),
+                    };
                     return Ok(StartedSaving {
                         saving_id: saving.id,
                         url: page.url,
@@ -392,6 +382,33 @@ impl Savings {
         Err(not_now())
     }
 
+    /// Whether no page was opened as the provider holds the customer no more. The next saving makes a new one then.
+    async fn customer_is_gone(&self, armed: &Armed, start: &Start) -> Result<bool, Error> {
+        let Some(customer_ref) = &start.customer_ref else {
+            return Ok(false);
+        };
+        let held = match self.turn().await {
+            Ok(_turn) => armed.provider.holds_customer(customer_ref).await,
+            Err(e) => Err(e),
+        };
+        if held != Ok(false) {
+            return Ok(false);
+        }
+        tracing::warn!(provider = armed.name, saving = %start.id, "payments: the provider holds a customer no more; a new one is made");
+        let mut tx = self.registry.pool.begin().await.map_err(internal)?;
+        let gone: Vec<Gone> = sqlx::query_as(CUSTOMER_GONE_SQL)
+            .bind(&start.id)
+            .bind(customer_ref)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(internal)?;
+        methods::tell(&self.bus, &mut tx, MethodChange::Removed, gone)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(true)
+    }
+
     async fn not_opened(&self, saving: &str, surely: bool, why: &str) -> Result<(), Error> {
         sqlx::query("SELECT payments.saving_not_opened($1, $2, $3)")
             .bind(saving)
@@ -475,6 +492,18 @@ impl Savings {
         Ok(due.len())
     }
 
+    /// What is done once an hour: tells of the cards that have run out and deletes the old savings.
+    pub(crate) async fn tidy(&self) -> Result<(), Error> {
+        methods::expire_due(&self.registry.pool, &self.bus).await?;
+        loop {
+            let gone = sqlx::query(EMPTY_SQL).bind(KEPT_DAYS).bind(EMPTY_BATCH);
+            let gone = gone.execute(&self.registry.pool).await.map_err(internal)?;
+            if gone.rows_affected() < EMPTY_BATCH as u64 {
+                return Ok(());
+            }
+        }
+    }
+
     async fn follow(&self, start: &Start) -> Result<(), Error> {
         let armed = self.registry.of(&start.provider, &start.account).await;
         match (&start.saving_ref, armed) {
@@ -509,7 +538,7 @@ impl Savings {
         Ok(Saving {
             id: saving.to_owned(),
             state: shown_state(&row.state),
-            method: row.method(),
+            method: row.method.method(),
         })
     }
 }
@@ -521,45 +550,19 @@ pub(crate) async fn saving_moved(
     account: &ProviderAccount,
     saving_ref: &str,
 ) -> Result<Taken, Error> {
-    let done = told(conn, MOVED_SQL, provider, account, saving_ref).await?;
+    let done: bool = sqlx::query_scalar(MOVED_SQL)
+        .bind(provider)
+        .bind(&account.id)
+        .bind(account.mode.word())
+        .bind(saving_ref)
+        .fetch_one(conn)
+        .await
+        .map_err(internal)?;
     Ok(if done {
         Taken::Done
     } else {
         Taken::NotYet("a saving that was started has no answer yet; it may be this one".into())
     })
-}
-
-/// A webhook told that a method was removed at the provider. One that is kept here waits, as nothing takes it out of
-/// use yet.
-pub(crate) async fn method_removed(
-    conn: &mut PgConnection,
-    provider: &str,
-    account: &ProviderAccount,
-    method_ref: &str,
-) -> Result<Taken, Error> {
-    let not_ours = told(conn, REMOVED_SQL, provider, account, method_ref).await?;
-    Ok(if not_ours {
-        Taken::Done
-    } else {
-        Taken::NotYet("the method is kept here or a saving may still bring it".into())
-    })
-}
-
-async fn told(
-    conn: &mut PgConnection,
-    sql: &'static str,
-    provider: &str,
-    account: &ProviderAccount,
-    reference: &str,
-) -> Result<bool, Error> {
-    sqlx::query_scalar(sql)
-        .bind(provider)
-        .bind(&account.id)
-        .bind(account.mode.word())
-        .bind(reference)
-        .fetch_one(conn)
-        .await
-        .map_err(internal)
 }
 
 fn shown_state(state: &str) -> paymentsapi::SavingState {
@@ -614,8 +617,17 @@ impl Methods for Savings {
     async fn saving(&self, identity: Identity, saving_id: String) -> Result<Saving, Error> {
         self.read(caller(&identity)?, &saving_id).await
     }
+
+    async fn my_methods(&self, identity: Identity) -> Result<PaymentMethods, Error> {
+        let methods = methods::list(&self.registry.pool, caller(&identity)?).await?;
+        Ok(PaymentMethods { methods })
+    }
+
+    async fn remove_method(&self, identity: Identity, method_id: String) -> Result<(), Error> {
+        methods::remove(&self.registry.pool, &self.bus, caller(&identity)?, &method_id).await
+    }
 }
 
 #[cfg(test)]
 #[path = "savings_tests.rs"]
-mod tests;
+pub(crate) mod tests;

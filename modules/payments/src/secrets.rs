@@ -63,6 +63,8 @@ SELECT what FROM ( \
    WHERE state IN ('starting', 'open') \
   UNION ALL \
   SELECT 'the removal of a payment method', provider, account, mode FROM payments.methods WHERE state = 'removing' \
+  UNION ALL \
+  SELECT 'the removal of a deleted account', provider, account, mode FROM payments.customers WHERE state = 'removing' \
 ) AS open (what, provider, account, mode) \
  WHERE provider = $1 AND (account, mode) <> ($2, $3) LIMIT 1";
 
@@ -119,7 +121,8 @@ pub(crate) async fn load_current(
 
 /// Replaces all secrets of `provider` when they are still at `seen_version`, `None` for a provider that has none,
 /// and nothing is open under another account than the one of `set`, by the statement `open_elsewhere`
-/// ([`OPEN_ELSEWHERE_SQL`]).
+/// ([`OPEN_ELSEWHERE_SQL`]). Secrets of the same account replace none, so nothing is asked then: a removal can wait
+/// under an account that was replaced before.
 pub(crate) async fn save_secrets(
     pool: &PgPool,
     kek: &Kek,
@@ -129,6 +132,11 @@ pub(crate) async fn save_secrets(
     by: &str,
     open_elsewhere: &'static str,
 ) -> anyhow::Result<Saved> {
+    let stored = load_secrets(pool, kek, provider).await?;
+    let replaced = stored
+        .filter(|s| Some(s.version) == seen_version)
+        .and_then(|s| s.set.ok());
+    let same_account = replaced.is_some_and(|old| old.account == set.account);
     let (nonce, sealed) = sealing::seal(kek, &aad(provider), &serde_json::to_vec(set)?)?;
     let statement = match seen_version {
         None => {
@@ -151,6 +159,10 @@ pub(crate) async fn save_secrets(
         .await?;
     if written.rows_affected() != 1 {
         return Ok(Saved::Changed);
+    }
+    if same_account {
+        tx.commit().await?;
+        return Ok(Saved::Done);
     }
     // Asked after the write: its lock on the row has waited for every writer of something open.
     let open: Option<String> = sqlx::query_scalar(open_elsewhere)

@@ -1,6 +1,7 @@
 //! Savings over the test database, a pretended provider that can lose what goes to it, and a scripted `accounts`.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -14,17 +15,18 @@ use sqlx::PgPool;
 
 use super::Savings;
 use crate::border::*;
+use crate::methods::forget_person;
 use crate::pretended::Pretended;
-use crate::purge::purge_user;
 use crate::registry::tests::{account, kek, set, KEK_A};
 use crate::registry::{Kind, NoAccount, Registry, SecretField};
+use crate::removals::Removals;
 use crate::secrets::{save_secrets, Saved, SealedSet, OPEN_ELSEWHERE_SQL};
 use crate::settings::save_setting;
 use crate::test_support::{migrated, unique};
 
 pub(crate) const BACK: &str = "https://shop.test/account?tab=cards#/cards";
 
-/// What becomes of one start of a saving on its way.
+/// What becomes of one start of a saving, or one removal, on its way.
 #[derive(Clone, Copy)]
 pub(crate) enum Fate {
     AnswerLost,
@@ -36,8 +38,33 @@ pub(crate) struct Between {
     fake: Pretended,
     pub(crate) starts: Mutex<Vec<SavingRequest>>,
     pub(crate) fates: Mutex<VecDeque<Fate>>,
-    /// Answers no question how a saving stands.
+    /// What was asked to be removed, by its reference.
+    pub(crate) removals: Mutex<Vec<String>>,
+    /// Answers no question how a saving stands and removes nothing.
     pub(crate) away: AtomicBool,
+}
+
+impl Between {
+    async fn removal(
+        &self,
+        reference: &str,
+        done: impl Future<Output = Result<(), ProviderError>>,
+    ) -> Result<(), ProviderError> {
+        if self.away.load(Ordering::SeqCst) {
+            return Err(ProviderError::NotSent("away".into()));
+        }
+        self.removals.lock().unwrap().push(reference.to_owned());
+        let fate = self.fates.lock().unwrap().pop_front();
+        match fate {
+            None => done.await,
+            Some(Fate::AnswerLost) => {
+                done.await?;
+                Err(ProviderError::Unclear("lost on its way back".into()))
+            }
+            Some(Fate::RequestLost) => Err(ProviderError::Unclear("lost on its way".into())),
+            Some(Fate::Refused) => Err(ProviderError::Refused("not like this".into())),
+        }
+    }
 }
 
 #[async_trait]
@@ -79,11 +106,15 @@ impl PaymentProvider for Between {
     async fn disputes_of(&self, _: &str) -> Result<Vec<HeldDispute>, ProviderError> {
         unreachable!()
     }
-    async fn remove_method(&self, _: &str) -> Result<(), ProviderError> {
-        unreachable!()
+    async fn remove_method(&self, method_ref: &str) -> Result<(), ProviderError> {
+        self.removal(method_ref, self.fake.remove_method(method_ref)).await
     }
-    async fn remove_customer(&self, _: &str) -> Result<(), ProviderError> {
-        unreachable!()
+    async fn holds_customer(&self, customer_ref: &str) -> Result<bool, ProviderError> {
+        self.fake.holds_customer(customer_ref).await
+    }
+    async fn remove_customer(&self, customer_ref: &str) -> Result<(), ProviderError> {
+        self.removal(customer_ref, self.fake.remove_customer(customer_ref))
+            .await
     }
     fn read_webhook(&self, _: &[(String, String)], _: &[u8]) -> Result<Option<WebhookEvent>, ProviderError> {
         unreachable!()
@@ -164,6 +195,7 @@ pub(crate) async fn world(pool: &PgPool) -> World {
         fake: Pretended::new(pool.clone(), "sixteen-letters!"),
         starts: Mutex::default(),
         fates: Mutex::default(),
+        removals: Mutex::default(),
         away: AtomicBool::new(false),
     });
     let registry = Registry {
@@ -266,6 +298,32 @@ impl World {
         }
     }
 
+    /// Has the job of the removals ask once for what waits, as soon as it is due.
+    pub(crate) async fn remove(&self) {
+        let due = "UPDATE payments.removal_tries SET next_try_at = now() WHERE id IN \
+                   (SELECT id FROM payments.methods WHERE user_id = $1 \
+                    UNION SELECT id FROM payments.customers WHERE user_id = $1)";
+        sqlx::query(due).bind(&self.user).execute(&self.pool).await.unwrap();
+        let registry = self.savings.registry.clone();
+        Removals { registry }.remove_due().await.unwrap();
+    }
+
+    /// The state of the person's customer record.
+    pub(crate) async fn customer(&self) -> String {
+        sqlx::query_scalar("SELECT state FROM payments.customers WHERE user_id = $1")
+            .bind(&self.user)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// Saves a card; the id of the method.
+    pub(crate) async fn save(&self) -> String {
+        let started = self.start().await.unwrap();
+        self.finish(&started, "saved").await;
+        self.read(&started.saving_id).await.unwrap().method.unwrap().id
+    }
+
     /// The states of the person's savings, the oldest first.
     pub(crate) async fn states(&self) -> Vec<String> {
         sqlx::query_scalar("SELECT state FROM payments.savings WHERE user_id = $1 ORDER BY created_at")
@@ -299,7 +357,7 @@ impl World {
 
     pub(crate) async fn delete_person(&self) {
         let mut tx = self.pool.begin().await.unwrap();
-        purge_user(&mut tx, &self.user).await.unwrap();
+        forget_person(&mut tx, &self.savings.bus, &self.user).await.unwrap();
         tx.commit().await.unwrap();
     }
 }

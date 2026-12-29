@@ -1,5 +1,5 @@
 //! `paymentsapi` — the payments module's pure, transport-free capability contract: whether real money can be
-//! charged here at all, and how a person saves a payment method. The edge glue lives in `paymentsrpc`.
+//! charged here at all, and how a person saves, sees and removes a payment method. The edge glue lives in `paymentsrpc`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -44,7 +44,7 @@ pub const GUEST_ACCOUNT: &str = "guest_account";
 pub const EMAIL_NOT_VERIFIED: &str = "email_not_verified";
 /// The text was changed since the caller read it: show it again. The status is `Status::Conflict`.
 pub const CONSENT_CHANGED: &str = "consent_changed";
-/// The caller has [`MAX_METHODS_PER_PERSON`]; a page left without an end counts for a day. The status is
+/// The caller has [`MAX_METHODS_PER_PERSON`], without those that have run out; a page left without an end counts for a day. The status is
 /// `Status::Conflict`.
 pub const TOO_MANY_METHODS: &str = "too_many_methods";
 /// The caller started [`MAX_SAVINGS_PER_HOUR`] in the last hour. The status is `Status::Conflict`.
@@ -111,6 +111,12 @@ pub struct Saving {
     pub method: Option<PaymentMethod>,
 }
 
+/// The payment methods of a person, the newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaymentMethods {
+    pub methods: Vec<PaymentMethod>,
+}
+
 /// The payment methods of the caller.
 #[rpc(prefix = "payments")]
 #[async_trait]
@@ -154,6 +160,60 @@ pub trait Methods: Send + Sync {
     )]
     #[retry_safe]
     async fn saving(&self, identity: Identity, saving_id: String) -> Result<Saving, Error>;
+
+    /// The methods of the caller that were not removed, the ones that have run out included.
+    #[http(verb = "GET", path = "/payments/methods", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn my_methods(&self, identity: Identity) -> Result<PaymentMethods, Error>;
+
+    /// Takes a method of the caller out of use for good, at once. The provider is asked to remove it too, for as long as
+    /// that takes. Again is no error; `Status::NotFound` for a method of somebody else.
+    #[http(
+        verb = "DELETE",
+        path = "/payments/methods/{id}",
+        auth = "user",
+        success = 204,
+        path_args(method_id = "id")
+    )]
+    #[retry_safe]
+    async fn remove_method(&self, identity: Identity, method_id: String) -> Result<(), Error>;
+}
+
+/// How a method stands for a module that charges it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldMethodState {
+    Active,
+    /// Its card has run out.
+    Expired,
+    /// Removed by its owner, with the account or at the provider: it can never be charged again.
+    Removed,
+}
+
+/// A method as another module may know it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldMethod {
+    pub id: String,
+    /// Its owner: a caller compares it with the person it acts for.
+    pub user_id: String,
+    /// Where it is kept.
+    pub provider: String,
+    pub state: HeldMethodState,
+    /// With `last_four` what a person knows it by; `None` after the end of the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_four: Option<String>,
+}
+
+/// The payment methods for another module, by a call without a route.
+#[rpc(prefix = "payments")]
+#[async_trait]
+pub trait SavedMethods: Send + Sync {
+    /// The method `method_id`; `Ok(None)` when there never was one. An error is no answer, `Status::NotFound` included:
+    /// a peer that does not know the call gives it.
+    #[retry_safe]
+    async fn saved_method(&self, method_id: String) -> Result<Option<HeldMethod>, Error>;
 }
 
 #[cfg(test)]

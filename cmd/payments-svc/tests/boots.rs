@@ -14,7 +14,7 @@ use bus::AnyTx;
 use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
-use paymentsapi::{Methods, ProviderStatus, Providers, SavingState, GUEST_ACCOUNT};
+use paymentsapi::{HeldMethodState, Methods, ProviderStatus, Providers, SavedMethods, SavingState, GUEST_ACCOUNT};
 
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
@@ -206,6 +206,8 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
             a_method_is_saved(caller, &pool, http_port).await;
             delete_account(&pool, BOB).await;
             wait_marked(&pool, &[ANN, BOB], &svc).await;
+            delete_account(&pool, CAT).await;
+            wait_for(&pool, "SELECT state = 'removed' FROM payments.customers").await;
         }
     }
 
@@ -305,7 +307,7 @@ async fn a_method_is_saved(caller: Arc<dyn Caller>, pool: &sqlx::PgPool, http_po
     let outcome = portal.invoke(listed).await.unwrap();
     assert!(matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}");
 
-    let methods = paymentsrpc::methods_rpc::Client::new(caller);
+    let methods = paymentsrpc::methods_rpc::Client::new(caller.clone());
     let consent = methods.saving_consent("en".into()).await.unwrap();
     let start = |user: &str| {
         let back = "https://shop.test/account".to_owned();
@@ -336,6 +338,25 @@ async fn a_method_is_saved(caller: Arc<dyn Caller>, pool: &sqlx::PgPool, http_po
     .await
     .unwrap();
     assert_eq!(saving.method.unwrap().id, told);
+
+    // Its owner sees and removes it, another module asks for it, and the job has the provider remove it.
+    let mine = methods.my_methods(Identity::user(CAT)).await.unwrap().methods;
+    assert_eq!(mine.iter().map(|m| &m.id).collect::<Vec<_>>(), [&told]);
+    let stranger = methods.remove_method(Identity::user(ANN), told.clone()).await;
+    assert_eq!(stranger.unwrap_err().status, Status::NotFound);
+    methods.remove_method(Identity::user(CAT), told.clone()).await.unwrap();
+    let lookup = paymentsrpc::saved_methods_rpc::Client::new(caller);
+    let held = lookup.saved_method(told).await.unwrap().unwrap();
+    assert_eq!((held.user_id.as_str(), held.state), (CAT, HeldMethodState::Removed));
+    wait_for(pool, "SELECT state = 'removed' FROM payments.methods").await;
+}
+
+async fn wait_for(pool: &sqlx::PgPool, sql: &'static str) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    while !sqlx::query_scalar::<_, bool>(sql).fetch_one(pool).await.unwrap() {
+        assert!(Instant::now() < deadline, "never true: {sql}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// The process serves the page of the pretended provider at the path gateway-svc forwards.

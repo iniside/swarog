@@ -3,11 +3,11 @@
 //!
 //! A provider is reached through one border (`border`). `registry` knows the providers of this build and which of
 //! them can be used. A person saves a card on the provider's page (`savings`, asked about by `savings_job`) after agreeing
-//! to a text (`consent`). The only provider is pretended (`pretended`), with a page of its own. The secrets of a provider
-//! are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
+//! to a text (`consent`), and removes it again (`methods`, `removals`). The only provider is pretended (`pretended`),
+//! with a page of its own. The secrets of a provider are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. A provider tells what happened by webhooks
-//! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted` marks the account (`purge`). The tables,
-//! and the rules each writer of them keeps, are described in `schema`.
+//! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted`
+//! marks the account (`purge`) and has what is kept of it at the providers removed. The tables, and the rules each writer of them keeps, are described in `schema`.
 
 mod admin;
 pub mod border;
@@ -20,9 +20,12 @@ mod fake_page;
 mod fake_schema;
 mod fake_sender;
 mod job;
+mod methods;
+mod methods_schema;
 mod pretended;
 mod purge;
 mod registry;
+mod removals;
 mod savings;
 mod savings_job;
 mod savings_schema;
@@ -39,14 +42,16 @@ use accountsapi::Contacts;
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
 use opsapi::Error;
-use paymentsapi::{Methods, ProviderStatus, Providers};
+use paymentsapi::{Methods, ProviderStatus, Providers, SavedMethods};
 use sealing::Kek;
 
 use crate::facts::{Facts, Taking};
 use crate::fake::Fake;
 use crate::fake_sender::FakeSender;
 use crate::job::Job;
+use crate::methods::Lookup;
 use crate::registry::Registry;
+use crate::removals::Removals;
 use crate::savings::Savings;
 use crate::webhooks::{Webhooks, HELD_CHARGE_SQL};
 
@@ -92,6 +97,12 @@ impl PaymentsModule {
         })
     }
 
+    fn lookup(&self) -> Arc<Lookup> {
+        Arc::new(Lookup {
+            pool: self.registry().pool.clone(),
+        })
+    }
+
     fn savings(&self) -> Arc<Savings> {
         self.savings
             .get()
@@ -127,6 +138,8 @@ impl Module for PaymentsModule {
             .map_err(|_| anyhow::anyhow!("payments.register ran twice"))?;
         ctx.registry()
             .provide::<dyn Methods>(paymentsapi::methods_rpc::REGISTRY_KEY, savings);
+        ctx.registry()
+            .provide::<dyn SavedMethods>(paymentsapi::saved_methods_rpc::REGISTRY_KEY, self.lookup());
         Ok(())
     }
 
@@ -164,6 +177,12 @@ impl Module for PaymentsModule {
             edge::EdgeReg::new(move |server| paymentsrpc::methods_rpc::register_server(server, savings)),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::methods_rpc::describe());
+        let lookup = self.lookup();
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| paymentsrpc::saved_methods_rpc::register_server(server, lookup)),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, paymentsrpc::saved_methods_rpc::describe());
         ctx.bus().on_tx(
             purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
@@ -171,6 +190,18 @@ impl Module for PaymentsModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purge::purge_user(conn, &e.user_id).await
+                })
+            },
+        );
+        let bus = ctx.bus().clone();
+        ctx.bus().on_tx(
+            purge::USER_DELETED_METHODS_SUB,
+            &accountsevents::USER_DELETED,
+            move |mut delivery, e: accountsevents::UserDeleted| {
+                let bus = bus.clone();
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    methods::forget_person(conn, &bus, &e.user_id).await
                 })
             },
         );
@@ -194,7 +225,7 @@ impl Module for PaymentsModule {
         Ok(())
     }
 
-    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+    async fn start(&self, ctx: &Context) -> anyhow::Result<()> {
         let registry = self.registry();
         if registry.kek.is_none() {
             tracing::warn!("payments: {SECRETS_KEK_ENV} is not set, so no payment provider can be armed");
@@ -202,7 +233,7 @@ impl Module for PaymentsModule {
         let facts = Facts {
             pool: registry.pool.clone(),
             providers: registry.kinds.iter().map(|k| k.name()).collect(),
-            taking: Arc::new(Taking),
+            taking: Arc::new(Taking { bus: ctx.bus().clone() }),
         };
         let sender = FakeSender {
             fake: Fake {
@@ -211,10 +242,12 @@ impl Module for PaymentsModule {
             webhooks: self.webhooks(),
         };
         let savings = self.savings();
+        let removals = Removals { registry };
         let died = &self.jobs_died;
         self.jobs.lock().unwrap().extend([
             Job::spawn("webhooks", died.clone(), move |stop| worker::run(facts, sender, stop)),
             Job::spawn("savings", died.clone(), move |stop| savings_job::run(savings, stop)),
+            Job::spawn("removals", died.clone(), move |stop| removals::run(removals, stop)),
         ]);
         Ok(())
     }

@@ -6,12 +6,14 @@ use paymentsapi::*;
 
 paymentsapi::payments_providers_meta!(rpc_macro::generate_glue);
 paymentsapi::payments_methods_meta!(rpc_macro::generate_glue);
+paymentsapi::payments_saved_methods_meta!(rpc_macro::generate_glue);
 
 /// The client-registration closures for a process where `payments` lives in a PEER process, consumed by
-/// [`remote::Stub`]: `Providers` and `Methods`, each under its trait's canonical registry key.
+/// [`remote::Stub`]: `Providers`, `Methods` and `SavedMethods`, each under its trait's canonical registry key.
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
     vec![
         Box::new(|ctx, caller| providers_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| methods_rpc::provide_remote(ctx.registry(), caller)),
+        Box::new(|ctx, caller| saved_methods_rpc::provide_remote(ctx.registry(), caller)),
     ]
 }
