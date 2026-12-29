@@ -13,6 +13,8 @@ mod policy_lorehub_changes;
 mod policy_lorehub_merges;
 #[path = "policy_lorehub_suggestions.rs"]
 mod policy_lorehub_suggestions;
+#[path = "policy_loyalty.rs"]
+mod policy_loyalty;
 #[path = "policy_opinions.rs"]
 mod policy_opinions;
 #[path = "policy_payments.rs"]
@@ -114,6 +116,7 @@ pub fn entries() -> Vec<Entry> {
         policy_companies::entry(),
         policy_payments::entry(),
         policy_subscriptions::entry(),
+        policy_loyalty::entry(),
         config(),
         erp(),
         friends(),
@@ -980,6 +983,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     rows.extend(policy_store_recurring::input_policies());
     rows.extend(policy_store_refunds::input_policies());
     rows.extend(policy_subscriptions::input_policies());
+    rows.extend(policy_loyalty::input_policies());
     rows.extend(policy_wishes::input_policies());
     rows
 }

@@ -354,6 +354,8 @@ lorehub.updateDetails	shown_topics	external
 lorehub.updateDetails	topics	external
 lorehub.users	ids	external
 lorehub.users	repository	external
+loyalty.myHistory	cursor	external
+loyalty.orderPoints	order_id	external
 match.report	Loser	external
 match.report	ReportId	external
 match.report	Winner	external

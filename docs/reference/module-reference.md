@@ -193,6 +193,11 @@ the secrets of its providers, answers whether one is armed, receives their webho
 `subscriptions` (`SubscriptionsModule` `modules/subscriptions/src/lib.rs`) will deliver products of the shop again and again; today
 the operator prepares the offers, and it answers that nothing can be subscribed to. See [subscriptions](subscriptions.md).
 
+## Loyalty
+
+`loyalty` (`LoyaltyModule` `modules/loyalty/src/lib.rs`) will give points for what a person buys in the shop; today it only answers
+that points are switched off. See [loyalty](loyalty.md).
+
 ## Reading order
 
 Post-split, numbered, maps to files:

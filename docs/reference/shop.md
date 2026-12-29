@@ -5,7 +5,7 @@ The real-world shop sells physical goods. Six modules carry it: `store` (catalog
 customer keeps on a list and the alerts they ask for), `companies` (the companies that buy and who may buy for them) and
 `erp` (a sync with the seller's ERP). A seventh, `shop`
 (`demos/shop`), serves the built storefront app. The profile also hosts `payments`, which belongs to no product:
-[payments.md](payments.md), and `subscriptions`, where nothing can be subscribed to yet: [subscriptions.md](subscriptions.md). The plan is
+[payments.md](payments.md), and `subscriptions`, where nothing can be subscribed to yet: [subscriptions.md](subscriptions.md), and `loyalty`, whose points are switched off: [loyalty.md](loyalty.md). The plan is
 [2026-12-20-0750-real-world-shop-plan.md](../plans/2026-12-20-0750-real-world-shop-plan.md); the decisions it builds on
 are in [the store decisions](../design/2026-12-12-1034-store-module-decisions-summary.md). The in-game store (wallet
 currency packs, inventory items) is not built. The Stripe provider has its own page:
@@ -29,7 +29,7 @@ Anchors: `api/store/api/src/lib.rs:216-340`, `api/store/events/src/lib.rs:57-60`
 The calls go one way: `erp` calls `store` and `shipping`, `shipping`, `opinions` and `wishes` require `store`, `wishes` also `accounts`, `companies` only `accounts`, and `store` asks `companies` only when a request names a company. Products and
 stock reach `store` through `CatalogFeed`; order facts leave it as the four durable events, which carry no address.
 
-`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `companies`, `payments` ([payments.md](payments.md); the shop does not use it yet), `subscriptions`, `notifications` (the shipped and delivered notices),
+`profile-shop` in `cmd/server/Cargo.toml:42` is `store`, `shipping`, `opinions`, `wishes`, `companies`, `payments` ([payments.md](payments.md); the shop does not use it yet), `subscriptions`, `loyalty`, `notifications` (the shipped and delivered notices),
 `mail` (password reset, order mail, product alerts, invitations to companies), `erp` and `shop`; `profile-full` holds all of them too. `shop` is monolith-only: it has no `cmd/shop-svc`
 (`demos/shop/src/lib.rs:1-5`).
 
@@ -48,7 +48,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 | `subscriptions-svc` | `STORE_EDGE_ADDR`, `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) | `cmd/subscriptions-svc/src/main.rs` |
 | `erp-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) | `cmd/erp-svc/src/main.rs:17-18` |
 | `admin-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `ERP_EDGE_ADDR` (default `127.0.0.1:9025`), `OPINIONS_EDGE_ADDR`, `WISHES_EDGE_ADDR`, `COMPANIES_EDGE_ADDR`, `PAYMENTS_EDGE_ADDR`, `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`) | the shop's admin pages; `cmd/admin-svc/src/main.rs` |
-| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`), `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`), `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`), `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`); `STORE_HTTP_ADDR`, `PAYMENTS_HTTP_ADDR` | `PAYMENTS_HTTP_ADDR` is the origin of `/payments/pretended` and `/payments/webhooks` ([payments.md](payments.md)); `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
+| `gateway-svc` | `STORE_EDGE_ADDR`, `SHIPPING_EDGE_ADDR`, `OPINIONS_EDGE_ADDR` (default `127.0.0.1:9026`), `WISHES_EDGE_ADDR` (default `127.0.0.1:9027`), `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`), `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`), `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`), `LOYALTY_EDGE_ADDR` (default `127.0.0.1:9031`); `STORE_HTTP_ADDR`, `PAYMENTS_HTTP_ADDR` | `PAYMENTS_HTTP_ADDR` is the origin of `/payments/pretended` and `/payments/webhooks` ([payments.md](payments.md)); `STORE_HTTP_ADDR` is the origin that serves `/store/webhooks`, `/store/pay` and `/store/media`; blank (the default) answers 404. `cmd/gateway-svc/src/addrs.rs` |
 
 The provider's webhook therefore reaches `store-svc` through gateway-svc, and `STORE_HTTP_ADDR` must name store-svc's
 HTTP address. The fleets of `tools/processctl` run store-svc's HTTP on 8105.

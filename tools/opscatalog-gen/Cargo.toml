@@ -39,6 +39,7 @@ wishesapi = { workspace = true }
 companiesapi = { workspace = true }
 paymentsapi = { workspace = true }
 subscriptionsapi = { workspace = true }
+loyaltyapi = { workspace = true }
 webhooksapi = { workspace = true }
 controlplane = { workspace = true }
 anyhow = { workspace = true }

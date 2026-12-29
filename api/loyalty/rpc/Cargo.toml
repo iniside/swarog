@@ -1,0 +1,16 @@
+[package]
+name = "loyaltyrpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+loyaltyapi = { workspace = true }
+opsapi = { workspace = true }
+edge = { workspace = true }
+registry = { workspace = true }
+remote = { workspace = true }
+rpc-macro = { workspace = true }
+async-trait = { workspace = true }
+serde_json = { workspace = true }

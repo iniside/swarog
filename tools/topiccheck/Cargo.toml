@@ -85,6 +85,7 @@ companiesapi = { workspace = true }
 paymentsapi = { workspace = true }
 paymentsevents = { workspace = true }
 subscriptionsapi = { workspace = true }
+loyaltyapi = { workspace = true }
 webhooksapi = { workspace = true }
 
 # The SUBSCRIBE sites — the full monolith module set, single-sourced (Step 3,

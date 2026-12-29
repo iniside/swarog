@@ -259,13 +259,15 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("payments.savingConsent", STOREFRONT_ONLY),
     ("payments.startSaving", STOREFRONT_ONLY),
     ("payments.saving", STOREFRONT_ONLY),
-    (
-        "subscriptions.listOffers",
-        "no page of the shop asks it yet; dev-key-server reaches it",
-    ),
+    ("subscriptions.listOffers", NO_PAGE_YET),
+    ("loyalty.myPoints", NO_PAGE_YET),
+    ("loyalty.myHistory", NO_PAGE_YET),
+    ("loyalty.orderPoints", NO_PAGE_YET),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";
+
+const NO_PAGE_YET: &str = "no page of the shop asks it yet; dev-key-server reaches it";
 
 const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";
 

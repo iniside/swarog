@@ -1210,6 +1210,7 @@ dependencies = [
  "leaderboard-svc",
  "lifecycle",
  "lorehub-svc",
+ "loyalty-svc",
  "mail-svc",
  "match-svc",
  "notifications-svc",
@@ -4141,6 +4142,73 @@ dependencies = [
 ]
 
 [[package]]
+name = "loyalty"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "async-trait",
+ "bus",
+ "edge",
+ "lifecycle",
+ "loyaltyapi",
+ "loyaltyrpc",
+ "opsapi",
+ "sqlx",
+ "testdb",
+ "tokio",
+]
+
+[[package]]
+name = "loyalty-svc"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "app",
+ "asyncevents",
+ "bus",
+ "edge",
+ "lifecycle",
+ "loyalty",
+ "loyaltyapi",
+ "loyaltyrpc",
+ "metrics",
+ "opsapi",
+ "reqwest",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "loyaltyapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "loyaltyrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "loyaltyapi",
+ "opsapi",
+ "registry",
+ "remote",
+ "rpc-macro",
+ "serde_json",
+]
+
+[[package]]
 name = "lru-slab"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4806,6 +4874,7 @@ dependencies = [
  "inventoryapi",
  "leaderboardapi",
  "lorehubapi",
+ "loyaltyapi",
  "matchapi",
  "notificationsapi",
  "opinionsapi",
@@ -6536,6 +6605,7 @@ dependencies = [
  "leaderboard",
  "lifecycle",
  "lorehub",
+ "loyalty",
  "mail",
  "match_module",
  "metrics",
@@ -7836,6 +7906,7 @@ dependencies = [
  "lifecycle",
  "lorehubapi",
  "lorehubevents",
+ "loyaltyapi",
  "mailevents",
  "matchapi",
  "matchevents",

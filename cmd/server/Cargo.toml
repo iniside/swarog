@@ -33,13 +33,13 @@ path = "src/main.rs"
 [features]
 default = ["profile-full"]
 # desc: every module and the dev demo SPA (the default build)
-profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lorehub", "review", "tracker", "store", "shipping", "opinions", "wishes", "companies", "payments", "subscriptions", "erp", "webhooks", "webui", "shop"]
+profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lorehub", "review", "tracker", "store", "shipping", "opinions", "wishes", "companies", "payments", "subscriptions", "loyalty", "erp", "webhooks", "webui", "shop"]
 # desc: a Lore server: repositories, merge-request review, the project tracker, review notifications, outbound webhooks and the audit ledger
 profile-lorehub = ["lorehub", "review", "tracker", "audit", "notifications", "webhooks"]
 # desc: a game backend: every game module, the audit ledger and mail, no Lore
 profile-game = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party"]
-# desc: a real-world shop: the store with its payment providers, shipping, product reviews, wish lists, company buyers, saved payment methods, subscriptions to products, its notices, outbound mail and the ERP sync
-profile-shop = ["store", "shipping", "opinions", "wishes", "companies", "payments", "subscriptions", "notifications", "mail", "erp", "shop"]
+# desc: a real-world shop: the store with its payment providers, shipping, product reviews, wish lists, company buyers, saved payment methods, subscriptions to products, loyalty points, its notices, outbound mail and the ERP sync
+profile-shop = ["store", "shipping", "opinions", "wishes", "companies", "payments", "subscriptions", "loyalty", "notifications", "mail", "erp", "shop"]
 config = ["dep:config"]
 characters = ["dep:characters", "config"]
 inventory = ["dep:inventory", "characters", "config"]
@@ -64,6 +64,7 @@ wishes = ["dep:wishes", "store"]
 companies = ["dep:companies"]
 payments = ["dep:payments"]
 subscriptions = ["dep:subscriptions", "store", "payments"]
+loyalty = ["dep:loyalty"]
 erp = ["dep:erp", "store", "shipping"]
 webhooks = ["dep:webhooks"]
 webui = ["dep:webui"]
@@ -104,6 +105,7 @@ wishes = { workspace = true, optional = true }
 companies = { workspace = true, optional = true }
 payments = { workspace = true, optional = true }
 subscriptions = { workspace = true, optional = true }
+loyalty = { workspace = true, optional = true }
 erp = { workspace = true, optional = true }
 webhooks = { workspace = true, optional = true }
 webui = { workspace = true, optional = true }

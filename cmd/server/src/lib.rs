@@ -107,6 +107,8 @@ pub fn modules(
         Box::new(payments::PaymentsModule::new()), // saved payment methods and whether real money can be charged, for any product: schema "payments", consumes accounts' Contacts
         #[cfg(feature = "subscriptions")]
         Box::new(subscriptions::SubscriptionsModule::new()), // products delivered again and again: schema "subscriptions"
+        #[cfg(feature = "loyalty")]
+        Box::new(loyalty::LoyaltyModule::new()), // points for what a person bought in the shop: schema "loyalty"
         #[cfg(feature = "erp")]
         Box::new(erp::ErpModule::new()), // ERP integration: schema "erp", sends paid orders out and syncs products, stock and pickings in
         #[cfg(feature = "webhooks")]
