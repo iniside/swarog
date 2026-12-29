@@ -4,7 +4,9 @@
 //! verify stage. DB-free: `defined_topics()` reads statics and `route_bindings()` is
 //! impl-free.
 
-use super::checks::{event_sample_drift, option_none_gaps, scan_option_fields};
+use std::collections::BTreeMap;
+
+use super::checks::{event_sample_drift, option_none_gaps, scan_option_fields, NoneShape};
 use super::*;
 
 /// The committed golden must exist and match the live `define(...)` +
@@ -218,7 +220,10 @@ pub struct Payload {
     let fields = scan_option_fields(text);
     assert_eq!(
         fields,
-        BTreeSet::from(["maybe".to_string(), "also_maybe".to_string()]),
+        BTreeMap::from([
+            ("maybe".to_string(), NoneShape::Null),
+            ("also_maybe".to_string(), NoneShape::Null),
+        ]),
         "exactly the two real Option fields, no comment phantoms"
     );
 }
@@ -228,7 +233,7 @@ pub struct Payload {
 /// adding a None sample clears it.
 #[test]
 fn option_none_gaps_flags_an_option_field_with_no_null_sample() {
-    let fields = BTreeSet::from(["maybe".to_string()]);
+    let fields = BTreeMap::from([("maybe".to_string(), NoneShape::Null)]);
     // Only a populated sample -- the None case is uncovered.
     let populated = vec![("x.topic", 1u32, serde_json::json!({ "maybe": "v", "req": "r" }))];
     let gaps = option_none_gaps("api/fixture/events", &fields, &populated);
@@ -246,8 +251,124 @@ fn option_none_gaps_flags_an_option_field_with_no_null_sample() {
     assert!(option_none_gaps("fixture", &fields, &with_null).is_empty());
 }
 
-/// The gate-path tripwire passes on the real tree: the only Option field across all
-/// events crates (configevents::Changed.value) has its None sample.
+/// Only the `Option::is_none` skip directly above a field marks it `Omitted`; it does not
+/// leak to the next field, and a name also declared without it stays `Null`.
+#[test]
+fn scan_option_fields_reads_the_skip_attribute_of_its_own_field() {
+    let text = "\
+pub struct A {
+    #[serde(default, skip_serializing_if = \"Option::is_none\")]
+    /// Doc between attribute and field.
+    pub left_out: Option<String>,
+    pub after: Option<String>,
+    #[serde(default)]
+    pub defaulted: Option<String>,
+    #[serde(skip_serializing_if = \"is_boring\")]
+    pub other_rule: Option<String>,
+    #[serde(skip_serializing_if = \"Option::is_none\")]
+    pub mixed: Option<String>,
+}
+pub struct B {
+    pub mixed: Option<String>,
+}
+";
+    assert_eq!(
+        scan_option_fields(text),
+        BTreeMap::from([
+            ("left_out".to_string(), NoneShape::Omitted),
+            ("after".to_string(), NoneShape::Null),
+            ("defaulted".to_string(), NoneShape::Null),
+            ("other_rule".to_string(), NoneShape::Null),
+            ("mixed".to_string(), NoneShape::Null),
+        ])
+    );
+}
+
+fn gaps_of(shape: NoneShape, samples: &[(&'static str, u32, serde_json::Value)]) -> usize {
+    let fields = BTreeMap::from([("maybe".to_string(), shape)]);
+    option_none_gaps("api/fixture/events", &fields, samples).len()
+}
+
+/// A left-out field is covered by one sample with it and one without, in either order and
+/// also inside a nested object or array element.
+#[test]
+fn option_none_gaps_accepts_an_omitted_field_shown_both_ways() {
+    for (filled, empty) in [
+        (
+            serde_json::json!({ "maybe": "v", "req": 1 }),
+            serde_json::json!({ "req": 1 }),
+        ),
+        (
+            serde_json::json!({ "inner": { "maybe": "v" } }),
+            serde_json::json!({ "inner": {} }),
+        ),
+        (
+            serde_json::json!({ "rows": [{ "maybe": "v" }] }),
+            serde_json::json!({ "rows": [{ "req": 1 }] }),
+        ),
+    ] {
+        let forward = [("x.topic", 1, filled.clone()), ("x.topic", 1, empty.clone())];
+        let backward = [("x.topic", 1, empty), ("x.topic", 1, filled)];
+        assert_eq!(gaps_of(NoneShape::Omitted, &forward), 0, "{forward:?}");
+        assert_eq!(gaps_of(NoneShape::Omitted, &backward), 0, "{backward:?}");
+    }
+}
+
+/// Every one-sided case of a left-out field is still a gap.
+#[test]
+fn option_none_gaps_flags_an_omitted_field_not_shown_both_ways() {
+    let with = serde_json::json!({ "maybe": "v", "req": 1 });
+    let without = serde_json::json!({ "req": 1 });
+    let cases = [
+        (
+            "never empty",
+            vec![("x.topic", 1, with.clone()), ("x.topic", 1, with.clone())],
+        ),
+        (
+            "never filled",
+            vec![("x.topic", 1, without.clone()), ("x.topic", 1, without.clone())],
+        ),
+        (
+            "null is not filled",
+            vec![
+                ("x.topic", 1, serde_json::json!({ "maybe": null })),
+                ("x.topic", 1, without.clone()),
+            ],
+        ),
+        (
+            "empty only in another event",
+            vec![("x.topic", 1, with.clone()), ("y.topic", 1, without.clone())],
+        ),
+        (
+            "empty only in another version",
+            vec![("x.topic", 1, with), ("x.topic", 2, without)],
+        ),
+        (
+            "the whole parent is empty",
+            vec![
+                ("x.topic", 1, serde_json::json!({ "inner": { "maybe": "v" } })),
+                ("x.topic", 1, serde_json::json!({ "inner": null })),
+            ],
+        ),
+    ];
+    for (name, samples) in cases {
+        assert_eq!(gaps_of(NoneShape::Omitted, &samples), 1, "{name}");
+    }
+}
+
+/// A field that is not left out by its declaration gets no credit for a sample without it:
+/// only an explicit null shows it empty.
+#[test]
+fn option_none_gaps_ignores_a_missing_key_of_a_field_that_is_always_written() {
+    let samples = [
+        ("x.topic", 1, serde_json::json!({ "maybe": "v", "req": 1 })),
+        ("x.topic", 1, serde_json::json!({ "req": 1 })),
+    ];
+    assert_eq!(gaps_of(NoneShape::Null, &samples), 1);
+}
+
+/// The gate-path tripwire passes on the real tree: every Option field of the events crates
+/// has its None case sampled, `OrderPaid.company_id` as a left-out key.
 #[test]
 fn self_check_option_none_samples_passes_on_real_crate() {
     self_check_option_none_samples().expect("every Option payload field must have a None-covering golden sample");

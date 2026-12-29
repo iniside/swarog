@@ -2,10 +2,18 @@
 //! against the source it copies (the `#[rpc]` traits on disk, the defined topics, the
 //! events crates' `Option` payload fields).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{event_samples, event_samples_by_crate, flatten_shape};
 use crate::workspace_root;
+
+/// How an `Option` payload field looks on the wire when it is `None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoneShape {
+    Null,
+    /// `skip_serializing_if = "Option::is_none"`: the key is left out.
+    Omitted,
+}
 
 /// Text-scan tripwire input (a comment-filtered line scan, NO lexer): every field
 /// declared `pub <name>: Option<` on one line. Its tolerance: a `//`-leading line is
@@ -13,14 +21,24 @@ use crate::workspace_root;
 /// field declaration or a `#[serde(rename)]`d Option field (whose sample key would
 /// differ from the Rust name) is out of scope — neither exists in any events crate
 /// today, and introducing one lands here as a loud false-fail to resolve consciously,
-/// not a silent pass.
-pub(super) fn scan_option_fields(text: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
+/// not a silent pass. The `skip_serializing_if` attribute is read only from a one-line
+/// `#[...]` above the field, and a name declared both with and without it counts as
+/// `Null`: both fall to the stricter demand.
+pub(super) fn scan_option_fields(text: &str) -> BTreeMap<String, NoneShape> {
+    let mut out = BTreeMap::new();
+    let mut shape = NoneShape::Null;
     for line in text.lines() {
         let t = line.trim_start();
         if t.starts_with("//") {
             continue;
         }
+        if t.starts_with("#[") {
+            if t.contains("skip_serializing_if = \"Option::is_none\"") {
+                shape = NoneShape::Omitted;
+            }
+            continue;
+        }
+        let shape = std::mem::replace(&mut shape, NoneShape::Null);
         let Some(rest) = t.strip_prefix("pub ") else { continue };
         let Some((name, ty)) = rest.split_once(':') else {
             continue;
@@ -30,18 +48,43 @@ pub(super) fn scan_option_fields(text: &str) -> BTreeSet<String> {
             && !name.is_empty()
             && name.chars().all(|c| c.is_alphanumeric() || c == '_')
         {
-            out.insert(name.to_string());
+            out.entry(name.to_string())
+                .and_modify(|seen| {
+                    if shape == NoneShape::Null {
+                        *seen = NoneShape::Null;
+                    }
+                })
+                .or_insert(shape);
         }
     }
     out
 }
 
+/// Whether `filled` carries `field` with a value where `empty` has the same object
+/// without that key. Arrays compare their first element, as `flatten_shape` does.
+fn shows_omission(field: &str, filled: &serde_json::Value, empty: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (filled, empty) {
+        (Value::Object(f), Value::Object(e)) => {
+            (f.get(field).is_some_and(|v| !v.is_null()) && !e.contains_key(field))
+                || f.iter()
+                    .any(|(k, v)| e.get(k).is_some_and(|other| shows_omission(field, v, other)))
+        }
+        (Value::Array(f), Value::Array(e)) => match (f.first(), e.first()) {
+            (Some(f), Some(e)) => shows_omission(field, f, e),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The pure core of the Option-None tripwire: for one crate's scanned Option fields,
-/// require that flattening the crate's samples yields a `…<field>:null` leaf for each —
-/// i.e. at least one sample carries the field as `None`. Returns per-field gap messages.
+/// require a sample of each one's `None` case. A `Null` field needs a `…<field>:null`
+/// leaf; an `Omitted` one needs two samples of the same event, one with the field filled
+/// and one without its key. Returns per-field gap messages.
 pub(super) fn option_none_gaps(
     source: &str,
-    option_fields: &BTreeSet<String>,
+    option_fields: &BTreeMap<String, NoneShape>,
     samples: &[(&'static str, u32, serde_json::Value)],
 ) -> Vec<String> {
     let mut leaves = BTreeSet::new();
@@ -50,16 +93,28 @@ pub(super) fn option_none_gaps(
     }
     option_fields
         .iter()
-        .filter(|f| {
-            let needle = format!(".{f}:null");
-            !leaves.iter().any(|l| l.ends_with(&needle))
+        .filter(|(f, shape)| match shape {
+            NoneShape::Null => {
+                let needle = format!(".{f}:null");
+                !leaves.iter().any(|l| l.ends_with(&needle))
+            }
+            NoneShape::Omitted => !samples.iter().any(|(topic, version, filled)| {
+                samples
+                    .iter()
+                    .any(|(t, v, empty)| (t, v) == (topic, version) && shows_omission(f, filled, empty))
+            }),
         })
-        .map(|f| {
-            format!(
+        .map(|(f, shape)| match shape {
+            NoneShape::Null => format!(
                 "events source {source} field `{f}` is Option but no golden \
                  sample covers its None case -- add a None-populated sample to that \
                  crate's golden_samples()"
-            )
+            ),
+            NoneShape::Omitted => format!(
+                "events source {source} field `{f}` is an Option left out when None but no \
+                 event has both a golden sample with it filled and one without it -- add the \
+                 missing one to that crate's golden_samples()"
+            ),
         })
         .collect()
 }
@@ -69,10 +124,10 @@ pub(super) fn option_none_gaps(
 /// crate would silently reopen the Option→T blindness. This scans every
 /// `api/*/events/src/lib.rs` and `core/controlplane/src/events.rs` for
 /// `pub <name>: Option<` fields and fails the run with a per-field fix unless that
-/// crate's samples pin the field's `:null` shape. A crate with Option fields that is
+/// crate's samples show the field's `None` case. A crate with Option fields that is
 /// missing from [`event_samples_by_crate`] is itself a finding.
 pub(super) fn self_check_option_none_samples() -> anyhow::Result<()> {
-    let by_crate: std::collections::BTreeMap<&str, Vec<(&'static str, u32, serde_json::Value)>> =
+    let by_crate: BTreeMap<&str, Vec<(&'static str, u32, serde_json::Value)>> =
         event_samples_by_crate().into_iter().collect();
     let root = workspace_root();
     let api_root = root.join("api");

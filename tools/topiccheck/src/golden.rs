@@ -79,7 +79,9 @@ const GOLDEN_HEADER: &str = "\
 #   sample constructs is fingerprinted).
 # - Event Option fields: BOTH cases are now pinned (populated sample -> Some-shape,
 #   None sample -> :null line); the residual gap is only a skip_serializing_if change
-#   would show as a REMOVED :null line, which the gate does catch as BREAKING.
+#   would show as a REMOVED :null line, which the gate does catch as BREAKING. A field
+#   that already has skip_serializing_if has no :null line: its None case is a sample
+#   without the key, required by the self-check but not pinned as a line.
 # - rpc-body values come from <Request>::default(), so an Option field samples as
 #   `:null` and a Vec as `:array[]` (absent only under skip_serializing_if); the key
 #   itself is still pinned, but its populated kind is not. Durable EVENT payloads avoid
