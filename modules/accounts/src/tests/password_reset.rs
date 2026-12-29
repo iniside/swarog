@@ -36,7 +36,7 @@ fn token_in(mail: &mailevents::SendRequested) -> String {
 }
 
 /// Asks for a mail and answers the token it carries.
-async fn mailed_token(svc: &Service, email: &str) -> String {
+pub(super) async fn mailed_token(svc: &Service, email: &str) -> String {
     svc.mail_reset_link(email, &shop()).await.unwrap();
     token_in(mails(&svc.store.pool, email).await.last().expect("a mail was written"))
 }

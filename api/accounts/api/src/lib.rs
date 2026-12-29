@@ -641,7 +641,9 @@ pub trait Auth: Send + Sync {
     /// ANOTHER user is `Conflict` (409) — accounts are never merged. A guest user
     /// gaining its first non-guest identity emits `user.promoted` durably, in the
     /// transaction that writes the identity. An agent caller is `Forbidden` (403): an agent
-    /// holds no login. Answers with the caller's refreshed view. 200.
+    /// holds no login. For [`TOKEN_STATE_MAX_AGE`] after every session of the caller ended (a
+    /// password change, a reset, a guest's registration) it is `Unavailable` (503), to a new
+    /// session too. Answers with the caller's refreshed view. 200.
     #[http(verb = "POST", path = "/accounts/link", auth = "user", success = 200)]
     async fn link(&self, identity: Identity, provider: String, credential: String) -> Result<MeView, Error>;
 
@@ -744,7 +746,8 @@ pub trait AgentAccounts: Send + Sync {
 
     /// Lifts the suspension the caller placed on its agent; an agent not suspended is left as
     /// it is. An operator's suspension of the agent is `Forbidden` (403); a suspended caller is
-    /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. Answers the agent's summary. 200.
+    /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`], and one whose sessions all just ended
+    /// `Unavailable` (503) as in [`Auth::link`]. Answers the agent's summary. 200.
     #[http(
         verb = "POST",
         path = "/accounts/agents/enable",
@@ -770,7 +773,8 @@ pub trait AgentAccounts: Send + Sync {
     /// Mints a session for the caller's agent under `client_id`, a public client listing
     /// `refresh_token`; any other client is `Invalid` (400). Each call is a new token family,
     /// independent of the agent's other sessions. A suspended agent or caller is
-    /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. 201.
+    /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`], and a caller whose sessions all just
+    /// ended `Unavailable` (503) as in [`Auth::link`]. 201.
     #[http(
         verb = "POST",
         path = "/accounts/agents/session",
@@ -854,6 +858,7 @@ pub trait Profile: Send + Sync {
     /// Creates a Personal Access Token for the calling user, revealing its secret once. 201.
     /// `report` lets it report build statuses ([`ReportTokens`]); it needs a `resource` naming one
     /// Lore repository, else `Invalid`, and a body without it creates a token without the right.
+    /// `Unavailable` (503) right after every session of the caller ended, as in [`Auth::link`].
     #[http(verb = "POST", path = "/accounts/pats", auth = "user", success = 201)]
     async fn create_pat(
         &self,

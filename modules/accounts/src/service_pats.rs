@@ -93,9 +93,7 @@ impl Service {
         if !store::is_canonical_uuid(pid) || !self.store.lock_user_row_tx(&mut tx, pid).await.map_err(internal)? {
             return Err(Error::not_found("user not found"));
         }
-        if self.store.suspended_tx(&mut tx, pid).await.map_err(internal)? {
-            return Err(account_suspended());
-        }
+        self.allow_lasting_tx(&mut tx, pid).await?;
         let summary = self
             .store
             .create_pat_tx(

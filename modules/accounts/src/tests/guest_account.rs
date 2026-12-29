@@ -330,7 +330,7 @@ async fn one_email_goes_to_one_of_two_guests() {
     assert_eq!((loser.0, loser.1, loser.2.len()), (vec!["guest".to_string()], 0, 1));
 }
 
-/// Either order tells the promotion once. A link that comes second still acts, as beside a password change.
+/// Either order tells the promotion once. A link that comes second is refused: its token is from before.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_registration_and_a_link_promote_once() {
     let Some(pool) = test_pool().await else { return };
@@ -357,7 +357,7 @@ async fn a_registration_and_a_link_promote_once() {
         seen,
         [
             (Some(Status::Conflict), None, "epic guest".to_string(), 1),
-            (None, None, "epic password".to_string(), 1),
+            (None, Some(Status::Unavailable), "password".to_string(), 1),
         ]
     );
 }

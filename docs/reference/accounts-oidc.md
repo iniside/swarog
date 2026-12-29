@@ -321,7 +321,10 @@ from the gateway.
 - Lock order: the user's advisory lock (as a link and a deletion), the client row, the user row, the user's rows. A password
   change, a reset, a suspension and every sign-in take those rows in the same order.
 - An access token from before is refused by accounts at once and by the gateway from its next pull of the token state. Until then it
-  can still act, also link a login or create a personal access token, as after a password change.
+  can still act, as after a password change, but leave nothing behind that outlives it: for `accountsapi::TOKEN_STATE_MAX_AGE` (60 s)
+  after every session of a user ended, linking a login, creating a personal access token, and enabling an agent or issuing it a
+  session answer 503 with `try again` (`Service::allow_lasting_tx`). A gateway passes on the user and not the token, so a session made
+  after the change waits too. The end of a single session does not count.
 - A device secret whose guest registered is a 401 and never makes a user, also when it was verified just before.
 - A guest who has an account signs in with `POST /accounts/session/login` instead. That ends the guest's session and moves nothing to
   the account; a refusal leaves the cookie and the guest as they were. The shop's page refreshes before every login, since the login ends

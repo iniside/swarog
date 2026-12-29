@@ -16,8 +16,10 @@ use accountsapi::{
 };
 use opsapi::Status;
 
+use super::after_revocation::age_revocations;
 use super::*;
 use crate::providers::ProviderConfig;
+use crate::service_agents::{AGENT_NOT_FOUND, AGENT_OWNS_NO_AGENTS, AGENT_SESSION_CLIENT};
 
 const OPERATOR: &str = "operator:ops";
 
@@ -436,6 +438,7 @@ async fn enable_refuses_an_operator_suspension_and_a_suspended_parent() {
         .await;
     let live_families = families(&pool, &live.id).await;
     svc.enable_user(&pid).await.unwrap();
+    age_revocations(&pool, &pid, accountsapi::TOKEN_STATE_MAX_AGE).await;
     let enabled = svc.enable_agent(Identity::user(&pid), by_parent.id.clone()).await;
     let live_issue = svc
         .issue_agent_session(Identity::user(&pid), live.id.clone(), client.clone())

@@ -3,11 +3,12 @@
 use bus::AnyTx;
 use opsapi::Error;
 
+use crate::service_agents::AGENT_HAS_NO_CREDENTIALS;
 use crate::service_password::check_chosen_password;
 use crate::store::{LinkOutcome, StoreError};
 use crate::{
-    account_suspended, clients, internal, invalid_client, providers, rejected_credential, LoginClient, PasswordRefusal,
-    Service, AGENT_HAS_NO_CREDENTIALS, GUEST,
+    account_suspended, clients, internal, invalid_client, providers, rejected_credential, store, LoginClient,
+    PasswordRefusal, Service, GUEST,
 };
 
 /// The answer to a user whose sign-in is not a guest's alone: they registered or linked a login meanwhile.
@@ -40,6 +41,9 @@ impl Service {
     ///
     /// An agent is `Forbidden` here, under the user lock and before any identity row: an
     /// agent holds no login of its own, whichever path asks to link one.
+    ///
+    /// The user row is held FOR KEY SHARE from before the check of [`Service::allow_lasting_tx`]: a password
+    /// change and a reset take that row, not the user lock.
     pub(crate) async fn link_identity(
         &self,
         user_id: &str,
@@ -59,6 +63,12 @@ impl Service {
                 return Err(internal(e));
             }
         }
+        if !store::is_canonical_uuid(user_id)
+            || !self.store.key_share_user_tx(&mut tx, user_id).await.map_err(internal)?
+        {
+            return Err(Error::not_found("user not found"));
+        }
+        self.allow_lasting_tx(&mut tx, user_id).await?;
         self.store
             .lock_identity_tx(&mut tx, provider, subject)
             .await
