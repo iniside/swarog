@@ -1,9 +1,10 @@
 /**
  * The order being placed from this browser, kept in its storage before each send, so a lost answer, a
- * reload or another tab goes on with the same one. It holds no personal data: the key, whose it is,
- * what was ordered and how far it got.
+ * reload or another tab goes on with the same one: the key, whose it is, what was ordered and how far it
+ * got. The texts of extras are in it, which can be personal, and go with it once the order is over.
  */
 import { create } from 'zustand';
+import { keyOf } from '../cart';
 import type { LiveOrder, OrderLine } from '../orders';
 import { isCartPrice } from '../quote';
 import type { CartPrice } from '../quote';
@@ -47,6 +48,8 @@ export interface Attempt {
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const optional = (value: unknown, type: 'string' | 'boolean') => value === undefined || typeof value === type;
 
+const areExtras = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((extra: unknown) => object(extra) && typeof extra.key === 'string' && optional(extra.text, 'string')));
+
 /** A stored value that is broken or of another shape is no attempt. */
 function parse(stored: string | null): Attempt | undefined {
   try {
@@ -57,7 +60,7 @@ function parse(stored: string | null): Attempt | undefined {
       a.key !== '' &&
       typeof a.userId === 'string' &&
       Array.isArray(a.lines) &&
-      a.lines.every((line: unknown) => object(line) && typeof line.product_id === 'string' && typeof line.quantity === 'number') &&
+      a.lines.every((line: unknown) => object(line) && typeof line.product_id === 'string' && typeof line.quantity === 'number' && areExtras(line.extras)) &&
       (a.method === null || typeof a.method === 'string') &&
       optional(a.code, 'string') &&
       optional(a.companyId, 'string') &&
@@ -137,7 +140,7 @@ export interface Ordered {
 
 /** In any order. */
 export const sameLines = (attempt: Attempt, lines: OrderLine[]) =>
-  attempt.lines.length === lines.length && lines.every((line) => attempt.lines.some((a) => a.product_id === line.product_id && a.quantity === line.quantity));
+  attempt.lines.length === lines.length && lines.every((line) => attempt.lines.some((a) => keyOf(a.product_id, a.extras) === keyOf(line.product_id, line.extras) && a.quantity === line.quantity));
 
 /** The attempt is for exactly this. */
 export const sameOrder = (attempt: Attempt, { lines, method, code, companyId, requestId, approved = attempt.approved }: Ordered) =>

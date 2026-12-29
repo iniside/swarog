@@ -11,6 +11,8 @@ import { chooseCompany, companyLabel, loadCompanies, useBuying, useCompany } fro
 import { COMPANY_OVER_LIMIT, companyPrice, problemOf } from './companyPrices';
 import type { CompanyProblem } from './companyPrices';
 import { companyText } from './companyText';
+import { extrasText } from './extrasText';
+import { EXTRAS_NOT_TAKEN } from './quote';
 import type { CartPrice, OrderLimit } from './quote';
 import { RequestNotice } from './RequestNotice';
 import { useRequestOrder } from './requestOrder';
@@ -154,6 +156,7 @@ export function Problem({ problem, retry }: { problem: CompanyProblem; retry: ()
 /** Why the cart has no price of the company, or cannot be ordered for it. `refocus` takes the focus of a button that goes away. */
 export function CompanyCartNotice({ pricing, cart, refocus }: { pricing: Pricing; cart: CartRows; refocus: () => void }) {
   const x = useText(companyText);
+  const e = useText(extrasText);
   const { lang } = useI18n();
   const overLimit = useOverLimit();
   const request = useRequestOrder();
@@ -191,6 +194,16 @@ export function CompanyCartNotice({ pricing, cart, refocus }: { pricing: Pricing
       >
         {obstacle.limit ? overLimit(obstacle.limit, pricing.price) : x.refused.company_over_limit}
       </Banner>
+    );
+  }
+  if (obstacle.reason === EXTRAS_NOT_TAKEN) {
+    return (
+      <>
+        {notice}
+        <Banner tone="warning" title={e.company}>
+          {e.companyBody}
+        </Banner>
+      </>
     );
   }
   const names = cart.rows.filter((row) => obstacle.productIds.includes(row.line.productId)).map((row) => lineName(row.line, lang));

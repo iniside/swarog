@@ -135,7 +135,24 @@ export interface LiveSet {
   parts: LiveSetProduct[][];
 }
 
+/** What a customer can add to every piece of some variants for a price, such as an engraving. */
+export interface LiveExtra {
+  key: string;
+  names: LocalText;
+  description: LocalText;
+  /** For one piece, gross, in minor units of `currency`. */
+  price: number;
+  currency: string;
+  /** How many characters the customer can write; absent for an extra without a text. */
+  textMax?: number;
+  /** The piece then comes back only when it is damaged, wrong or not as described. */
+  noReturn: boolean;
+  productIds: string[];
+}
+
 export interface LiveFamily extends LiveHead {
+  /** Empty from a shop with none, and from an older server. */
+  extras: LiveExtra[];
   /** The product sets to offer with this family; empty from a shop with none, and from an older server. */
   sets: LiveSet[];
   /** The shop's source of the products; one order takes one. */
@@ -300,6 +317,22 @@ function toSet(value: unknown): LiveSet {
   return { id: id(view.id), name: localText(view.name), text: localText(view.text), percent: count(view.percent), currency, parts };
 }
 
+function toExtra(value: unknown): LiveExtra {
+  const e = fields(value);
+  const currency = text(e.currency);
+  if (!/^[A-Z]{3}$/.test(currency)) throw malformed();
+  return {
+    key: id(e.key),
+    names: localText(e.names),
+    description: localText(e.description),
+    price: count(e.price),
+    currency,
+    ...(e.text_max !== undefined && e.text_max !== null && { textMax: count(e.text_max) }),
+    noReturn: e.no_return === true,
+    productIds: list(e.product_ids).map(id),
+  };
+}
+
 export function toFamily(value: unknown): LiveFamily {
   const view = fields(value);
   if (!Array.isArray(view.variants)) throw malformed();
@@ -315,6 +348,7 @@ export function toFamily(value: unknown): LiveFamily {
     }),
     variants: view.variants.map(toVariant),
     sets: list(view.sets).map(toSet),
+    extras: list(view.extras).map(toExtra),
   };
 }
 

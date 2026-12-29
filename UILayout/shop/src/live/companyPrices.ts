@@ -1,6 +1,7 @@
 /** The prices of a company and what a cart costs it, as `store` counts them (`api/store`: `CompanyPrice`, `CompanyQuote`). */
 import { Refused, send } from './account/api';
 import { loadCompanies } from './company';
+import { keyOf } from './cart';
 import type { OrderLine } from './orders';
 import { amount, fields, malformed, present, readLimit, refusalWord, vatOf } from './quote';
 import type { ApprovalFit, CartAnswer, OrderLimit } from './quote';
@@ -134,8 +135,8 @@ function toAnswer(body: Record<string, unknown>, quoted: Record<string, unknown>
         ...(net !== undefined && { net }),
         ...(present(body.delivery_net) && { deliveryNet: amount(body.delivery_net) }),
         lines: Object.fromEntries(
-          quoted.map((line) => [
-            String(line.product_id),
+          quoted.map((line, at) => [
+            keyOf(lines[at]!.product_id, lines[at]!.extras),
             { price: amount(line.unit_price), total: amount(line.total), ...(present(line.net_price) && { net: amount(line.net_price) }), ...(present(line.net_total) && { netTotal: amount(line.net_total) }) },
           ]),
         ),

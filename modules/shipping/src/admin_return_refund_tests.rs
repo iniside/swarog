@@ -177,7 +177,7 @@ async fn the_proposed_amount_and_its_limit_count_the_extras_of_the_pieces() {
 
     let pressed = a.invoke(call(&r.id, 1, &[(FIELD_AMOUNT, &whole)])).await.unwrap();
     assert!(matches!(pressed, InvokeOutcome::Ok { .. }), "{pressed:?}");
-    // The store has given a wrap back before, so less is left than the pieces cost.
+    // The store has given the extras of every piece back before, so 150 is left of the named ones.
     let refusal = PartialRefundAnswer::Refused(RefundRefusal::LinesAmount);
     k.refunds.answers.lock().unwrap().insert(order.clone(), refusal);
     work(&k, &format!("return:{}:1", r.id)).await;

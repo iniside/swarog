@@ -1,5 +1,6 @@
 import type { Order, OrderLine, OrderState, ReturnRequest, ReturnState } from '../../api/contract/orders';
 import { ApiError } from '../../api/error';
+import { services } from '../../api/mock/seed/catalog';
 import { clock } from '../../state/clock';
 
 export const RETURN_DAYS = 30;
@@ -59,13 +60,19 @@ export function returnBlock(order: Order): ReturnBlock | undefined {
   return undefined;
 }
 
-export function lineBlock(line: OrderLine): 'engraved' | undefined {
-  if (line.engraving) return 'engraved';
-  return undefined;
-}
+const FAULTS: readonly string[] = ['not_as_described', 'damaged', 'wrong_item'] satisfies Reason[];
+
+/** An engraved piece comes back only for a fault of the piece or of the shop. */
+export const returnable = (line: OrderLine, reason: string) => !line.engraving || FAULTS.includes(reason);
+
+/** What was paid for one piece with its extras. */
+export const paidForPiece = (line: OrderLine) => line.unit_price + (line.engraving ? services.engraving.price : 0) + (line.gift_wrap ? services.gift_wrap.price : 0);
 
 export function refundFor(order: Order, picks: Record<string, number>): number {
-  return Object.entries(picks).reduce((sum, [product_id, quantity]) => sum + (order.lines.find((l) => l.product_id === product_id)?.unit_price ?? 0) * quantity, 0);
+  return Object.entries(picks).reduce((sum, [product_id, quantity]) => {
+    const line = order.lines.find((l) => l.product_id === product_id);
+    return line ? sum + paidForPiece(line) * quantity : sum;
+  }, 0);
 }
 
 export function labelCode(request: ReturnRequest, order?: Order): string {

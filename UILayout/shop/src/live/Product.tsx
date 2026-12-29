@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { buttonClass } from '@kovan/ds/components/Button';
 import { Badge, Banner, Skeleton } from '@kovan/ds/components/Feedback';
@@ -12,6 +12,7 @@ import { useI18n, useText } from '../i18n/core';
 import { percentOff } from '../lib/reduction';
 import { BuyChoice } from '../features/subscribe/BuyChoice';
 import { AddToCart } from './AddToCart';
+import type { ChosenExtras } from './ExtrasPicker';
 import { ProductAlerts } from './ProductAlerts';
 import { useCompany } from './company';
 import { CompanyOffer } from './CompanyParts';
@@ -102,6 +103,7 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
   const { search } = useLocation();
   const { companyId } = useCompany();
   const navigate = useNavigate();
+  const [extras, setExtras] = useState<ChosenExtras>({});
   const asFamily = id === family.id && !family.variants.some((v) => v.id === id);
   const chosen = asFamily ? preferred(family.variants) : family.variants.find((v) => v.id === id);
   // Replaced, not pushed: arrow keys walk a radio group, and each step must not become history.
@@ -166,7 +168,7 @@ function Details({ family, id }: { family: LiveFamily; id: string }) {
           {(family.variants.length > 1 || gone) && <Picker family={family} chosen={chosen} onChoose={choose} />}
           {chosen && (
             <BuyChoice offer={offer} soldOut={chosen.available <= 0} to={(rhythm, quantity) => subscribePage(chosen.id, { rhythm, quantity })}>
-              <AddToCart key={chosen.id} family={family} variant={chosen} />
+              <AddToCart key={chosen.id} family={family} variant={chosen} extras={extras} onExtras={setExtras} />
             </BuyChoice>
           )}
           {chosen && <ProductAlerts variant={chosen} name={name} />}

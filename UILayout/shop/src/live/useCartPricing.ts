@@ -5,7 +5,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { session, useAccount } from './account/session';
-import { useCart } from './cart';
+import { lineKey, orderLineOf, useCart } from './cart';
+import type { CartLine } from './cart';
 import { useCompany } from './company';
 import { APPROVAL_OTHER_DELIVERY, APPROVAL_OTHER_LINES, APPROVAL_USED, COMPANY_OVER_LIMIT, problemOf, quoteForCompany } from './companyPrices';
 import type { CompanyProblem } from './companyPrices';
@@ -14,8 +15,8 @@ import type { Attempt } from './checkout/attempt';
 import { wasPaid } from './checkout/settle';
 import { getOrder, shopPrice } from './orders';
 import type { LiveOrder } from './orders';
-import { addSetPieces, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, loweredByCode, probeQuote, quoteCart, useQuoting } from './quote';
-import type { ApprovalFit, CartPrice, CodeRefusal, CompanyAmounts, Obstacle, SetPieces } from './quote';
+import { addSetPieces, CODE_HELD_BY_UNPAID_ORDER, CODE_NOT_VALID, EXTRA_NOT_OFFERED, EXTRAS_NOT_TAKEN, loweredByCode, probeQuote, quoteCart, useQuoting } from './quote';
+import type { ApprovalFit, CartPrice, CodeRefusal, CompanyAmounts, LineExtras, Obstacle, SetPieces } from './quote';
 import { useRequestOrder } from './requestOrder';
 import type { RequestOrder } from './requestOrder';
 import { linesOf } from './useCartRows';
@@ -87,7 +88,7 @@ function priceOfOrder(order: LiveOrder, code: string | undefined): CartPrice | u
     const set = sets.find(({ id }) => id === line.set);
     if (set) addSetPieces(inSets, line.productId ?? '', { quantity: line.quantity, price: line.listPrice ?? line.unitPrice, percent: set.percent });
   }
-  const lowered = sets.length > 0 ? loweredByCode(order.lines.map((line) => ({ productId: line.productId ?? '', quantity: line.quantity, before: line.listPrice ?? line.unitPrice, price: line.unitPrice }))) : undefined;
+  const lowered = sets.length > 0 ? loweredByCode(order.lines.map((line) => ({ key: line.productId ?? '', quantity: line.quantity, before: line.listPrice ?? line.unitPrice, price: line.unitPrice }))) : undefined;
   const company: CompanyAmounts | undefined = order.company && { net: order.net, deliveryNet: order.delivery?.net, lines: Object.fromEntries(order.lines.map((line) => [line.productId ?? '', { price: line.unitPrice, total: line.unitPrice * line.quantity, net: line.net, netTotal: line.netTotal }])) };
   return {
     currency: order.currency,
@@ -129,7 +130,9 @@ async function answer(cart: CartRows, code: string | undefined, companyId: strin
   const order = mine?.orderId ? await getOrder(mine.orderId, mine.userId) : undefined;
   // The cart page does not ask how to deliver, and a new tab does not know it.
   const same = mine !== undefined && sameOrder(mine, { lines: linesOf(cart), method: method === undefined ? mine.method : method, code, companyId, requestId });
-  if (order && same && !companyIgnored(mine, order) && (order.payable || wasPaid(order))) {
+  const withExtras = cart.rows.filter(({ line }) => line.extras !== undefined);
+  // `LiveOrder` does not tell the extras of an order, so what one with them costs is asked of the quote.
+  if (order && same && withExtras.length === 0 && !companyIgnored(mine, order) && (order.payable || wasPaid(order))) {
     const price = priceOfOrder(order, code);
     if (price) {
       // No quote is asked for this cart, and without a code only one tells that the shop takes codes.
@@ -137,14 +140,16 @@ async function answer(cart: CartRows, code: string | undefined, companyId: strin
       return { price, kept: true, order, ...(request && { approval: sentWith(mine, request) }) };
     }
   }
-  const lines = cart.counted.map(({ line, price }) => ({ product_id: line.productId, quantity: line.quantity, price }));
+  const lines = cart.counted.map(({ line, price }) => ({ ...orderLineOf(line), price }));
   const quoted = companyId === undefined ? await quoteCart(lines, cart.currency!, code, offered) : await quoteForCompany(companyId, lines, cart.currency!, offered, userId, requestId);
   if (!quoted) return {};
   if (quoted.kind === 'changed') return 'changed';
   const { price, refusal, approval: fit } = quoted;
   const approval = fit && judged(fit, cart, mine, same, order, asked);
   /** The limit counts only once the approval is known not to. */
-  const obstacle = fit && !(approval && !approval.fits) && quoted.obstacle?.reason === COMPANY_OVER_LIMIT ? undefined : quoted.obstacle;
+  const found = fit && !(approval && !approval.fits) && quoted.obstacle?.reason === COMPANY_OVER_LIMIT ? undefined : quoted.obstacle;
+  // The quote for a company is asked without the extras, which nothing for a company takes.
+  const obstacle = companyId !== undefined && withExtras.length > 0 ? { reason: EXTRAS_NOT_TAKEN, productIds: withExtras.map(({ line }) => line.productId), delivery: false } : found;
   if (!refusal) return { price, ...(obstacle && { obstacle }), ...(approval && { approval }) };
   if (refusal.reason !== CODE_NOT_VALID || !mine) return { price, refusal };
   if (order?.payable) return { price, refusal: { reason: CODE_HELD_BY_UNPAID_ORDER, holder: { orderId: order.id, userId: mine.userId } } };
@@ -230,6 +235,14 @@ export const pieceOf = ({ price }: Pricing, row: CartRow) => {
   const listed = price?.listPrices[row.line.productId];
   return listed === undefined ? { price: row.price, currency: row.currency } : { price: listed, currency: price!.currency };
 };
+
+/** What the extras of a line cost, and which of them cannot be had; undefined for a line without any, one that is not counted, for a company and while it is not known. */
+export function extrasOf({ price, companyId, status }: Pricing, line: CartLine): LineExtras | undefined {
+  if (line.extras === undefined || companyId !== undefined) return undefined;
+  // A shop without a quote is older than its extras.
+  if (status === 'none') return { had: [], refused: line.extras.map(({ key }) => ({ key, reason: EXTRA_NOT_OFFERED })) };
+  return price?.extras?.[lineKey(line)];
+}
 
 /** What delivery costs with the quote. `byPage` is the page's own count of it: null when the shop charges none, undefined while it is not chosen. */
 export function deliveryWith({ price, kept }: Pricing, method: string | null | undefined, byPage: number | null | undefined) {

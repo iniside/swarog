@@ -5,7 +5,8 @@ import { QuantityControl } from '@kovan/ds/components/Choice';
 import { CartLine, OrderSummary } from '@kovan/ds/components/Commerce';
 import { Empty } from '../app/StateView';
 import { useI18n, useText } from '../i18n/core';
-import { MAX_QUANTITY, removeLine, setQuantity, useCart } from './cart';
+import { lineKey, MAX_QUANTITY, removeExtra, removeLine, setQuantity, useCart } from './cart';
+import { CartExtras, extraName } from './CartExtras';
 import { cartText } from './cartText';
 import { BuyingFor, CompanyCartNotice, useNetGross } from './CompanyParts';
 import { companyText } from './companyText';
@@ -14,10 +15,12 @@ import { checkoutText } from './checkout/text';
 import { useDraft } from './checkout/draft';
 import { CodePanel } from './CodePanel';
 import { codeText } from './codeText';
+import { extrasText } from './extrasText';
 import { localized } from './family';
+import { EXTRAS_NOT_TAKEN } from './quote';
 import { useCheckoutPaths, useRequestOrder } from './requestOrder';
 import { inSetNotes, loweredNotes, setRows, setText } from './setText';
-import { pieceOf, useCartPricing } from './useCartPricing';
+import { extrasOf, pieceOf, useCartPricing } from './useCartPricing';
 import { lineDetail, priceChanged, useCartRows } from './useCartRows';
 
 /** The stored cart, or the products of the request being ordered. */
@@ -28,6 +31,7 @@ export function CartPage() {
   const s = useText(setText);
   const y = useText(companyText);
   const c = useText(checkoutText);
+  const e = useText(extrasText);
   const cart = useCartRows();
   const { rows, currency, sum, blocked, changed, check, forget } = cart;
   const { method } = useDraft();
@@ -64,7 +68,7 @@ export function CartPage() {
     (next ?? heading.current)?.focus();
   }, [lines]);
 
-  const status = check.status === 'checking' ? x.checking : check.status === 'failed' ? x.checkFailed : (forCompany ? rows.some((row) => row.gone || row.soldOut || row.short !== undefined || check.lowered[row.line.productId] !== undefined) : changed) ? x.checkedChanged : x.checked;
+  const status = check.status === 'checking' ? x.checking : check.status === 'failed' ? x.checkFailed : (forCompany ? rows.some((row) => row.gone || row.soldOut || row.short !== undefined || check.lowered[lineKey(row.line)] !== undefined) : changed) ? x.checkedChanged : x.checked;
 
   const money = (minor: number) => moneyIn(minor, price?.currency ?? currency!);
   const discounts = price
@@ -73,10 +77,18 @@ export function CartPage() {
   /** The server is to tell the total and has not yet: the page shows none of its own. */
   const unknown = pricing.status !== 'none' && !price && cart.counted.length > 0;
 
-  const remove = (index: number, productId: string) => {
+  const extrasTotal = price?.extrasTotal ?? 0;
+  const refusedExtras = rows.some(({ line }) => (extrasOf(pricing, line)?.refused.length ?? 0) > 0);
+
+  const remove = (index: number, key: string) => {
     removedAt.current = index;
-    forget(productId);
-    (request?.removeLine ?? removeLine)(productId);
+    forget(key);
+    (request?.removeLine ?? removeLine)(key);
+  };
+  const removeOne = (index: number, key: string, extra: string) => {
+    removedAt.current = index;
+    forget(key);
+    removeExtra(key, extra);
   };
 
   return (
@@ -118,19 +130,20 @@ export function CartPage() {
               {rows.map((row, index) => {
                 const { line, gone, soldOut } = row;
                 const id = line.productId;
+                const key = lineKey(line);
                 const name = localized(line.names, lang, line.name);
                 const detail = lineDetail(line, lang);
-                /** Tells the variants of one product apart in a control's name. */
-                const full = [name, detail].filter(Boolean).join(', ');
+                /** Tells the lines of one product apart in a control's name. */
+                const full = [name, detail, ...(line.extras ?? []).map((extra) => extraName(extra, lang))].filter(Boolean).join(', ');
                 const buyable = !gone && !soldOut;
                 const piece = pieceOf(pricing, row);
                 /** Of a company; until they are known the public price does not stand in for them. */
-                const amounts = price?.company?.lines[id];
-                const inWay = obstacle?.productIds.includes(id);
-                const lowered = check.lowered[id];
+                const amounts = price?.company?.lines[key];
+                const inWay = obstacle?.reason !== EXTRAS_NOT_TAKEN && obstacle?.productIds.includes(id);
+                const lowered = check.lowered[key];
                 const notes = [
                   gone && x.gone,
-                  soldOut && x.soldOut,
+                  soldOut && (row.taken ? x.taken : x.soldOut),
                   buyable && row.currency !== currency && x.foreign(row.currency),
                   !forCompany && !kept && priceChanged(row) && x.priceWas(moneyIn(row.was!.price, row.was!.currency)),
                   buyable && lowered !== undefined && x.lowered(lowered),
@@ -139,7 +152,7 @@ export function CartPage() {
                 ].filter(Boolean);
                 return (
                   <CartLine
-                    key={id}
+                    key={key}
                     name={name}
                     detail={detail}
                     shape="neutral"
@@ -159,11 +172,12 @@ export function CartPage() {
                         {buyable && amounts && <p className="type-small text-muted">{y.each(both(amounts.net, amounts.price))}</p>}
                         {buyable && amounts?.netTotal !== undefined && <p className="type-small text-muted">{y.lineGross(money(amounts.total))}</p>}
                         {buyable &&
-                          [...inSetNotes(price?.inSets?.[id], s, money), ...loweredNotes(price?.lowered?.[id], s, money)].map((note) => (
+                          [...inSetNotes(price?.inSets?.[key], s, money), ...loweredNotes(price?.lowered?.[key], s, money)].map((note) => (
                             <p key={note} className="type-small text-success">
                               {note}
                             </p>
                           ))}
+                        {line.extras && <CartExtras line={line} of={[name, detail].filter(Boolean).join(', ')} priced={extrasOf(pricing, line)} money={money} remove={(extra) => removeOne(index, key, extra)} />}
                         <Link to={`/product/${encodeURIComponent(id)}`} aria-label={x.viewOf(full)} className="focus-ring w-fit rounded-sm type-small underline hover:text-accent">
                           {x.view}
                         </Link>
@@ -181,8 +195,8 @@ export function CartPage() {
                           value={line.quantity}
                           max={row.max}
                           onChange={(n) => {
-                            check.forget(id);
-                            (request?.setQuantity ?? setQuantity)(id, Math.min(n, row.max));
+                            check.forget(key);
+                            (request?.setQuantity ?? setQuantity)(key, Math.min(n, row.max));
                           }}
                           refusal={(n) => (n === MAX_QUANTITY ? x.mostPerLine(n) : t.product.refusal(n))}
                           decreaseLabel={x.lessOf(full)}
@@ -191,7 +205,7 @@ export function CartPage() {
                       ) : null
                     }
                     actions={
-                      <Button variant="ghost" size="sm" data-remove aria-label={x.removeOf(full)} onClick={() => remove(index, id)}>
+                      <Button variant="ghost" size="sm" data-remove aria-label={x.removeOf(full)} onClick={() => remove(index, key)}>
                         {x.remove}
                       </Button>
                     }
@@ -204,13 +218,14 @@ export function CartPage() {
             <OrderSummary
               title={x.summary}
               rows={[
-                ...(price && discounts.length > 0 ? [{ label: x.sum, value: money(price.listTotal) }, ...discounts] : []),
+                ...(price && (discounts.length > 0 || extrasTotal > 0) ? [{ label: x.sum, value: money(price.listTotal) }, ...discounts] : []),
+                ...(extrasTotal > 0 ? [{ label: e.row, value: money(extrasTotal) }] : []),
                 ...(price?.company?.net !== undefined && price.total === price.productsTotal ? [{ label: y.sumNet, value: money(price.company.net) }] : []),
                 { label: x.delivery, value: x.deliveryLater, tone: 'muted' },
               ]}
               totalNote={price?.company && price.vat !== undefined && price.total === price.productsTotal ? c.vatIncluded(money(price.vat)) : undefined}
-              totalLabel={forCompany ? y.sumGross : price?.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum}
-              total={price ? money(price.productsTotal) : unknown ? (pricing.status === 'failed' ? '—' : k.counting) : money(sum)}
+              totalLabel={forCompany ? y.sumGross : extrasTotal > 0 ? e.sumWith : price?.code ? k.sumWith : discounts.length > 0 ? s.sumWith : x.sum}
+              total={price ? money(price.productsTotal + extrasTotal) : unknown ? (pricing.status === 'failed' ? '—' : k.counting) : money(sum)}
               footer={
                 <div className="flex flex-col gap-4">
                   {forCompany ? (
@@ -223,10 +238,10 @@ export function CartPage() {
                   ) : (
                     <CodePanel pricing={pricing} currency={currency} />
                   )}
-                  {blocked || (obstacle && obstacle.productIds.length > 0) ? (
+                  {blocked || refusedExtras || (obstacle && obstacle.productIds.length > 0) ? (
                     <div className="flex flex-col gap-2">
                       <p id="cart-blocked" className="type-small text-warning">
-                        {!blocked ? y.blocked : request ? a.blocked : x.blocked}
+                        {blocked ? (request ? a.blocked : x.blocked) : refusedExtras ? e.blocked : y.blocked}
                       </p>
                       <Button size="lg" block disabled aria-describedby="cart-blocked">
                         {x.checkout}

@@ -4,13 +4,27 @@
  * last saw, never what an order will cost. The promo code stays with it until an order with it is paid.
  */
 import { create } from 'zustand';
-import type { LiveFamily, LiveLabelledAxis, LiveVariant, LocalText, ProductCheck } from './catalog';
+import type { LiveExtra, LiveFamily, LiveLabelledAxis, LiveVariant, LocalText, ProductCheck } from './catalog';
+import type { OrderLine } from './orders';
 
-/** The server's limits of one order (`api/store`: MAX_CART_LINES, MAX_LINE_QUANTITY). */
+/** The server's limits of one order (`api/store`: MAX_CART_LINES, MAX_LINE_QUANTITY, MAX_LINE_EXTRAS). */
 export const MAX_LINES = 50;
 export const MAX_QUANTITY = 1000;
+export const MAX_EXTRAS = 10;
 /** Not the mock demo's key: both builds can be served from one origin. */
 export const CART_KEY = 'kovan-live-cart';
+
+/** An extra bought with every piece of a line. Its name and price are what the customer last saw. */
+export interface CartExtra {
+  key: string;
+  /** What the customer wrote for it: it goes into no address and no log. */
+  text?: string;
+  names: LocalText;
+  /** For one piece, in the line's currency. */
+  price: number;
+  /** The piece then comes back only when it is damaged, wrong or not as described. */
+  noReturn?: boolean;
+}
 
 export interface CartLine {
   productId: string;
@@ -27,13 +41,40 @@ export interface CartLine {
   currency: string;
   source: string;
   quantity: number;
+  /** Absent when there are none. */
+  extras?: CartExtra[];
 }
+
+/** What tells the lines of a cart apart: the product with its extras and their texts, whatever their order. That of a line without extras is the product's id. */
+export const keyOf = (productId: string, extras: { key: string; text?: string }[] = []) =>
+  extras.length === 0 ? productId : JSON.stringify([productId, ...extras.map(({ key, text = '' }) => JSON.stringify([key, text])).sort()]);
+export const lineKey = (line: Pick<CartLine, 'productId' | 'extras'>) => keyOf(line.productId, line.extras);
+
+/** A line as the store takes it. */
+export const orderLineOf = ({ productId, quantity, extras }: CartLine): OrderLine => ({
+  product_id: productId,
+  quantity,
+  ...(extras && { extras: extras.map(({ key, text }) => ({ key, ...(text !== undefined && { text }) })) }),
+});
 
 const object = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {});
 const filled = (value: unknown): value is string => typeof value === 'string' && value !== '';
 const optional = (value: unknown) => value === undefined || typeof value === 'string';
 const localText = (value: unknown) => typeof value === 'object' && value !== null && optional(object(value).pl) && optional(object(value).en);
 const whole = (value: unknown): value is number => Number.isSafeInteger(value);
+
+function areExtras(value: unknown): value is CartExtra[] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= MAX_EXTRAS &&
+    value.every((item: unknown) => {
+      const e = object(item);
+      return filled(e.key) && optional(e.text) && localText(e.names) && whole(e.price) && e.price >= 0 && (e.noReturn === undefined || typeof e.noReturn === 'boolean');
+    }) &&
+    new Set(value.map((item: CartExtra) => item.key)).size === value.length
+  );
+}
 
 function isLine(value: unknown): value is CartLine {
   const l = object(value);
@@ -55,16 +96,20 @@ function isLine(value: unknown): value is CartLine {
     filled(l.source) &&
     whole(l.quantity) &&
     l.quantity >= 1 &&
-    l.quantity <= MAX_QUANTITY
+    l.quantity <= MAX_QUANTITY &&
+    (l.extras === undefined || areExtras(l.extras))
   );
 }
+
+/** Version 1 is a cart of lines without extras. */
+const READ_VERSIONS: unknown[] = [1, 2];
 
 /** A stored value that is broken or of another shape is an empty cart. */
 export function parseCart(stored: string | null): CartLine[] {
   try {
     const { version, lines } = object(JSON.parse(stored ?? 'null'));
-    if (version !== 1 || !Array.isArray(lines) || lines.length > MAX_LINES || !lines.every(isLine)) return [];
-    return new Set(lines.map((line) => line.productId)).size === lines.length ? lines : [];
+    if (!READ_VERSIONS.includes(version) || !Array.isArray(lines) || lines.length > MAX_LINES || !lines.every(isLine)) return [];
+    return new Set(lines.map(lineKey)).size === lines.length ? lines : [];
   } catch {
     return [];
   }
@@ -77,7 +122,7 @@ export const codeOf = (typed: string) => typed.trim().replace(/[a-z]/g, (letter)
 export function parseCode(stored: string | null): string | undefined {
   try {
     const { version, code } = object(JSON.parse(stored ?? 'null'));
-    return version === 1 && typeof code === 'string' && codeOf(code) !== '' ? codeOf(code) : undefined;
+    return READ_VERSIONS.includes(version) && typeof code === 'string' && codeOf(code) !== '' ? codeOf(code) : undefined;
   } catch {
     return undefined;
   }
@@ -105,7 +150,7 @@ function stored(): Cart {
 
 function keep({ lines, code }: Cart) {
   try {
-    localStorage.setItem(CART_KEY, JSON.stringify({ version: 1, lines, code }));
+    localStorage.setItem(CART_KEY, JSON.stringify({ version: 2, lines, code }));
     refused = false;
   } catch {
     refused = true;
@@ -159,29 +204,43 @@ export function lineOf(family: LiveFamily, variant: LiveVariant): Omit<CartLine,
   };
 }
 
+/** An offered extra as a line keeps it; `text` is what the customer wrote for one that takes a text. */
+export const extraOf = ({ key, names, price, textMax, noReturn }: LiveExtra, text = ''): CartExtra => ({
+  key,
+  names,
+  price,
+  ...(textMax !== undefined && { text: text.trim().normalize('NFC') }),
+  ...(noReturn && { noReturn }),
+});
+
+/** The pieces of a product on all its lines. */
+const heldOf = (lines: CartLine[], productId: string) => countOf(lines.filter((line) => line.productId === productId));
+
 export type Added =
-  /** `quantity` is what the line holds now; `capped` when not all that was asked went in. */
+  /** `quantity` is what the cart holds of the product now; `capped` when not all that was asked went in. */
   | { kind: 'added'; quantity: number; capped: boolean }
   | { kind: 'full'; quantity: number }
   | { kind: 'lines' }
   | { kind: 'currency'; held: string }
   | { kind: 'source' };
 
-/** What putting `quantity` more of a product into `lines` does; `lines` of the answer are the new ones, absent when nothing goes in. */
+/** What putting `quantity` more of a product, with the item's extras, into `lines` does; `lines` of the answer are the new ones, absent when nothing goes in. */
 function place(lines: CartLine[], item: Omit<CartLine, 'quantity'>, quantity: number, available: number): { outcome: Added; lines?: CartLine[] } {
-  const known = lines.find((line) => line.productId === item.productId);
+  const key = lineKey(item);
+  const known = lines.find((line) => lineKey(line) === key);
   const others = lines.filter((line) => line !== known);
   if (others.some((line) => line.source !== item.source)) return { outcome: { kind: 'source' } };
   const held = others.find((line) => line.currency !== item.currency)?.currency;
   if (held) return { outcome: { kind: 'currency', held } };
   if (!known && lines.length >= MAX_LINES) return { outcome: { kind: 'lines' } };
   const before = known?.quantity ?? 0;
-  const next = Math.min(before + quantity, available, MAX_QUANTITY);
-  if (next <= before) return { outcome: { kind: 'full', quantity: before } };
+  const elsewhere = heldOf(others, item.productId);
+  const next = Math.min(before + quantity, available - elsewhere, MAX_QUANTITY);
+  if (next <= before) return { outcome: { kind: 'full', quantity: before + elsewhere } };
   // An item that does not say whether it has a picture keeps the line's.
   const line = { image: known?.image, ...item, quantity: next };
   return {
-    outcome: { kind: 'added', quantity: next, capped: next < before + quantity },
+    outcome: { kind: 'added', quantity: next + elsewhere, capped: next < before + quantity },
     lines: known ? lines.map((l) => (l === known ? line : l)) : [...lines, line],
   };
 }
@@ -226,8 +285,10 @@ export function fit(lines: CartLine[], { item, quantity, available }: Wanted): {
   const { outcome } = placed;
   if (outcome.kind === 'added' && !outcome.capped) return { lines: placed.lines! };
   if (outcome.kind !== 'added' && outcome.kind !== 'full') return { unfit: outcome };
-  const held = lines.find((line) => line.productId === item.productId)?.quantity ?? 0;
-  return { unfit: { kind: available > MAX_QUANTITY ? 'pieces' : 'stock', left: Math.max(0, Math.min(available, MAX_QUANTITY) - held), held } };
+  const held = heldOf(lines, item.productId);
+  const inStock = available - held;
+  const onLine = MAX_QUANTITY - (lines.find((line) => lineKey(line) === lineKey(item))?.quantity ?? 0);
+  return { unfit: { kind: inStock > onLine ? 'pieces' : 'stock', left: Math.max(0, Math.min(inStock, onLine)), held } };
 }
 
 /** Puts every product that goes in whole into the cart as it is now, and leaves the others out. Both answers are by product id. */
@@ -248,30 +309,69 @@ export function addMany(products: Wanted[]): { added: string[]; refused: { produ
   return { added, refused };
 }
 
-export function setQuantity(productId: string, quantity: number) {
+/** `key` is the line's `lineKey`, here and below. */
+export function setQuantity(key: string, quantity: number) {
   const next = Math.max(1, Math.min(quantity, MAX_QUANTITY));
-  save(useCart.getState().lines.map((line) => (line.productId === productId ? { ...line, quantity: next } : line)));
+  save(useCart.getState().lines.map((line) => (lineKey(line) === key ? { ...line, quantity: next } : line)));
 }
 
-export function removeLine(productId: string) {
-  save(useCart.getState().lines.filter((line) => line.productId !== productId));
+export function removeLine(key: string) {
+  save(useCart.getState().lines.filter((line) => lineKey(line) !== key));
+}
+
+/** Takes one extra off a line, which joins the line it is then the same as. */
+export function removeExtra(key: string, extra: string) {
+  const { lines } = useCart.getState();
+  const line = lines.find((one) => lineKey(one) === key);
+  if (!line) return;
+  const { extras = [], ...bare } = line;
+  const left = extras.filter((one) => one.key !== extra);
+  const next: CartLine = left.length > 0 ? { ...bare, extras: left } : bare;
+  const twin = lines.find((one) => one !== line && lineKey(one) === lineKey(next));
+  save(
+    twin
+      ? lines.flatMap((one) => (one === line ? [] : one === twin ? [{ ...twin, quantity: Math.min(twin.quantity + line.quantity, MAX_QUANTITY) }] : [one]))
+      : lines.map((one) => (one === line ? next : one)),
+  );
 }
 
 /** Takes what an order bought, and the code it was bought with, out of the cart: what was added since stays. */
-export function takeFromCart(bought: { product_id: string; quantity: number }[], code?: string) {
+export function takeFromCart(bought: OrderLine[], code?: string) {
   if (code !== undefined) dropCode(code);
   save(
     useCart.getState().lines.flatMap((line) => {
-      const left = line.quantity - bought.reduce((sum, item) => (item.product_id === line.productId ? sum + item.quantity : sum), 0);
+      const left = line.quantity - bought.reduce((sum, item) => (keyOf(item.product_id, item.extras) === lineKey(line) ? sum + item.quantity : sum), 0);
       return left > 0 ? [{ ...line, quantity: left }] : [];
     }),
   );
 }
 
 /**
+ * How many pieces each line can have of what is in stock of its product, by its place in `lines`; undefined where the
+ * stock is not known. Every line of a product keeps a piece while there is one.
+ */
+export function shareStock(lines: CartLine[], stockOf: (productId: string) => number | undefined): (number | undefined)[] {
+  const left = new Map<string, number>();
+  const first = lines.map(({ productId }) => {
+    const stock = left.get(productId) ?? stockOf(productId);
+    if (stock === undefined) return undefined;
+    const got = stock > 0 ? 1 : 0;
+    left.set(productId, stock - got);
+    return got;
+  });
+  return lines.map(({ productId, quantity }, at) => {
+    const got = first[at];
+    if (!got) return got;
+    const more = Math.min(quantity - 1, left.get(productId)!);
+    left.set(productId, left.get(productId)! - more);
+    return got + more;
+  });
+}
+
+/**
  * Takes over the server's price and lowers a quantity above the stock. A line that cannot be bought
  * now is left as it is. A line now priced in another currency than the rest keeps its stored price,
- * so the cart stays in one currency. Answers the lowered quantities by product id.
+ * so the cart stays in one currency. Answers the lowered quantities by line key.
  */
 export function applyCheck(checks: ProductCheck[]): Record<string, number> {
   const answers = new Map(checks.map((check) => [check.productId, check]));
@@ -282,11 +382,12 @@ export function applyCheck(checks: ProductCheck[]): Record<string, number> {
     const check = answers.get(line.productId);
     return check?.onSale && check.available > 0 && check.currency === line.currency;
   });
-  const lines = current.map((line) => {
+  const shares = shareStock(current, (productId) => answers.get(productId)?.available);
+  const lines = current.map((line, at) => {
     const check = answers.get(line.productId);
-    if (!check || !check.onSale || check.available <= 0) return line;
-    const quantity = Math.min(line.quantity, check.available);
-    if (quantity < line.quantity) lowered[line.productId] = quantity;
+    const quantity = shares[at];
+    if (!check || !check.onSale || !quantity) return line;
+    if (quantity < line.quantity) lowered[lineKey(line)] = quantity;
     const priced = stayed && check.currency !== line.currency ? line : check;
     if (quantity === line.quantity && priced.price === line.price && priced.currency === line.currency) return line;
     changed = true;

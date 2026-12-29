@@ -114,8 +114,8 @@ export function quote(items: CartItem[], promo: string | undefined, delivery = 0
     if (!found) continue;
     lines_total += unitOf(found.variant.price, item.quantity) * item.quantity;
     count += item.quantity;
-    if (item.engraving) extras += services.engraving.price;
-    if (item.gift_wrap) extras += services.gift_wrap.price;
+    if (item.engraving) extras += services.engraving.price * item.quantity;
+    if (item.gift_wrap) extras += services.gift_wrap.price * item.quantity;
   }
   const adjustments: Quote['adjustments'] = [];
   if (extras > 0) adjustments.push({ code: 'services', amount: extras });

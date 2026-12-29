@@ -15,7 +15,7 @@ import { useT, useText } from '../../i18n';
 import { returnsText } from '../../i18n/returns';
 import { emit } from '../../state/hood';
 import { useSettings } from '../../state/settings';
-import { REASONS, lineBlock, refundFor, returnDeadline } from './policy';
+import { REASONS, paidForPiece, refundFor, returnable, returnDeadline } from './policy';
 
 export function ReturnForm({ order }: { order: Order }) {
   const x = useText(returnsText);
@@ -33,7 +33,9 @@ export function ReturnForm({ order }: { order: Order }) {
 
   const chosen = Object.entries(picks).map(([product_id, quantity]) => ({ product_id, quantity }));
   const amount = refundFor(order, picks);
-  const linesError = tried && chosen.length === 0 ? x.errorLines : undefined;
+  /** The reason is not one an engraved piece among the chosen comes back for. */
+  const refused = reason !== '' && order.lines.some((line) => picks[line.product_id] !== undefined && !returnable(line, reason));
+  const linesError = tried && chosen.length === 0 ? x.errorLines : refused ? x.errorEngraved : undefined;
   const reasonError = tried && !reason ? x.errorReason : undefined;
 
   const toggle = (line: OrderLine, on: boolean) =>
@@ -47,7 +49,7 @@ export function ReturnForm({ order }: { order: Order }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
-    if (chosen.length === 0) {
+    if (chosen.length === 0 || refused) {
       document.getElementById(`${linesId}-first`)?.focus();
       return;
     }
@@ -90,7 +92,6 @@ export function ReturnForm({ order }: { order: Order }) {
       <fieldset aria-describedby={linesError ? `${linesId}-error` : undefined} className="flex flex-col gap-3">
         <legend className="mb-2 type-title">{x.linesLegend}</legend>
         {order.lines.map((line, index) => {
-          const blocked = lineBlock(line);
           const picked = picks[line.product_id];
           return (
             <div
@@ -104,11 +105,10 @@ export function ReturnForm({ order }: { order: Order }) {
                 <Checkbox
                   id={index === 0 ? `${linesId}-first` : undefined}
                   checked={picked !== undefined}
-                  disabled={blocked !== undefined}
                   aria-invalid={linesError ? true : undefined}
                   onChange={(e) => toggle(line, e.target.checked)}
                   label={<LineLabel line={line} />}
-                  hint={blocked ? x[blocked] : `${x.bought(line.quantity)} · ${money(line.unit_price)}`}
+                  hint={`${x.bought(line.quantity)} · ${money(paidForPiece(line))}${line.engraving ? `. ${x.engraved}` : ''}`}
                 />
                 {picked !== undefined && line.quantity > 1 ? (
                   <QuantityControl

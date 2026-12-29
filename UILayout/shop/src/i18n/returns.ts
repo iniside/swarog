@@ -35,6 +35,7 @@ interface ReturnsDict {
   windowNote: (date: string) => string;
   submit: string;
   errorLines: string;
+  errorEngraved: string;
   errorReason: string;
   errorSubmit: string;
   errorSubmitBody: string;
@@ -93,7 +94,7 @@ const en: ReturnsDict = {
   increase: 'One more',
   qtyMax: (n) => (n === 1 ? 'There was only one in the order' : `There were ${n} in the order`),
   bought: (n) => (n === 1 ? '1 in the order' : `${n} in the order`),
-  engraved: 'Engraved for you, so it cannot be returned',
+  engraved: 'Engraved for you: it comes back only when it is damaged, wrong or not as described.',
   reasonLabel: 'Why is it going back?',
   reasonPlaceholder: 'Choose a reason',
   reasons: {
@@ -119,6 +120,7 @@ const en: ReturnsDict = {
   windowNote: (d) => `You can send it back until ${d}, 30 days from delivery.`,
   submit: 'Request the return',
   errorLines: 'Tick at least one item to return.',
+  errorEngraved: 'An engraved item does not come back for this reason. Untick it, or send it back in a return of its own when it is damaged, wrong or not as described.',
   errorReason: 'Choose a reason. It tells us what to look at.',
   errorSubmit: 'The return did not go through',
   errorSubmitBody: 'Nothing was sent. Try again in a moment.',
@@ -212,7 +214,7 @@ const pl: ReturnsDict = {
   increase: 'O jedną więcej',
   qtyMax: (n) => (n === 1 ? 'W zamówieniu była tylko jedna sztuka' : `W zamówieniu było ${n} szt.`),
   bought: (n) => `${n} szt. w zamówieniu`,
-  engraved: 'Grawer zrobiony na zamówienie, więc tej sztuki nie można zwrócić',
+  engraved: 'Grawer zrobiony na zamówienie: tę sztukę można odesłać tylko wtedy, gdy jest uszkodzona, niewłaściwa lub niezgodna z opisem.',
   reasonLabel: 'Powód zwrotu',
   reasonPlaceholder: 'Wybierz powód',
   reasons: {
@@ -238,6 +240,7 @@ const pl: ReturnsDict = {
   windowNote: (d) => `Na odesłanie jest czas do ${d}, czyli 30 dni od doręczenia.`,
   submit: 'Zgłoś zwrot',
   errorLines: 'Zaznacz co najmniej jeden produkt do zwrotu.',
+  errorEngraved: 'Z tego powodu nie można odesłać sztuki z grawerem. Odznacz ją albo zgłoś w osobnym zwrocie, gdy jest uszkodzona, niewłaściwa lub niezgodna z opisem.',
   errorReason: 'Wybierz powód. Dzięki temu wiemy, na co zwrócić uwagę.',
   errorSubmit: 'Nie udało się zgłosić zwrotu',
   errorSubmitBody: 'Nic nie zostało wysłane. Spróbuj ponownie za chwilę.',

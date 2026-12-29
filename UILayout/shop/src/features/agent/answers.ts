@@ -164,7 +164,7 @@ const handlers: Record<Topic, Handler> = {
   engraving: (f) => ({
     topic: 'engraving',
     text: f.engravable
-      ? t(`Yes. Engraving costs ${zl(services.engraving.price).en}; choose it on this page before adding to the cart. Initials or a short name read best on a blade.`, `Tak. Grawer kosztuje ${zl(services.engraving.price).pl}; wybiera się go na tej stronie przed dodaniem do koszyka. Na ostrzu najlepiej wyglądają inicjały lub krótkie imię.`)
+      ? t(`Yes. Engraving costs ${zl(services.engraving.price).en} a piece; choose it on this page before adding to the cart. Initials or a short name read best on a blade.`, `Tak. Grawer kosztuje ${zl(services.engraving.price).pl} za sztukę; wybiera się go na tej stronie przed dodaniem do koszyka. Na ostrzu najlepiej wyglądają inicjały lub krótkie imię.`)
       : t('Not this piece: engraving is offered on selected blades only.', 'Nie ten przedmiot: grawer oferujemy tylko na wybranych ostrzach.'),
   }),
   delivery: (f) => {

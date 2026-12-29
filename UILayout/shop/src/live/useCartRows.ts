@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { MAX_QUANTITY, useCart } from './cart';
+import { lineKey, MAX_QUANTITY, orderLineOf, shareStock, useCart } from './cart';
 import type { CartLine } from './cart';
 import { localized } from './family';
 import { useRequestOrder } from './requestOrder';
@@ -8,7 +8,9 @@ import { useCartCheck } from './useCartCheck';
 export interface CartRow {
   line: CartLine;
   gone: boolean;
+  /** None of the product is in stock, or other lines have all of it (`taken`). */
   soldOut: boolean;
+  taken: boolean;
   /** What is in stock of a request's line that asks for more; a cart's quantity is lowered instead. */
   short?: number;
   /** As the server answers it, else as the customer last saw it. */
@@ -37,20 +39,24 @@ export function useCartRows() {
   /** The price this page first drew for a line: what a change is measured from. */
   const seen = useRef(new Map<string, { price: number; currency: string }>());
 
-  const rows: CartRow[] = lines.map((line) => {
-    if (!seen.current.has(line.productId)) seen.current.set(line.productId, { price: line.price, currency: line.currency });
+  const shares = shareStock(lines, (productId) => check.answers.get(productId)?.available);
+  const rows: CartRow[] = lines.map((line, at) => {
+    const key = lineKey(line);
+    if (!seen.current.has(key)) seen.current.set(key, { price: line.price, currency: line.currency });
     const answer = check.answers.get(line.productId);
     const gone = check.asked.has(line.productId) && !answer?.onSale;
-    const soldOut = !gone && answer !== undefined && answer.available <= 0;
+    const soldOut = !gone && answer !== undefined && !shares[at];
+    const others = lines.reduce((sum, { productId }, n) => (n !== at && productId === line.productId ? sum + (shares[n] ?? 0) : sum), 0);
     return {
       line,
       gone,
       soldOut,
-      ...(request && answer && !gone && !soldOut && answer.available < line.quantity && { short: answer.available }),
+      taken: soldOut && answer.available > 0,
+      ...(request && answer && !gone && !soldOut && shares[at]! < line.quantity && { short: shares[at] }),
       price: answer?.price ?? line.price,
       currency: answer?.currency ?? line.currency,
-      was: answer && !gone && !soldOut ? seen.current.get(line.productId) : undefined,
-      max: Math.min(answer && answer.available > 0 ? answer.available : MAX_QUANTITY, MAX_QUANTITY),
+      was: answer && !gone && !soldOut ? seen.current.get(key) : undefined,
+      max: Math.min(answer && !soldOut && answer.available > 0 ? answer.available - others : MAX_QUANTITY, MAX_QUANTITY),
     };
   });
   // One order takes one currency: the cart's own while a line can be bought in it.
@@ -66,11 +72,11 @@ export function useCartRows() {
     sum: counted.reduce((total, row) => total + row.price * row.line.quantity, 0),
     /** A line the order cannot take. */
     blocked: counted.length < rows.length || rows.some((row) => row.short !== undefined),
-    changed: rows.some((row) => row.gone || row.soldOut || row.short !== undefined || priceChanged(row) || check.lowered[row.line.productId] !== undefined),
+    changed: rows.some((row) => row.gone || row.soldOut || row.short !== undefined || priceChanged(row) || check.lowered[lineKey(row.line)] !== undefined),
     check,
-    forget: (productId: string) => {
-      seen.current.delete(productId);
-      check.forget(productId);
+    forget: (key: string) => {
+      seen.current.delete(key);
+      check.forget(key);
     },
   };
 }
@@ -78,4 +84,4 @@ export function useCartRows() {
 export type CartRows = ReturnType<typeof useCartRows>;
 
 /** The cart's lines as an order names them. */
-export const linesOf = (cart: CartRows) => cart.rows.map(({ line }) => ({ product_id: line.productId, quantity: line.quantity }));
+export const linesOf = (cart: CartRows) => cart.rows.map(({ line }) => orderLineOf(line));

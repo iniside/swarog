@@ -34,8 +34,9 @@ export function useSummaryRows(items: CartItem[], promo: string | undefined, del
   const q = quote(items, promo, delivery ?? 0, b2b, card);
   const show = (minor: number) => money(b2b ? net(minor) : minor);
   const rows: SummaryRow[] = [{ label: t.cart.lines, value: show(q.lines_total) }];
-  const engraved = items.filter((i) => i.engraving).length;
-  const wrapped = items.filter((i) => i.gift_wrap).length;
+  const pieces = (some: CartItem[]) => some.reduce((sum, i) => sum + i.quantity, 0);
+  const engraved = pieces(items.filter((i) => i.engraving));
+  const wrapped = pieces(items.filter((i) => i.gift_wrap));
   if (engraved > 0) rows.push({ label: text.cart.engravingRow(engraved), value: show(engraved * services.engraving.price) });
   if (wrapped > 0) rows.push({ label: text.cart.wrapRow(wrapped), value: show(wrapped * services.gift_wrap.price) });
   const adj = (code: string) => q.adjustments.find((a) => a.code === code);

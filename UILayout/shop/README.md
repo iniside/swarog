@@ -64,7 +64,12 @@ nothing is filtered in the browser.
 
 The live cart (`src/live/cart.ts`) lives in the browser's local storage, shared between tabs, and holds one currency and
 one source. The cart page asks `store` for the price and stock of its products (`POST /store/products/check`) and shows
-the server's; the storefront key needs `store.checkProducts`. A broken or older stored value is an empty cart.
+the server's; the storefront key needs `store.checkProducts`. A broken stored value is an empty cart.
+
+Extras such as an engraving (`src/live/ExtrasPicker.tsx`, `src/live/CartExtras.tsx`) belong to a line and cost their price for every piece. The product with its extras
+and their texts tells the lines apart (`lineKey`), so two texts are two lines, which share the product's stock. The quote prices them beside the products; one it refuses,
+or passes over as an older store does, stops the order until it is taken off. A company is offered none. What the customer wrote is kept in the cart and in the record of
+the order being placed, and goes into no address and no log.
 
 The cart keeps a promo code beside its lines. Every number with a code comes from `POST /store/cart/quote` (`src/live/quote.ts`,
 `src/live/useCartPricing.ts`; the key needs `store.quoteCart`), or from the unpaid order this browser placed for the same cart,

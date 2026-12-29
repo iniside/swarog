@@ -71,6 +71,7 @@ async fn an_engraved_piece_comes_back_only_when_it_is_faulty() {
         let e = ask_for(&k, &owner, &id, &[(0, 1)], reason).await.unwrap_err();
         assert_eq!(e.status, Status::Conflict, "{reason:?}");
         assert!(e.msg.starts_with(&format!("{RETURN_ONLY_FAULTY}: ")), "{}", e.msg);
+        assert!(e.msg.contains(": line 1 of the order "), "{}", e.msg);
         assert!(!e.msg.contains("Anna"), "{}", e.msg);
     }
     assert_eq!(count(&pool, &id).await, 0);

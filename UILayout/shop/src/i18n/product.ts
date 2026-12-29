@@ -46,6 +46,7 @@ export const productText = {
       service: 'Send it to us by courier; it comes back sharp within 5 working days.',
       label: 'Delivery estimate',
     },
+    engravingPrice: (price: string) => `+${price} a piece`,
     engravingPreview: 'The engraving shows on the 3D model.',
   },
   pl: {
@@ -89,6 +90,7 @@ export const productText = {
       service: 'Wyślij nóż do nas kurierem; wróci naostrzony w ciągu 5 dni roboczych.',
       label: 'Szacowana dostawa',
     },
+    engravingPrice: (price: string) => `+${price} za sztukę`,
     engravingPreview: 'Grawer widać na modelu 3D.',
   },
 };

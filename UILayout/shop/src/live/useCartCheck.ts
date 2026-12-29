@@ -10,10 +10,10 @@ export interface CartCheck {
   /** The products the last answer was asked about; one of them that it lacks is gone. */
   asked: ReadonlySet<string>;
   answers: ReadonlyMap<string, ProductCheck>;
-  /** Quantities a check lowered, by product id. */
+  /** Quantities a check lowered, by line key. */
   lowered: Record<string, number>;
   again: () => void;
-  forget: (productId: string) => void;
+  forget: (key: string) => void;
 }
 
 async function checkForCustomer(productIds: string[]): Promise<ProductCheck[]> {
@@ -23,7 +23,7 @@ async function checkForCustomer(productIds: string[]): Promise<ProductCheck[]> {
 
 /** Asks the server about the cart's products: on opening, when the products change, when an order of this customer starts or stops holding stock, when another tab writes the cart and when the page is shown again. `stored`: these are the lines of the stored cart, which takes the answer over. */
 export function useCartCheck(lines: CartLine[], stored: boolean): CartCheck {
-  const ids = lines.map((line) => line.productId).sort().join('\n');
+  const ids = [...new Set(lines.map((line) => line.productId))].sort().join('\n');
   const holder = useHolder();
   const [tick, setTick] = useState(0);
   const [state, setState] = useState<Omit<CartCheck, 'again' | 'forget'>>({ status: 'checking', asked: new Set(), answers: new Map(), lowered: {} });
@@ -62,9 +62,9 @@ export function useCartCheck(lines: CartLine[], stored: boolean): CartCheck {
   return {
     ...state,
     again: () => setTick((n) => n + 1),
-    forget: (productId) =>
+    forget: (key) =>
       setState((before) => {
-        const { [productId]: _, ...lowered } = before.lowered;
+        const { [key]: _, ...lowered } = before.lowered;
         return { ...before, lowered };
       }),
   };

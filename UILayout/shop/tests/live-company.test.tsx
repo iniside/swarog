@@ -422,6 +422,19 @@ describe('the prices of a company', () => {
     await main().findByText(/The VAT rate of these products is not known: Knife b\./);
     expect((await orderButton()).disabled).toBe(true);
   });
+
+  it('stop at the extras of a line, which are not asked about, until they are taken off', async () => {
+    hold([{ ...line('a'), extras: [{ key: 'wrap', names: { en: 'Gift wrap' }, price: 200 }] }]);
+    await signedIn();
+    app.chooseCompany('c1');
+    open('/cart');
+    await main().findByText('Extras are not sold to companies.');
+    expect(shop.made('POST /store/company/quote')[0]!.lines).toEqual([{ product_id: 'a', quantity: 1 }]);
+    expect(main().getByRole<HTMLButtonElement>('button', { name: 'Go to checkout' }).disabled).toBe(true);
+    await click('Remove from Knife a: Gift wrap');
+    await main().findByRole('link', { name: 'Go to checkout' });
+    expect(main().queryByText('Extras are not sold to companies.')).toBeNull();
+  });
 });
 
 describe('the limit of a buyer', () => {

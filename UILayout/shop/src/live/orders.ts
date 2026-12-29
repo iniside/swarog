@@ -104,6 +104,8 @@ export interface LiveOrder {
 export interface OrderLine {
   product_id: string;
   quantity: number;
+  /** Absent when there are none; `text` is what the customer wrote. */
+  extras?: { key: string; text?: string }[];
 }
 
 /** The payment methods this page has a name for; a newer store may know more (`api/store`: `PAYMENT_METHOD_*`). */

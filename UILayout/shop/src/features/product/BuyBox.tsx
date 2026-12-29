@@ -198,7 +198,7 @@ export function BuyBox({ family, variant, options, onOptions, engraving, onEngra
       {family.engravable ? (
         <Input
           label={t.product.engraving}
-          hint={`${t.product.engravingHint} +${money(services.engraving.price)}. ${text.engravingPreview}`}
+          hint={`${t.product.engravingHint} ${text.engravingPrice(money(services.engraving.price))}. ${text.engravingPreview}`}
           maxLength={18}
           value={engraving}
           onChange={(event) => onEngraving(event.target.value)}

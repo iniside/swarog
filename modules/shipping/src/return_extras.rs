@@ -38,7 +38,7 @@ pub(crate) fn check_reason(reason: ReturnReason, lines: &[&OrderLine]) -> Result
     match lines.iter().find(|l| only_faulty(l)) {
         Some(line) => Err(Error::conflict(format!(
             "{RETURN_ONLY_FAULTY}: line {} of the order comes back only when it is damaged, wrong or not as described",
-            line.index
+            line.index + 1
         ))),
         None => Ok(()),
     }
