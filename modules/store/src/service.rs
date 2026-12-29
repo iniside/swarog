@@ -4,7 +4,7 @@ use std::time::Duration;
 use bus::Bus;
 use companiesapi::CompanyDirectory;
 use giftcardsapi::Cards;
-use paymentsapi::Charges;
+use paymentsapi::{Charges, Payouts};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
@@ -26,6 +26,7 @@ pub(crate) struct Service {
     pub(crate) smallest_payable: i64,
     pub(crate) companies: OnceLock<Arc<dyn CompanyDirectory>>,
     pub(crate) charges: OnceLock<Arc<dyn Charges>>,
+    pub(crate) payouts: OnceLock<Arc<dyn Payouts>>,
     /// Set at `init`; no order asks it yet.
     pub(crate) cards: OnceLock<Arc<dyn Cards>>,
 }
@@ -42,6 +43,7 @@ impl Service {
             smallest_payable: DEFAULT_SMALLEST_PAYABLE,
             companies: OnceLock::new(),
             charges: OnceLock::new(),
+            payouts: OnceLock::new(),
             cards: OnceLock::new(),
         }
     }

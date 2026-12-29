@@ -230,7 +230,7 @@ impl Charges for Bank {
 pub(crate) struct World {
     pub(crate) k: Kit,
     pub(crate) bank: Arc<Bank>,
-    fake: Arc<FakeProvider>,
+    pub(crate) fake: Arc<FakeProvider>,
     product: String,
 }
 

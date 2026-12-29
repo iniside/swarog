@@ -4,7 +4,7 @@
 //! providers behind one trait (a registry keyed by name), the `fake` and `stripe` providers, the payment
 //! job outbox (refunds, checkout expiry), partial refunds with their limits and worker, the webhook ingress with its inbox, the
 //! reconciliation worker, the price lists a feeder keeps for companies and what they make a cart cost, promo codes with the rule that prices a cart with one, product sets with theirs, and the customer's choice on an order with
-//! a problem, and the orders a subscription makes for a person, charged through `payments`.
+//! a problem, the orders a subscription makes for a person, charged through `payments`, and what the providers paid out, matched to the orders.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
@@ -65,6 +65,7 @@ mod partial_refund_worker;
 mod partial_refunds;
 mod payment_methods;
 mod payments;
+mod payouts;
 mod price_lists;
 mod prices;
 mod product_check;
@@ -121,7 +122,7 @@ use async_trait::async_trait;
 use companiesapi::CompanyDirectory;
 use giftcardsapi::Cards;
 use lifecycle::{Context, Ddl, Module};
-use paymentsapi::Charges;
+use paymentsapi::{Charges, Payouts};
 use promo_rule::SMALLEST_PAYABLE_ENV;
 use sealing::Kek;
 use storeapi::{
@@ -538,6 +539,22 @@ impl Module for StoreModule {
             .sql(recurring::RECURRING_FUNCTIONS_DDL)
             .sql(recurring_charges::RECURRING_CHARGES_DDL)
             .sql(recurring_charges::RECURRING_CHARGES_FUNCTIONS_DDL)
+            .sql(payouts::PAYOUTS_DDL)
+            .sql(payouts::PAYOUTS_FUNCTIONS_DDL)
+            .index(
+                "store.payouts_due_idx",
+                "CREATE INDEX payouts_due_idx ON store.payouts (next_attempt_at) WHERE next_attempt_at IS NOT NULL",
+            )
+            .index(
+                "store.payout_lines_paid_idx",
+                "CREATE INDEX payout_lines_paid_idx ON store.payout_lines (paid_provider, paid_ref) \
+                 WHERE paid_ref IS NOT NULL",
+            )
+            .index(
+                "store.payout_lines_difference_idx",
+                "CREATE INDEX payout_lines_difference_idx ON store.payout_lines (created_at) \
+                 WHERE difference IS NOT NULL",
+            )
             .index(
                 "store.recurring_charges_due_idx",
                 "CREATE INDEX recurring_charges_due_idx ON store.recurring_charges (next_attempt_at) \
@@ -724,6 +741,20 @@ impl Module for StoreModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     recurring_charges::wake(conn, &e.caller, &e.key).await
+                })
+            },
+        );
+        svc.connect_payouts(
+            ctx.registry()
+                .require::<dyn Payouts>(paymentsapi::payouts_rpc::REGISTRY_KEY),
+        );
+        ctx.bus().on_tx(
+            payouts::PAYOUT_CHANGED_SUB,
+            &paymentsevents::PAYOUT_CHANGED,
+            |mut delivery, e: paymentsevents::PayoutChanged| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    payouts::heard(conn, &e.payout_id, &e.provider).await
                 })
             },
         );

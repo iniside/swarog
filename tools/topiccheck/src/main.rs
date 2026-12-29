@@ -83,8 +83,6 @@ const ALLOW_UNSUBSCRIBED: &[&str] = &[
     // Told to the products that charge saved methods; the subscriptions of the shop are the first of them.
     "payments.method_changed",
     "payments.schedule_changed",
-    // The store copies the lines of a payout when it hears of it (payouts step 3).
-    "payments.payout_changed",
 ];
 
 /// Defined (contract) topics legitimately subscribed same-module on the in-process plane

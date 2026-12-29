@@ -27,10 +27,12 @@ tracing-subscriber = { workspace = true }
 [dev-dependencies]
 asyncevents = { workspace = true }
 async-trait = { workspace = true }
+bus = { workspace = true }
 companiesapi = { workspace = true }
 httpmw = { workspace = true }
 opsapi = { workspace = true }
 paymentsapi = { workspace = true }
+paymentsevents = { workspace = true }
 giftcardsapi = { workspace = true }
 sqlx = { workspace = true }
 storeapi = { workspace = true }

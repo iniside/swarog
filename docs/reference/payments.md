@@ -415,7 +415,7 @@ yet. No page shows them; `paymentsapi::Payouts` gives them out.
   `not_closed`, also for a payout that failed before it had closed. An error, a `NotFound` of an older process included, is no answer.
 - **The event** `payments.payout_changed` tells the id, the provider and the state in the transaction of the change: when a payout is new, and when its
   state or its `reason` changes, back to none included. A try that ends as the one before is not told, nor is a change of `detail` alone. It carries no
-  sums and no lines: a consumer asks how the payout stands. Nobody listens yet.
+  sums and no lines: a consumer asks how the payout stands. `store` listens and copies the lines beside its orders ([shop.md](shop.md), **Payouts beside the orders**).
 
 ## Settings
 

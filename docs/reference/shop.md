@@ -41,7 +41,7 @@ Each of the six is its own process: `cmd/store-svc`, `cmd/shipping-svc`, `cmd/op
 | Process | Dials | Notes |
 |---|---|---|
 | `store-svc` | `COMPANIES_EDGE_ADDR` (default `127.0.0.1:9028`) | an optional peer: without it `store-svc` stays ready and only the requests for a company are refused; `cmd/store-svc/src/lib.rs` |
-| `store-svc` | `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) | an optional peer: without it only the charges of subscriptions' orders wait |
+| `store-svc` | `PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) | an optional peer: without it only the charges of subscriptions' orders and the copying of payouts wait |
 | `store-svc` | `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`) | an optional peer: the store asks it nothing yet ([giftcards.md](giftcards.md)) |
 | `shipping-svc` | `STORE_EDGE_ADDR` (default `127.0.0.1:9022`) | `cmd/shipping-svc/src/main.rs:16` |
 | `opinions-svc` | `STORE_EDGE_ADDR` | `cmd/opinions-svc/src/main.rs:16` |
@@ -1136,6 +1136,29 @@ event or `status()` answer, and `store.order_refunded` follows (at most one per 
 later chargeback are two events). `shipping` cancels a shipment that has not shipped. `erp` cancels the sales order,
 or raises an attention row when the picking is already done. A refund that fails repeatedly parks and sets
 `refund_failed`.
+
+#### Payouts beside the orders
+
+`store` copies what the providers paid out from `payments` (**Payouts** in [payments.md](payments.md)) and puts each line beside its order
+(`modules/store/src/payouts.rs`, tables `store.payouts` and `store.payout_lines`). No page shows them yet. Nothing here moves money or changes an order.
+
+- **Copying.** The event `payments.payout_changed` only makes a payout due. A worker asks how it stands and takes one page of lines per transaction,
+  with the place to go on. It has a pass of its own, so a `payments` that does not answer delays no refund and no charge. Any error, a `NotFound` of an
+  older process included, is asked again with pauses of up to five minutes. A payout in `reading` waits for its next event.
+- **Complete** is a payout in `closed` with `copied_at`: all lines are here and add up to its net. One that fails later keeps its lines.
+- **Whose line.** A line of a charge the store asked for is found by the provider `payments` and the charge's **key**, which is the order's id and what the order
+  keeps as `payment_ref`; the plan says the charge's id, which the store does not keep. A charge of another module is `not_ours`. Any
+  other line is found by the provider and its reference of the payment. The own amount and currency of the payment are compared, never those of the payout.
+- **Differences** (`difference`):
+
+  | Word | Means |
+  |---|---|
+  | `no_order` | Nobody here knows the payment |
+  | `amount` | The payment, or the refund, has another amount or currency than here, or the provider did not tell it |
+  | `mismatch` | A payment that did not pay its order: a wrong amount or a second one. It stays one after the money went back |
+  | `unknown_refund` | Neither a partial refund with this reference nor a whole refund of the order, or of the mismatched payment, explains it. A part returned at the provider is one |
+
+  A whole refund can come in several pieces, so each piece only has to fit into the payment. A `fee`, and an `other` that names no payment, need no order.
 
 #### What the customer chooses
 

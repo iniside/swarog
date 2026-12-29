@@ -97,6 +97,8 @@ pub(crate) fn provide(ctx: &Context) {
         .provide(companiesapi::company_directory_rpc::REGISTRY_KEY, companies);
     let charges: Arc<dyn paymentsapi::Charges> = Arc::new(crate::recurring_charges::tests::Bank::default());
     ctx.registry().provide(paymentsapi::charges_rpc::REGISTRY_KEY, charges);
+    let payouts: Arc<dyn paymentsapi::Payouts> = Arc::new(crate::payouts::tests::Till::default());
+    ctx.registry().provide(paymentsapi::payouts_rpc::REGISTRY_KEY, payouts);
     let cards: Arc<dyn giftcardsapi::Cards> = Arc::new(NoCards);
     ctx.registry().provide(giftcardsapi::cards_rpc::REGISTRY_KEY, cards);
 }

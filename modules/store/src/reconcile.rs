@@ -134,6 +134,11 @@ impl Service {
         self.give_back(Lane::Charges, max).await
     }
 
+    /// One worker pass over the due payouts.
+    async fn payouts_pass(&self, max: usize) -> Result<(), Error> {
+        self.drain_payouts(max).await.map(|_| ())
+    }
+
     async fn give_back(&self, lane: Lane, max: usize) -> Result<(), Error> {
         self.drain_payment_jobs_of(lane, max).await?;
         self.drain_partial_refunds_of(lane, max).await?;
@@ -285,13 +290,14 @@ impl Service {
     }
 }
 
-/// The charges of recurring orders and their refunds have passes of their own beside the others, so a `payments` that does
-/// not answer delays no refund, expiry or check of another order.
+/// The charges of recurring orders and their refunds have passes of their own beside the others, and so do the payouts, so a
+/// `payments` that does not answer delays no refund, expiry or check of another order, and its payouts delay no charge.
 pub(crate) fn spawn_worker(svc: Arc<Service>, stop: watch::Receiver<bool>) -> JoinHandle<()> {
     tokio::spawn(async move {
         tokio::join!(
             every_tick(stop.clone(), || svc.reconcile_pass(WORKER_BATCH)),
-            every_tick(stop, || svc.charges_pass(WORKER_BATCH)),
+            every_tick(stop.clone(), || svc.charges_pass(WORKER_BATCH)),
+            every_tick(stop, || svc.payouts_pass(WORKER_BATCH)),
         );
     })
 }
