@@ -8,7 +8,8 @@ publish = false
 [package.metadata.swarog]
 category = "economy"
 
-# The loyalty impl module: owns schema `loyalty` (purge tombstones). An impl crate — no OTHER module
+# The loyalty impl module: owns schema `loyalty` (settings, orders, the ledger of points, purge
+# tombstones). An impl crate — no OTHER module
 # imports it.
 [dependencies]
 lifecycle = { workspace = true }
@@ -20,6 +21,11 @@ loyaltyapi = { workspace = true }
 loyaltyrpc = { workspace = true }
 # The purge tombstone on `user.deleted`.
 accountsevents = { workspace = true }
+# What earns points: a paid order, and the delivery that starts the days they wait.
+storeevents = { workspace = true }
+shippingevents = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }

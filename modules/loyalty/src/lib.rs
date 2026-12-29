@@ -1,12 +1,14 @@
-//! `loyalty` — points for what a person bought in the shop. It will hear of orders, deliveries and refunds through events
-//! only, and no other module asks it.
+//! `loyalty` — points for what a person bought in the shop. It hears of orders and deliveries through events only, and
+//! no other module asks it.
 //!
-//! `Points` tells a person how they stand; nothing earns points yet, so the answer is always "switched off".
-//! `user.deleted` marks the account (`purge`). The tables, and the rules each writer of them keeps, are described in
+//! `Points` tells a person how they stand; it reads nothing yet, so the answer is always "switched off". `earning` keeps
+//! the points of paid orders by what `settings` says. `user.deleted` marks the account (`purge`). The tables, and the rules each writer of them keeps, are described in
 //! `schema`.
 
+mod earning;
 mod purge;
 mod schema;
+mod settings;
 
 use std::sync::Arc;
 
@@ -77,6 +79,26 @@ impl Module for LoyaltyModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purge::purge_user(conn, &e.user_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            earning::ORDER_PAID_SUB,
+            &storeevents::ORDER_PAID,
+            |mut delivery, e: storeevents::OrderPaid| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    earning::on_order_paid(conn, &e).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            earning::STATUS_CHANGED_SUB,
+            &shippingevents::STATUS_CHANGED,
+            |mut delivery, e: shippingevents::StatusChanged| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    earning::on_status_changed(conn, &e).await
                 })
             },
         );

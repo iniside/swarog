@@ -28,5 +28,9 @@ opsapi = { workspace = true }
 loyaltyapi = { workspace = true }
 loyaltyrpc = { workspace = true }
 reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+shippingevents = { workspace = true }
+storeevents = { workspace = true }
 sqlx = { workspace = true }
 testdb = { workspace = true }

@@ -1,20 +1,22 @@
 //! The real loyalty-svc binary against an empty database of its own, started twice: it migrates, gets ready, answers
-//! over its own edge, as gateway-svc calls it, and takes the deletion of an account from the log, one from before its
-//! first start too.
+//! over its own edge, as gateway-svc calls it, and takes deletions of accounts, paid orders and deliveries from the log,
+//! those from before its first start too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bus::AnyTx;
+use bus::{AnyTx, EventType};
 use lifecycle::Context;
 use loyaltyapi::{HistoryPage, MyPoints, OrderAnswer, Points};
 use opsapi::{Caller, Identity, Status};
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const CAT: &str = "00000000-0000-4000-8000-00000000000c";
 const ORDER: &str = "00000000-0000-4000-8000-000000000001";
+const LATER_ORDER: &str = "00000000-0000-4000-8000-000000000002";
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
 
 struct SvcProcess {
@@ -90,7 +92,7 @@ async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn loyalty_svc_boots_alone_with_points_switched_off_and_marks_a_deleted_account() {
+async fn loyalty_svc_boots_alone_and_hears_of_orders_and_deleted_accounts() {
     let Some(shared) = testdb::test_pool().await else {
         return;
     };
@@ -124,6 +126,7 @@ async fn loyalty_svc_boots_alone_with_points_switched_off_and_marks_a_deleted_ac
     let plane = asyncevents::Plane::new(pool.clone(), dsn.clone()).unwrap();
     plane.migrate().await.unwrap();
     delete_account(&pool, ANN).await;
+    pay_and_deliver(&pool, ORDER).await;
 
     for gone in [vec![ANN], vec![ANN, BOB]] {
         let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
@@ -151,6 +154,13 @@ async fn loyalty_svc_boots_alone_with_points_switched_off_and_marks_a_deleted_ac
             delete_account(&pool, BOB).await;
         }
         wait_marked(&pool, &gone, &svc).await;
+        if !gone.contains(&BOB) {
+            // Paid while points were switched off, and then one more after they are switched on.
+            wait_order(&pool, ORDER, (None, Some(31)), &svc).await;
+            switch_on(&pool).await;
+            pay_and_deliver(&pool, LATER_ORDER).await;
+            wait_order(&pool, LATER_ORDER, (Some(199), Some(31)), &svc).await;
+        }
     }
 
     pool.close().await;
@@ -158,19 +168,82 @@ async fn loyalty_svc_boots_alone_with_points_switched_off_and_marks_a_deleted_ac
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Logs the deletion of an account, as accounts does.
-async fn delete_account(pool: &sqlx::PgPool, user: &str) {
+/// Logs an event, as its publisher does.
+async fn emit<T: serde::Serialize + Send + Sync + 'static>(pool: &sqlx::PgPool, event: &EventType<T>, payload: &T) {
     let transport = asyncevents::testing::transport(pool.clone());
     let bus = bus::Bus::with_transport(transport.handle());
+    let mut tx = pool.begin().await.unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), event, payload).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn delete_account(pool: &sqlx::PgPool, user: &str) {
     let deleted = accountsevents::UserDeleted {
         user_id: user.into(),
         handle: "Gone#0000".into(),
     };
-    let mut tx = pool.begin().await.unwrap();
-    bus.emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_DELETED, &deleted)
+    emit(pool, &accountsevents::USER_DELETED, &deleted).await;
+}
+
+/// CAT pays 199.99 zł for one thing and gets it.
+async fn pay_and_deliver(pool: &sqlx::PgPool, order: &str) {
+    let paid = storeevents::OrderPaid {
+        order_id: order.into(),
+        user_id: CAT.into(),
+        currency: "PLN".into(),
+        total: 19_999,
+        lines: vec![storeevents::Line {
+            index: 0,
+            product_id: "a product".into(),
+            kind: "physical".into(),
+            source: "erp".into(),
+            external_ref: "SKU-1".into(),
+            quantity: 1,
+            unit_price: 19_999,
+        }],
+        delivery: None,
+        company_id: None,
+    };
+    emit(pool, &storeevents::ORDER_PAID, &paid).await;
+    let delivered = shippingevents::StatusChanged {
+        order_id: order.into(),
+        user_id: CAT.into(),
+        status: shippingevents::Status::Delivered,
+        tracking: String::new(),
+    };
+    emit(pool, &shippingevents::STATUS_CHANGED, &delivered).await;
+}
+
+async fn switch_on(pool: &sqlx::PgPool) {
+    let level = serde_json::json!({"name": {"pl": "Czeladnik", "en": "Apprentice"}, "from_points": 0, "points_per_100_zl": 100});
+    let settings = serde_json::json!({"enabled": true, "days_after_delivery": 30, "levels": [level]});
+    sqlx::query("INSERT INTO loyalty.settings (name, value, updated_by) VALUES ('points', $1::jsonb, 'test')")
+        .bind(settings.to_string())
+        .execute(pool)
         .await
         .unwrap();
-    tx.commit().await.unwrap();
+}
+
+/// Waits until the payment and the delivery of `order` are both heard, and checks its points and the days they wait.
+async fn wait_order(pool: &sqlx::PgPool, order: &str, expected: (Option<i64>, Option<i32>), svc: &SvcProcess) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    loop {
+        let heard: Option<(Option<i64>, Option<i32>)> = sqlx::query_as(
+            "SELECT m.points, o.usable_from - (o.delivered_at AT TIME ZONE 'UTC')::date \
+               FROM loyalty.orders o LEFT JOIN loyalty.movements m USING (order_id) \
+              WHERE o.order_id = $1 AND o.paid_at IS NOT NULL AND o.delivered_at IS NOT NULL",
+        )
+        .bind(order)
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+        if let Some(heard) = heard {
+            assert_eq!(heard, expected, "log:\n{}", svc.log_text());
+            return;
+        }
+        assert!(Instant::now() < deadline, "not heard; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 async fn wait_marked(pool: &sqlx::PgPool, users: &[&str], svc: &SvcProcess) {

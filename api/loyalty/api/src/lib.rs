@@ -46,7 +46,8 @@ pub struct Standing {
     pub balance: i64,
     /// One entry per day, the nearest first and the one without a day last; empty when nothing waits.
     pub waiting: Vec<WaitingPoints>,
-    /// How many days after its delivery the points of an order become usable, for an order delivered from now on.
+    /// For an order delivered from now on: its points can be used once the day of the delivery and this many days after
+    /// it have ended in UTC, so from the day after the last of them; 0 means at once.
     pub days_after_delivery: i64,
     /// Every level, rising, the first from 0 points. Never empty.
     pub levels: Vec<Level>,
@@ -118,7 +119,7 @@ pub struct OrderPoints {
     /// The first day the points can be used, `YYYY-MM-DD` in UTC; `None` until the order is delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usable_from: Option<String>,
-    /// How many days after the delivery that is, for an order delivered from now on.
+    /// The days of [`Standing::days_after_delivery`], for an order delivered from now on.
     pub days_after_delivery: i64,
 }
 
