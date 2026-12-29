@@ -109,7 +109,6 @@ impl Carrier {
     }
 
     /// The pretended carrier while it is the one set, for the clicks of an operator.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn fake(&self) -> Option<&FakeCarrier> {
         self.fake.as_deref()
     }

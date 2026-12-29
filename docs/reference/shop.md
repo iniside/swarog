@@ -954,10 +954,13 @@ order gets one.
   recording it; each process records such ones at its start and every 10 minutes.
 - **The operator** opens the page of a shipment (the `shipment` entity kind, `modules/shipping/src/admin_shipment_page.rs`) from the status in its row on Shop →
   Shipping: the parcel with our state, the last answer and the error since, every event with the carrier's own word, and who recorded each status. The events of a
-  number that was corrected are not shown, and nothing of the parcel once the account is deleted. "Parcels needing attention" on Shop → Shipping lists
+  number that was corrected are not shown, and nothing of the parcel, the number included, once the account is deleted. "Parcels needing attention" on Shop → Shipping lists
   the parcels that went back, were given up or are not believed; one leaves it when the order is delivered or wholly refunded, the number is
-  corrected, `shipping.parcels.seen_at` is set or the account is deleted. While no carrier is set there is no list, and only an order that has a parcel from before
+  corrected, an operator marks it as seen or the account is deleted. While no carrier is set there is no list, and only an order that has a parcel from before
   opens its page.
+- **The operator's actions** (`modules/shipping/src/admin_parcel_actions.rs`). "Correct the number" on a shipped order, in its row and on its page,
+  with or without a carrier: it records `shipped` with the new number, and is refused when the shipment's number is no longer the one the form showed. "Mark as
+  seen" on a row of the list and on the page, with a carrier. With the pretended carrier the page also has its clicks.
 
 `fake` is a pretended carrier, "Test Express" (`modules/shipping/src/carrier_fake.rs`), and logs a warning at start. **It marks real orders as delivered**, so it is
 for trying the shop out only. It takes any number and keeps the way of each parcel in `shipping.fake_carrier_parcels`:
@@ -966,8 +969,9 @@ for trying the shop out only. It takes any number and keeps the way of each parc
   comes before delivered.
 - **The time.** One step every `SHIPPING_FAKE_CARRIER_STEP_SECONDS`; steps nobody asked about are made up for, each at its time. The estimate is when the last
   one comes. At 0 only a click moves a parcel, and there is no estimate.
-- **Clicks** (`FakeCarrier::click`; the admin has no buttons for them yet). One step; a failed attempt, while the parcel is out for delivery and at most three
-  times; back to the sender, once the carrier has it. A click makes the parcel due at once and drops an answer that is on its way.
+- **Clicks**, on the page of a shipment (`FakeCarrier::click`). One step; a failed attempt, while the parcel is out for delivery and at most three
+  times; back to the sender, once the carrier has it. Only the clicks that fit are offered, and a press is refused when the parcel has moved since the form was
+  shown. A click makes the parcel due at once and drops an answer that is on its way.
 
 ### The order's email
 

@@ -91,7 +91,7 @@ async fn a_shipment_to_a_locker_names_it_with_its_code() {
 
 #[test]
 fn every_invoked_action_needs_more_than_viewer() {
-    let m = manifest(true);
+    let m = manifest(true, true);
     assert!(!m.actions.is_empty());
     for a in &m.actions {
         assert!(a.min_role > Role::Viewer, "{} is open to viewers", a.id);
@@ -238,7 +238,10 @@ async fn shipments_are_listed_per_status_tab() {
 
     let items = queue(&a, &shipped, "shipped").await;
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].actions, vec![MARK_DELIVERED.to_string()]);
+    assert_eq!(
+        items[0].actions,
+        [MARK_DELIVERED, super::CORRECT_NUMBER].map(str::to_string)
+    );
     assert_eq!(items[0].cells[2].value, "DPD-7");
 
     let items = queue(&a, &cancelled, "cancelled").await;

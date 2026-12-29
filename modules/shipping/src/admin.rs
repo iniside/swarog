@@ -19,6 +19,8 @@ use shippingapi::{ShipmentStatus, MAX_TRACKING_BYTES, SOURCE_ADMIN};
 
 use crate::service::{internal, Service};
 
+#[path = "admin_parcel_actions.rs"]
+mod parcel_actions;
 #[path = "admin_return_open.rs"]
 mod return_open;
 #[path = "admin_return_page.rs"]
@@ -29,6 +31,7 @@ mod return_refund;
 mod returns;
 #[path = "admin_shipment_page.rs"]
 mod shipment_page;
+use parcel_actions::{parcel_actions, CORRECT_NUMBER, SHIPMENT_ACTIONS};
 use return_open::{open_action, order_ref, OPEN_RETURN};
 use return_page::{
     return_kind, return_page, RETURN_FACTS, RETURN_HEADER, RETURN_HISTORY, RETURN_LINES, RETURN_MOVES, RETURN_NOTE,
@@ -249,8 +252,8 @@ fn delivered_confirm(order_id: &str) -> ConfirmSpec {
     }
 }
 
-/// Without a carrier the Shipping page has no list of parcels.
-pub(crate) fn manifest(carrier_set: bool) -> Manifest {
+/// Without a carrier the Shipping page has no list of parcels; the pretended one adds its clicks.
+pub(crate) fn manifest(carrier_set: bool, pretended: bool) -> Manifest {
     let list = carrier_set.then(parcels_list);
     Manifest {
         module: MODULE.to_string(),
@@ -335,6 +338,7 @@ pub(crate) fn manifest(carrier_set: bool) -> Manifest {
         ]
         .into_iter()
         .chain(return_actions())
+        .chain(parcel_actions(carrier_set, pretended))
         .collect(),
         search: Vec::new(),
         writes: true,
@@ -431,6 +435,7 @@ fn shipment_item(r: ShipmentRow, carrier_set: bool) -> QueueItem {
     let page = (carrier_set || has_parcel).then(|| Link::Entity(shipment_ref(&order_id)));
     let actions = match status.as_str() {
         "awaiting" if !purged => vec![MARK_SHIPPED.to_string()],
+        "shipped" if !purged => vec![MARK_DELIVERED.to_string(), CORRECT_NUMBER.to_string()],
         "shipped" => vec![MARK_DELIVERED.to_string()],
         "delivered" if !purged => vec![OPEN_RETURN.to_string()],
         _ => Vec::new(),
@@ -457,7 +462,7 @@ fn shipment_item(r: ShipmentRow, carrier_set: bool) -> QueueItem {
                 link: page,
                 ..toned(CellKind::Badge, status.clone(), status_tone(&status))
             },
-            if tracking.is_empty() {
+            if tracking.is_empty() || purged {
                 dash()
             } else {
                 text(CellKind::Mono, tracking)
@@ -670,7 +675,7 @@ impl ShippingAdmin {
 #[async_trait]
 impl Provider for ShippingAdmin {
     fn manifest(&self) -> Manifest {
-        manifest(self.svc.carrier.name().is_some())
+        manifest(self.svc.carrier.name().is_some(), self.svc.carrier.fake().is_some())
     }
 
     async fn panel(&self, req: PanelQuery) -> Result<PanelBody, Error> {
@@ -684,6 +689,7 @@ impl Provider for ShippingAdmin {
             SHIPMENT_PARCEL => self.shipment_parcel(&req).await,
             SHIPMENT_EVENTS => self.shipment_events(&req).await,
             SHIPMENT_RECORDS => self.shipment_records(&req).await,
+            SHIPMENT_ACTIONS => self.shipment_actions(&req).await,
             RETURNS => self.returns(&req).await,
             RETURN_HEADER => self.return_header(&req).await,
             RETURN_FACTS => self.return_facts(&req).await,
@@ -707,6 +713,9 @@ impl Provider for ShippingAdmin {
                 controlplane::MAX_INPUT_VALUE_BYTES
             )));
         }
+        if let Some(answer) = self.parcel_invoke(&req).await {
+            return answer;
+        }
         let action = queue_action(&req.action);
         if let Some(what) = move_named(action) {
             return self.move_return(what, &req).await;
@@ -721,6 +730,9 @@ impl Provider for ShippingAdmin {
     }
 
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
+        if let Some(form) = self.parcel_form(&req.action, req.item.as_deref()).await {
+            return form.map(Then::Form);
+        }
         let action = queue_action(&req.action);
         if let Some(what) = move_named(action) {
             return self.move_form(what, req.item.as_deref()).await.map(Then::Form);

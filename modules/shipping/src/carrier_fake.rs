@@ -43,11 +43,29 @@ type KeptWay = (bool, Vec<String>, Vec<i64>, Option<String>, i64);
 
 const KEEP_SQL: &str = "UPDATE shipping.fake_carrier_parcels SET words = $2, moments = $3 WHERE parcel_id = $1";
 
+/// Whether the parcel `$1` of the carrier `$2` is still asked about for the number its shipment has.
+macro_rules! followed {
+    () => {
+        "p.id = $1 AND p.carrier = $2 AND p.next_ask_at IS NOT NULL AND s.order_id = p.order_id \
+         AND s.status = 'shipped' AND s.tracking = p.tracking \
+         AND NOT EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = s.user_id) \
+         AND NOT EXISTS (SELECT 1 FROM shipping.order_facts f \
+                          WHERE f.order_id = s.order_id AND f.refunded_at IS NOT NULL)"
+    };
+}
+
+const FOLLOWED_SQL: &str = concat!(
+    "SELECT EXISTS (SELECT 1 FROM shipping.parcels p, shipping.shipments s WHERE ",
+    followed!(),
+    ")"
+);
+
 /// Makes a parcel due at once. The new generation drops an answer that is on its way and does not know of the click.
-const DUE_SQL: &str = "\
-UPDATE shipping.parcels p SET next_ask_at = now(), generation = p.generation + 1, updated_at = now() \
-  FROM shipping.shipments s \
- WHERE p.id = $1 AND p.next_ask_at IS NOT NULL AND s.order_id = p.order_id AND s.status = 'shipped'";
+const DUE_SQL: &str = concat!(
+    "UPDATE shipping.parcels p SET next_ask_at = now(), generation = p.generation + 1, updated_at = now() \
+       FROM shipping.shipments s WHERE ",
+    followed!()
+);
 
 const SENDER_TOWN: &str = "Poznań";
 const SORTING_TOWN: &str = "Stryków";
@@ -138,7 +156,6 @@ impl Step {
 }
 
 /// What an operator does to a parcel.
-#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Click {
     /// Its next step.
@@ -155,8 +172,24 @@ pub(crate) enum Clicked {
     Moved(ParcelState),
     /// The click does not fit the state, which is this one; nothing changed.
     NotNow(ParcelState),
+    /// The way has this many steps now, not as many as the operator saw; nothing changed.
+    Changed(usize),
     /// Nobody asks about the parcel any more, or there is none.
     Closed,
+}
+
+impl Click {
+    pub(crate) const ALL: [Click; 3] = [Click::Move, Click::FailAttempt, Click::SendBack];
+}
+
+/// A followed parcel as an operator sees it before a click.
+#[derive(Debug)]
+pub(crate) struct Look {
+    pub(crate) state: ParcelState,
+    /// The steps of the way so far.
+    pub(crate) steps: usize,
+    /// The clicks that fit now.
+    pub(crate) fits: Vec<Click>,
 }
 
 struct Way {
@@ -289,12 +322,33 @@ impl FakeCarrier {
         Ok(())
     }
 
-    /// Does what an operator clicked to a parcel of `shipping.parcels` and makes it due for a question at once.
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub(crate) async fn click(&self, parcel_id: &str, click: Click) -> Result<Clicked, Error> {
+    /// The parcel as it is now, `None` when it is not followed. Nothing is kept.
+    pub(crate) async fn look(&self, parcel_id: &str) -> Result<Option<Look>, Error> {
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        let followed: bool = sqlx::query_scalar(FOLLOWED_SQL)
+            .bind(parcel_id)
+            .bind(self.name())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
+        if !followed {
+            return Ok(None);
+        }
+        let (way, _) = self.way(&mut tx, parcel_id).await.map_err(internal)?;
+        Ok(Some(Look {
+            state: way.last().0.state(),
+            steps: way.steps.len(),
+            fits: Click::ALL.into_iter().filter(|c| way.clicked(*c).is_some()).collect(),
+        }))
+    }
+
+    /// Does what an operator clicked to a parcel of `shipping.parcels`, whose way had `seen` steps, and makes it due for
+    /// a question at once.
+    pub(crate) async fn click(&self, parcel_id: &str, click: Click, seen: usize) -> Result<Clicked, Error> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let due = sqlx::query(DUE_SQL)
             .bind(parcel_id)
+            .bind(self.name())
             .execute(&mut *tx)
             .await
             .map_err(internal)?;
@@ -302,6 +356,9 @@ impl FakeCarrier {
             return Ok(Clicked::Closed);
         }
         let (mut way, now) = self.way(&mut tx, parcel_id).await.map_err(internal)?;
+        if way.steps.len() != seen {
+            return Ok(Clicked::Changed(way.steps.len()));
+        }
         let Some(step) = way.clicked(click) else {
             return Ok(Clicked::NotNow(way.last().0.state()));
         };

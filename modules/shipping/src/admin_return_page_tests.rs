@@ -221,7 +221,7 @@ async fn a_return_without_a_note_says_so_and_an_unknown_one_is_not_found() {
 /// The portal links a queue's Ref only to a kind that has a header.
 #[test]
 fn the_return_kind_has_a_page_and_none_of_its_panels_is_cached() {
-    let m = manifest(true);
+    let m = manifest(true, true);
     assert!(m.entity_kinds.iter().any(|k| k.kind == RETURN_KIND));
     let header = m.contributions.iter().find(|c| c.id == RETURN_HEADER).unwrap();
     assert_eq!(header.point, Point::EntityHeader(RETURN_KIND.into()));

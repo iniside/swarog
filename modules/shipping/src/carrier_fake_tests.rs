@@ -71,7 +71,9 @@ async fn ask(svc: &Service, parcel: &ClaimedParcel) -> (Answer, Tracked) {
 }
 
 async fn click(svc: &Service, parcel: &ClaimedParcel, click: Click) -> Clicked {
-    svc.carrier.fake().unwrap().click(&parcel.id, click).await.unwrap()
+    let fake = svc.carrier.fake().unwrap();
+    let seen = fake.look(&parcel.id).await.unwrap().map_or(0, |l| l.steps);
+    fake.click(&parcel.id, click, seen).await.unwrap()
 }
 
 fn kept(state: ParcelState) -> Stored {

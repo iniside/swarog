@@ -178,6 +178,8 @@ async fn each_reason_puts_a_parcel_on_the_list_and_each_way_out_takes_it_off() {
             }
             assert_eq!(listed(&a).await, [], "{reason}, {way_out}");
             if way_out == "seen" {
+                let foot = parcel(&a, &id).await.1.unwrap();
+                assert!(!foot.contains("stays shipped"), "{foot}");
                 let seen = &parcel(&a, &id).await.0["Needs attention"];
                 assert!(seen[1].starts_with("seen by ola "), "{seen:?}");
             }
@@ -233,7 +235,7 @@ async fn the_page_shows_our_state_the_carriers_words_and_who_recorded_what() {
         ]
     );
 
-    // The desk does not know the number: the state stays, the error is shown.
+    // The carrier fails to answer: the state stays, the error is shown.
     make_due(&pool).await;
     drain(&svc).await;
     let (facts, foot) = parcel(&a, &id).await;
@@ -336,6 +338,15 @@ async fn the_page_of_a_deleted_user_tells_nothing_of_the_parcel() {
         }
         for panel in [SHIPMENT_PARCEL, SHIPMENT_EVENTS] {
             assert_eq!(why_none(&a, panel, &id).await, PARCEL_GONE);
+        }
+        let records = cells(shown(&a, SHIPMENT_RECORDS, &id).await);
+        assert!(records.iter().all(|r| r[2] == "—"), "{records:?}");
+        match shown(&a, SHIPMENT_FACTS, &id).await.primitive {
+            Primitive::PropertyList(p) => {
+                let tracking = p.items.iter().find(|(k, _)| k == "Tracking").unwrap();
+                assert_eq!(tracking.1.value, "—");
+            }
+            other => panic!("expected the facts, got {other:?}"),
         }
         assert_eq!(listed(&a).await, []);
     }

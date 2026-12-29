@@ -1,9 +1,11 @@
 use opsapi::Error;
-use shippingapi::{ShipmentStatus, MAX_IDEMPOTENCY_KEY_BYTES, MAX_SOURCE_BYTES, MAX_TRACKING_BYTES, SHIPMENT_SOURCES};
+use shippingapi::{
+    ShipmentStatus, MAX_IDEMPOTENCY_KEY_BYTES, MAX_SOURCE_BYTES, MAX_TRACKING_BYTES, SHIPMENT_SOURCES, SOURCE_ADMIN,
+};
 use sqlx::PgConnection;
 
 use crate::order_mail::MailKind;
-use crate::parcels::{lock_owner, make_parcel};
+use crate::parcels::{lock_owner, lock_shipment, make_parcel};
 use crate::service::{emit_status, internal, parse_status, status_text, Service};
 
 pub(crate) fn check_record(tracking: &str, source: &str, idempotency_key: &str) -> Result<(), Error> {
@@ -48,6 +50,60 @@ impl Service {
         }
         self.record_status_in(&mut tx, &order_id, status, &tracking, &source, &idempotency_key)
             .await?;
+        tx.commit().await.map_err(internal)
+    }
+
+    /// Gives a shipped order the number `tracking` in place of `seen`, the one the operator looked at. A repeat of one
+    /// press does nothing.
+    pub(crate) async fn correct_number(
+        &self,
+        order_id: &str,
+        seen: &str,
+        tracking: &str,
+        idempotency_key: &str,
+    ) -> Result<(), Error> {
+        check_record(tracking, SOURCE_ADMIN, idempotency_key)?;
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        lock_shipment(&mut tx, order_id).await.map_err(internal)?;
+        let row: Option<(String, String, bool, bool)> = sqlx::query_as(
+            "SELECT s.status, s.tracking, \
+                    EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = s.user_id), \
+                    EXISTS (SELECT 1 FROM shipping.status_records r \
+                             WHERE r.order_id = s.order_id AND r.idempotency_key = $2) \
+               FROM shipping.shipments s WHERE s.order_id = $1",
+        )
+        .bind(order_id)
+        .bind(idempotency_key)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(internal)?;
+        let Some((status, current, user_gone, recorded)) = row else {
+            return Err(Error::not_found("no shipment for this order"));
+        };
+        if !recorded {
+            if user_gone {
+                return Err(Error::conflict("shipping: the buyer's account was deleted"));
+            }
+            if status != status_text(ShipmentStatus::Shipped) {
+                return Err(Error::conflict(format!(
+                    "shipping: the shipment is {status} now; reload the page"
+                )));
+            }
+            if current != seen {
+                return Err(Error::conflict(
+                    "shipping: the number changed meanwhile; reload the page",
+                ));
+            }
+        }
+        self.record_status_in(
+            &mut tx,
+            order_id,
+            ShipmentStatus::Shipped,
+            tracking,
+            SOURCE_ADMIN,
+            idempotency_key,
+        )
+        .await?;
         tx.commit().await.map_err(internal)
     }
 

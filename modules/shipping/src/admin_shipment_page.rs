@@ -2,6 +2,7 @@
 //! told, and its records; and the list of the parcels that need an operator.
 //! No panel is cached, so the portal keeps nothing of a deleted user's parcel.
 
+use super::parcel_actions::{MARK_SEEN, SHIPMENT_ACTIONS};
 use super::return_page::whole_table;
 use super::returns::{user_cell, words};
 use super::*;
@@ -48,6 +49,13 @@ macro_rules! waits {
     };
 }
 
+/// Takes the parcel `$1` off the list for the operator `$2`.
+pub(super) const SEEN_SQL: &str = concat!(
+    "UPDATE shipping.parcels p SET seen_at = now(), seen_by = $2, updated_at = now() \
+       FROM shipping.shipments s WHERE p.id = $1 AND s.order_id = p.order_id AND ",
+    waits!()
+);
+
 const SHIPMENT_SQL: &str = concat!(
     "SELECT s.order_id, s.user_id, s.status, s.tracking, \
             EXISTS (SELECT 1 FROM shipping.purged_users u WHERE u.user_id = s.user_id) AS user_gone, \
@@ -67,7 +75,7 @@ const SHIPMENT_SQL: &str = concat!(
 
 /// The parcel of the number the shipment has now.
 const PARCEL_SQL: &str = concat!(
-    "SELECT p.carrier, p.tracking, p.state, ",
+    "SELECT p.id, p.carrier, p.tracking, p.state, ",
     utc!("p.state_at"),
     " AS state_at, ",
     utc!("p.estimated_at"),
@@ -113,22 +121,32 @@ const ATTENTION_SQL: &str = concat!(
     utc!("COALESCE(p.doubted_at, p.gave_up_at, p.state_at)"),
     ", ",
     utc!("p.answered_at"),
-    ", count(*) OVER () \
+    ", count(*) OVER (), p.id \
        FROM shipping.parcels p JOIN shipping.shipments s ON s.order_id = p.order_id \
       WHERE ",
     waits!(),
     " ORDER BY COALESCE(p.doubted_at, p.gave_up_at, p.state_at), p.order_id LIMIT $1"
 );
 
-type AttentionRow = (String, String, String, String, String, String, Option<String>, i64);
+type AttentionRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+    String,
+);
 
 #[derive(sqlx::FromRow)]
-struct ShipmentFacts {
-    order_id: String,
+pub(super) struct ShipmentFacts {
+    pub(super) order_id: String,
     user_id: String,
-    status: String,
-    tracking: String,
-    user_gone: bool,
+    pub(super) status: String,
+    pub(super) tracking: String,
+    pub(super) user_gone: bool,
     recipient: Option<String>,
     city: Option<String>,
     country: Option<String>,
@@ -139,8 +157,9 @@ struct ShipmentFacts {
 }
 
 #[derive(sqlx::FromRow)]
-struct ParcelFacts {
-    carrier: String,
+pub(super) struct ParcelFacts {
+    pub(super) id: String,
+    pub(super) carrier: String,
     tracking: String,
     state: Option<String>,
     state_at: Option<String>,
@@ -152,13 +171,13 @@ struct ParcelFacts {
     error_at: Option<String>,
     attempts: i32,
     followed: bool,
-    reason: Option<String>,
-    waits: bool,
+    pub(super) reason: Option<String>,
+    pub(super) waits: bool,
     seen: Option<String>,
     seen_by: Option<String>,
 }
 
-fn reason_label(reason: &str) -> &'static str {
+pub(super) fn reason_label(reason: &str) -> &'static str {
     match reason {
         "doubted" => "not believed",
         "gave_up" => "given up",
@@ -166,14 +185,15 @@ fn reason_label(reason: &str) -> &'static str {
     }
 }
 
-fn reason_note(reason: &str) -> &'static str {
+fn reason_note(reason: &str, waits: bool) -> &'static str {
     match reason {
         "doubted" => {
             "An event is from more than a day before the shipment, so the number is likely of somebody else's parcel. \
              It delivers nothing, and the customer is not told of it."
         }
         "gave_up" => "The carrier told no end of the way in time, so nobody asks about the parcel any more.",
-        _ => "The parcel went back to the sender. The order stays shipped until somebody decides about it.",
+        _ if waits => "The parcel went back to the sender. The order stays shipped until somebody decides about it.",
+        _ => "The parcel went back to the sender.",
     }
 }
 
@@ -194,7 +214,7 @@ fn or_dash(kind: CellKind, value: Option<String>) -> Cell {
     value.filter(|v| !v.is_empty()).map_or_else(dash, |v| text(kind, v))
 }
 
-fn empty(title: &str, detail: &str) -> PanelBody {
+pub(super) fn empty(title: &str, detail: &str) -> PanelBody {
     PanelBody::new(Primitive::Empty {
         title: title.to_string(),
         detail: detail.to_string(),
@@ -244,7 +264,7 @@ pub(super) fn shipment_kind() -> EntityKindDecl {
     }
 }
 
-pub(super) fn shipment_page() -> [ContributionDecl; 5] {
+pub(super) fn shipment_page() -> [ContributionDecl; 6] {
     let placed = |id: &str, point: Point, order: i32, title: &str| ContributionDecl {
         point,
         cache_ttl_s: None,
@@ -266,6 +286,7 @@ pub(super) fn shipment_page() -> [ContributionDecl; 5] {
         ),
         placed(SHIPMENT_FACTS, tab(), 0, "Shipment"),
         placed(SHIPMENT_PARCEL, tab(), 10, "Parcel"),
+        placed(SHIPMENT_ACTIONS, tab(), 15, "Actions"),
         placed(SHIPMENT_EVENTS, tab(), 20, "What the carrier told"),
         placed(SHIPMENT_RECORDS, tab(), 30, "Records"),
     ]
@@ -279,9 +300,11 @@ pub(super) fn parcels_list() -> ContributionDecl {
 }
 
 fn attention_row(r: AttentionRow) -> Row {
-    let (order_id, user_id, reason, carrier, tracking, since, answered, _) = r;
+    let (order_id, user_id, reason, carrier, tracking, since, answered, _, parcel_id) = r;
     Row {
         entity: Some(shipment_ref(&order_id)),
+        item: Some(parcel_id),
+        actions: vec![MARK_SEEN.to_string()],
         ..plain_row(vec![
             text(CellKind::Mono, order_id),
             toned(CellKind::Badge, reason_label(&reason), Some(Tone::Err)),
@@ -295,7 +318,7 @@ fn attention_row(r: AttentionRow) -> Row {
 }
 
 impl ShippingAdmin {
-    async fn shown_shipment(&self, req: &PanelQuery) -> Result<ShipmentFacts, Error> {
+    pub(super) async fn shown_shipment(&self, req: &PanelQuery) -> Result<ShipmentFacts, Error> {
         let id = match &req.entity {
             Some(e) if e.kind == SHIPMENT_KIND => &e.id,
             _ => return Err(Error::invalid("shipping: this panel needs a shipment")),
@@ -329,7 +352,10 @@ impl ShippingAdmin {
         Ok(properties(vec![
             ("Order", text(CellKind::Mono, s.order_id)),
             ("Buyer", user_cell(&s.user_id, s.user_gone)),
-            ("Tracking", or_dash(CellKind::Mono, Some(s.tracking))),
+            (
+                "Tracking",
+                or_dash(CellKind::Mono, (!s.user_gone).then_some(s.tracking)),
+            ),
             (
                 "Ship to",
                 ship_to(s.user_gone, s.recipient, s.city, s.country, s.locker),
@@ -356,18 +382,21 @@ impl ShippingAdmin {
         }
     }
 
+    /// The parcel of the number the shipment has now; none is told of a deleted user.
+    pub(super) async fn parcel_of(&self, s: &ShipmentFacts) -> Result<Option<ParcelFacts>, Error> {
+        if s.user_gone {
+            return Ok(None);
+        }
+        sqlx::query_as(PARCEL_SQL)
+            .bind(&s.order_id)
+            .fetch_optional(&self.svc.pool)
+            .await
+            .map_err(internal)
+    }
+
     pub(super) async fn shipment_parcel(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let s = self.shown_shipment(req).await?;
-        let found: Option<ParcelFacts> = if s.user_gone {
-            None
-        } else {
-            sqlx::query_as(PARCEL_SQL)
-                .bind(&s.order_id)
-                .fetch_optional(&self.svc.pool)
-                .await
-                .map_err(internal)?
-        };
-        let Some(p) = found else {
+        let Some(p) = self.parcel_of(&s).await? else {
             return Ok(empty("No parcel", self.no_parcel(&s)));
         };
         let mut answered = p
@@ -402,7 +431,7 @@ impl ShippingAdmin {
                 .collect(),
             ..toned(CellKind::Badge, reason_label(reason), p.waits.then_some(Tone::Err))
         });
-        let mut notes: Vec<String> = p.reason.iter().map(|r| reason_note(r).to_string()).collect();
+        let mut notes: Vec<String> = p.reason.iter().map(|r| reason_note(r, p.waits).to_string()).collect();
         if p.followed && self.svc.carrier.name() != Some(p.carrier.as_str()) {
             notes.push(format!(
                 "{} is not the carrier that is set now, so nobody asks about this parcel and it stays as it was last told.",
@@ -474,6 +503,7 @@ impl ShippingAdmin {
         let Some(total) = records.first().map(|r| r.4) else {
             return Ok(empty("No records", "Nobody has moved the shipment yet."));
         };
+        let gone = s.user_gone;
         let columns = vec![
             column("at", "Time", CellKind::Time, Align::Left),
             column("status", "Status", CellKind::Badge, Align::Left),
@@ -486,7 +516,7 @@ impl ShippingAdmin {
                 plain_row(vec![
                     text(CellKind::Time, at),
                     toned(CellKind::Badge, status.clone(), status_tone(&status)),
-                    or_dash(CellKind::Mono, Some(tracking)),
+                    or_dash(CellKind::Mono, (!gone).then_some(tracking)),
                     text(CellKind::Text, source),
                 ])
             })
@@ -523,7 +553,8 @@ impl ShippingAdmin {
                 total,
             );
             table.foot = Some(
-                "A parcel leaves the list when the order is delivered or wholly refunded, or its number is corrected."
+                "A parcel leaves the list when the order is delivered or wholly refunded, its number is corrected, or \
+                 it is marked as seen."
                     .to_string(),
             );
             table

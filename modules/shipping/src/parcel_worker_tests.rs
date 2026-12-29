@@ -485,13 +485,9 @@ async fn a_click_beside_a_question_is_never_lost() {
             let svc = svc.clone();
             tokio::spawn(async move { drain(&svc).await })
         };
-        let clicked = svc
-            .carrier
-            .fake()
-            .unwrap()
-            .click(&parcel_id, Click::Move)
-            .await
-            .unwrap();
+        let fake = svc.carrier.fake().unwrap();
+        let steps = fake.look(&parcel_id).await.unwrap().unwrap().steps;
+        let clicked = fake.click(&parcel_id, Click::Move, steps).await.unwrap();
         assert_eq!(clicked, Clicked::Moved(state));
         worker.await.unwrap();
         drain(&svc).await;
