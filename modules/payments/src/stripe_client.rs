@@ -22,6 +22,11 @@ const CALL_LIMIT: Duration = Duration::from_secs(8);
 
 const MAX_BODY_BYTES: usize = 1 << 20;
 
+const PAGE_LIMIT: usize = 100;
+
+/// Longer lists are not read to their end, and then nobody is told that something is not in them.
+pub(crate) const MAX_PAGES: usize = 10;
+
 /// Where Stripe is; the tests have a double of it.
 #[derive(Clone)]
 pub(crate) struct Endpoint {
@@ -112,6 +117,30 @@ fn refusal(what: &str, status: u16, body: &[u8], request_id: Option<&str>, keyed
 impl Client {
     pub(crate) async fn get(&self, path: &str, params: &[(&str, String)]) -> Result<Value, Failed> {
         self.call(Method::GET, path, params, None).await
+    }
+
+    /// A page of the list at `path` of what belongs to `of`, the newest first, and the id the next one starts after:
+    /// `None` only when Stripe says that this is the last.
+    pub(crate) async fn page(
+        &self,
+        path: &str,
+        of: (&str, &str),
+        after: Option<String>,
+    ) -> Result<(Vec<Value>, Option<String>), ProviderError> {
+        let unread = |why: &str| ProviderError::Unclear(format!("stripe GET {path}: {why}"));
+        let mut params = vec![(of.0, of.1.to_owned()), ("limit", PAGE_LIMIT.to_string())];
+        params.extend(after.map(|id| ("starting_after", id)));
+        let mut page = self.get(path, &params).await?;
+        let Value::Array(listed) = page["data"].take() else {
+            return Err(unread("a list without its data"));
+        };
+        let last = listed.last().and_then(|object| str_at(object, "id"));
+        let next = match (page["has_more"].as_bool(), last) {
+            (Some(false), _) => None,
+            (Some(true), Some(last)) => Some(last.to_owned()),
+            _ => return Err(unread("a list that does not tell whether it goes on")),
+        };
+        Ok((listed, next))
     }
 
     pub(crate) async fn delete(&self, path: &str) -> Result<Value, Failed> {

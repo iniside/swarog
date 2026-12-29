@@ -8,7 +8,7 @@ here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
 armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
 on the page of the provider, see it and remove it, and another module charges it without the person and is told when the next period of a schedule is due. Two providers are
-known, the pretended one and Stripe, which cannot give money back yet. A charge can be cancelled and, once it is paid, given back whole or in part.
+known, the pretended one and Stripe. A charge can be cancelled and, once it is paid, given back whole or in part.
 
 | Call | What it answers | Wire method |
 |---|---|---|
@@ -79,18 +79,21 @@ Disputes, refunds made at the provider and payments paid later are moves of the 
 ## Stripe
 
 `modules/payments/src/stripe.rs` over `stripe_client.rs`, with what is shared with `store` in `shared/stripe-wire`. It saves and
-removes cards and charges them (`stripe_charges.rs`). **It cannot give money back yet**: a refund that is asked for waits, refunds and
-disputes at Stripe are not told, and the panels on the admin page say so.
+removes cards, charges them (`stripe_charges.rs`), gives money back and tells of refunds and disputes (`stripe_returns.rs`).
 
 **Setting it up.** The panel **Stripe** takes a secret key of one account (`sk_test_`, `sk_live_`, or `rk_` with the rights to
-write customers, payment methods, setup intents, payment intents and Checkout sessions and to read its account; keys of an organization are
-refused) and the signing secret (`whsec_`) of a webhook endpoint of its own at `https://<host>/payments/webhooks/stripe`, beside
+write customers, payment methods, setup intents, payment intents, refunds and Checkout sessions and to read disputes and its account; keys of an
+organization are refused) and the signing secret (`whsec_`) of a webhook endpoint of its own at `https://<host>/payments/webhooks/stripe`, beside
 the one of the shop. The endpoint sends `checkout.session.completed`, `checkout.session.expired`, `payment_method.detached`,
 `payment_method.updated`, `payment_method.automatically_updated`, `customer.deleted`, `payment_intent.succeeded`,
-`payment_intent.payment_failed`, `payment_intent.requires_action` and `payment_intent.canceled`. The account comes from `GET /v1/account`, the
+`payment_intent.payment_failed`, `payment_intent.requires_action`, `payment_intent.canceled`, `refund.created`, `refund.updated`, `refund.failed`,
+`charge.refund.updated` and `charge.dispute.` with `created`, `updated`, `closed`, `funds_withdrawn` and `funds_reinstated`. **Without the rights
+or the events for refunds and disputes** at Stripe, refunds wait with a 403 as their last error, or what happens there is seen only with "Look up at
+the provider". The account comes from `GET /v1/account`, the
 mode from the beginning of the key.
 Every request names the version `2024-10-28.acacia`. The newest one no longer takes `payment_method_types` for a page. Of a webhook
-only ids, the mark, the label of a card and the state, amount, currency and last error of a payment are read. The endpoint has an API version of its own.
+only ids, the mark, the label of a card and the state, amount and currency of a payment, refund or dispute, with the last error of the one and the movements of
+money of the other, are read. The endpoint has an API version of its own.
 
 | Call | Requests | Documentation at docs.stripe.com |
 |---|---|---|
@@ -102,11 +105,14 @@ only ids, the mark, the label of a card and the state, amount, currency and last
 | `charge` | `POST /v1/payment_intents` with `confirm` and `off_session`, for cards only | `api/payment_intents/create`, `payments/save-and-reuse`, `declines/codes` |
 | `find_charge` | `GET /v1/payment_intents/{id}`, or the list of the customer's by our mark | `api/payment_intents/list`, `api/pagination`, `search` |
 | `cancel_charge` | `POST /v1/payment_intents/{id}/cancel`; after a refusal `GET` of the payment | `api/payment_intents/cancel`, `payments/paymentintents/lifecycle` |
+| `refund` | `POST /v1/refunds` with `payment_intent` and `amount` | `api/refunds/create`, `refunds`, `error-codes` |
+| `refunds_of` | `GET /v1/refunds` of the payment, all pages | `api/refunds/list`, `api/refunds/object` |
+| `disputes_of` | `GET /v1/disputes` of the payment, all pages | `api/disputes/list`, `api/disputes/object`, `disputes/how-disputes-work` |
 | `read_webhook` | none | `webhooks`, `api/events/types`, `payments/cards/overview` |
 | the account of a key | `GET /v1/account` | `api/accounts/retrieve`, `keys` |
 
 - **The mark** `payments_saving` with the saving's id is in the metadata of the customer, the page and its setup intent, and
-  `payments_charge` with the charge's id in the metadata of a payment. Never
+  `payments_charge` with the charge's id in the metadata of a payment, `payments_refund` with the refund's id in that of a refund. Never
   `order_id`, `refund_id` or `client_reference_id`: by those `store` knows its own.
 - **Repeats.** The customer and the page have a key each (`payments-saving-{id}-customer`, `-page`) and the same body every time. A
   detach has none: it does no harm twice. **An answered failure is final for its key**: Stripe gives a 500 again under it for a day. So a
@@ -129,6 +135,19 @@ only ids, the mark, the label of a card and the state, amount, currency and last
   request may be at work, and as declined after it.
 - **Webhooks of payments** without our mark, as those of the shop's checkout, are answered with 200 and not kept. `store` acts on no event of a
   payment intent, and knows refunds and disputes of our payments by the mark. One of ours that cannot be read is answered with 503 and comes again.
+- **A refund** has the key `payments-refund-{id}`. `pending` (also for lack of balance, up to 45 days) and `requires_action` wait, `succeeded` is made, `failed` and
+  `canceled` are failed, also after `succeeded`: Stripe says so up to 30 days later. A refusal did nothing, whatever its code:
+  `charge_already_refunded` can be the work of an earlier request whose answer was lost, so the lists are read before the refund ends;
+  `charge_disputed` and `refund_disputed_payment` have it wait while a dispute is open; an amount over what is left has no documented code
+  and fails.
+- **The lists** of refunds and disputes are read whole, at most 1000 of a payment. An entry that cannot be read, or one of another payment, is no
+  answer, and nothing is sent. A refund made on Stripe's page has no mark and is known by its id.
+- **A dispute** counts from when the bank takes the money. `warning_*` is a question of the bank, which takes none and holds no refund.
+  `needs_response`, `under_review` and `appeal_*` are `opened`; `won` and `lost` can still change into each other, and the word of the latest lookup counts.
+  `prevented` is told by the movements of its money: none is no dispute, taken is `lost`, taken and given back is `won`. The amount is the disputed one: when
+  Stripe gives a part of a lost dispute back, as after an earlier refund, `returned` stays too high by that part.
+- **Webhooks of refunds and disputes** do not say whose payment it is, so for one that is not held here the payment is read once; that is every one of the shop's.
+  One without a payment intent is not ours.
 - **A page that is refused** after its customer was made is told as refused only when that customer is deleted again.
 - **The page** is taken only at `https://checkout.stripe.com`. An account with a Checkout domain of its own cannot save cards here.
 - **How it stands.** A declined card leaves the page open for another one, so a saving is `declined` only when its page expired after a
@@ -155,6 +174,12 @@ only ids, the mark, the label of a card and the state, amount, currency and last
 10. What cancelling a paid or cancelled payment answers. Any refusal leads to the lookup.
 11. How the statement text looks behind the prefix of the account, and whether an account without one takes it.
 12. That a page in `setup` mode saves the card so that most later charges need no authentication.
+13. What the rights of a restricted key for refunds and disputes are called, and that a missing one is a 403.
+14. Which codes come for a refund of a refunded payment, of more than is left, and during a dispute (test card `4000000000000259`). Any refusal leads to the lists.
+15. Whether a refund is in the list at once, and whether a dispute is when its refusal comes. One that is not has the refund fail.
+16. A refund that is pending first (test card `4000000000007726`) or fails later (`4000000000005126`), with its webhooks.
+17. That a question of the bank (`4000000000001976`) has no movements of money, and whether it stays the same dispute when it becomes one.
+18. What `prevented` looks like in this version, and whether the money then goes back by a refund as well. Both would count twice.
 
 ## Saving a payment method
 

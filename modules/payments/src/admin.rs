@@ -214,7 +214,6 @@ impl PaymentsAdmin {
         body.banner = match (not_armed, kind) {
             (Some(why), _) => banner(Tone::Warn, why),
             (None, Some(kind)) if kind.pretended() => banner(Tone::Warn, PRETENDED_NOTE.to_owned()),
-            (None, Some(kind)) => kind.lacks().and_then(|text| banner(Tone::Warn, text.to_owned())),
             _ => None,
         };
         body.meta = setting.map(|s| format!("changed by {}", s.updated_by));
@@ -344,8 +343,7 @@ impl PaymentsAdmin {
             format!("{account} · changed {} by {}", s.updated_at, s.updated_by)
         });
         let pretended = kind.pretended().then(|| PRETENDED_NOTE.to_owned());
-        let lacks = kind.lacks().map(str::to_owned);
-        let text: Vec<String> = pretended.into_iter().chain(lacks).chain(not_armed).collect();
+        let text: Vec<String> = pretended.into_iter().chain(not_armed).collect();
         if !text.is_empty() {
             body.banner = banner(Tone::Warn, text.join(" "));
         }

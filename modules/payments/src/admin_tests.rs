@@ -277,16 +277,14 @@ async fn return_addresses_are_listed_whole_or_not_at_all() {
     assert_eq!(listed().await, "");
 }
 
-/// Stripe is armed with the account it names itself, and wherever the operator meets it stands what it cannot do yet.
+/// Stripe is armed with the account it names itself, and then nothing on the page warns.
 #[tokio::test]
-async fn stripe_is_armed_and_its_page_says_what_it_cannot_do_yet() {
+async fn stripe_is_armed_with_the_account_it_names() {
     let Some(pool) = test_pool().await else { return };
     let (rx, stripe, _) = double().await;
     let mut registry = registry(&pool, KEK_A, false).await;
     registry.kinds = vec![Arc::new(Renamed(registry.kinds[0].name(), stripe))];
     let page = Page::new(registry);
-    let says = |body: &PanelBody| warning(body).contains("cannot give money back");
-    assert!(says(&page.secrets().await), "before a key is entered");
     let secrets = [(API_KEY, KEY), (WEBHOOK_SECRET, HOOK)];
     let away = outbound::testing::Reply::status(503);
     rx.reply(away);
@@ -303,7 +301,7 @@ async fn stripe_is_armed_and_its_page_says_what_it_cannot_do_yet() {
         (current.tag.as_deref(), form.tag.as_deref()),
         (Some("armed"), Some("armed"))
     );
-    assert!(says(&current) && says(&form), "{current:?} {form:?}");
+    assert_eq!((warning(&current), warning(&form)), ("", ""));
     let shown = format!("{current:?} {form:?} {saved:?}");
     assert!(!shown.contains(KEY) && !shown.contains(HOOK), "{shown}");
 }

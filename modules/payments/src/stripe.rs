@@ -1,6 +1,6 @@
 //! Stripe behind the border: a card is saved on a Checkout page in `setup` mode for a customer made for the person and
-//! charged later without the person (`charges`), and cards and customers are removed again. It cannot give money back yet. What its documentation says of each call, and what only a
-//! real key can show, is in `docs/reference/payments.md`.
+//! charged later without the person (`charges`), the money can go back (`returns`), and cards and customers are removed
+//! again. What its documentation says of each call, and what only a real key can show, is in `docs/reference/payments.md`.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -11,15 +11,19 @@ use async_trait::async_trait;
 use reqwest::Url;
 use ring::hmac;
 use serde_json::Value;
-use stripewire::{encode, id_of, metadata_at, str_at, verify_signature, CHARGE_MARK, SAVING_MARK, SIGNATURE_HEADER};
+use stripewire::{
+    encode, id_of, metadata_at, str_at, verify_signature, CHARGE_MARK, REFUND_MARK, SAVING_MARK, SIGNATURE_HEADER,
+};
 
 use crate::border::*;
 use crate::registry::{Kind, NoAccount, SecretField};
 use crate::secrets::SealedSet;
-use crate::stripe_client::{Client, Endpoint, Failed};
+use crate::stripe_client::{Client, Endpoint, Failed, MAX_PAGES};
 
 #[path = "stripe_charges.rs"]
 mod charges;
+#[path = "stripe_returns.rs"]
+mod returns;
 
 pub(crate) const STRIPE: &str = "stripe";
 
@@ -27,9 +31,6 @@ pub(crate) const API_KEY: &str = "api_key";
 pub(crate) const WEBHOOK_SECRET: &str = "webhook_secret";
 
 const PAGE_HOST: &str = "checkout.stripe.com";
-
-const NO_REFUNDS: &str = "This version cannot give money back with Stripe yet: a refund that is asked for waits, and \
-                          refunds and disputes at Stripe are not told here.";
 
 /// Its place among the providers.
 #[derive(Default)]
@@ -70,7 +71,7 @@ impl Kind for Stripe {
                 name: API_KEY,
                 label: "Secret key",
                 help: "sk_test_… or sk_live_…, or a restricted key (rk_…) that may write customers, payment methods, setup \
-                       intents, payment intents and Checkout sessions and read its account.",
+                       intents, payment intents, refunds and Checkout sessions and read disputes and its account.",
             },
             SecretField {
                 name: WEBHOOK_SECRET,
@@ -79,13 +80,11 @@ impl Kind for Stripe {
                        webhooks/stripe with the events checkout.session.completed, checkout.session.expired, \
                        payment_method.detached, payment_method.updated, payment_method.automatically_updated, \
                        customer.deleted, payment_intent.succeeded, payment_intent.payment_failed, \
-                       payment_intent.requires_action and payment_intent.canceled.",
+                       payment_intent.requires_action, payment_intent.canceled, refund.created, refund.updated, \
+                       refund.failed, charge.refund.updated, charge.dispute.created, charge.dispute.updated, \
+                       charge.dispute.closed, charge.dispute.funds_withdrawn and charge.dispute.funds_reinstated.",
             },
         ]
-    }
-
-    fn lacks(&self) -> Option<&'static str> {
-        Some(NO_REFUNDS)
     }
 
     async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount> {
@@ -150,11 +149,6 @@ fn unread(what: &str) -> ProviderError {
 /// An answer to a request with a key that cannot be read, which a repeat only brings again.
 fn stuck(what: &str) -> ProviderError {
     ProviderError::Stuck(format!("stripe: {what}"))
-}
-
-/// Never "there is none", and no refusal, which would end a refund.
-fn no_refunds_yet() -> ProviderError {
-    ProviderError::NotSent("stripe: this version cannot give money back yet; nothing was sent".to_owned())
 }
 
 fn now_secs() -> u64 {
@@ -249,6 +243,21 @@ fn fact_of(event: &Value) -> Result<Option<WebhookFact>, ProviderError> {
             Some(WebhookFact::Charge(
                 held.ok_or_else(|| unread("a webhook of a payment that cannot be read"))?,
             ))
+        }
+        // Whose payment it is has no word here, as a refund made on Stripe's page has no mark: it is asked afterwards.
+        "refund.created" | "refund.updated" | "refund.failed" | "charge.refund.updated"
+            if returns::can_be_ours(object) =>
+        {
+            Some(WebhookFact::Refund(returns::held_refund(object)?))
+        }
+        "charge.dispute.created"
+        | "charge.dispute.updated"
+        | "charge.dispute.closed"
+        | "charge.dispute.funds_withdrawn"
+        | "charge.dispute.funds_reinstated"
+            if returns::can_be_ours(object) =>
+        {
+            returns::held_dispute(object)?.map(WebhookFact::Dispute)
         }
         _ => None,
     })
@@ -362,16 +371,16 @@ impl PaymentProvider for StripeProvider {
         self.cancel_payment(payment_ref).await
     }
 
-    async fn refund(&self, _: &RefundRequest) -> Result<HeldRefund, ProviderError> {
-        Err(no_refunds_yet())
+    async fn refund(&self, request: &RefundRequest) -> Result<HeldRefund, ProviderError> {
+        self.make_refund(request).await
     }
 
-    async fn refunds_of(&self, _: &str) -> Result<Vec<HeldRefund>, ProviderError> {
-        Err(no_refunds_yet())
+    async fn refunds_of(&self, payment_ref: &str) -> Result<Vec<HeldRefund>, ProviderError> {
+        self.refunds_listed(payment_ref).await
     }
 
-    async fn disputes_of(&self, _: &str) -> Result<Vec<HeldDispute>, ProviderError> {
-        Err(no_refunds_yet())
+    async fn disputes_of(&self, payment_ref: &str) -> Result<Vec<HeldDispute>, ProviderError> {
+        self.disputes_listed(payment_ref).await
     }
 
     /// Sent without a key: again it does no harm, and a key would bring an outage back for a day.

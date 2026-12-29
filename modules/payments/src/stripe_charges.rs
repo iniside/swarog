@@ -8,11 +8,6 @@ const OVER_SECS: u64 = 3600;
 /// Without decimals by ISO 4217, but Stripe reads their amounts with two: 500 would charge 5.
 const OTHER_UNITS: [&str; 2] = ["ISK", "UGX"];
 
-const PAGE_LIMIT: usize = 100;
-
-/// More payments of one customer are not listed, and then nobody is told that there is none.
-const MAX_PAGES: usize = 10;
-
 /// What the last failed try of a payment, an `error` of Stripe, means for the charge.
 fn failure_of(error: &Value) -> ChargeState {
     let is = |words: &[&str]| {
@@ -124,14 +119,10 @@ impl StripeProvider {
         charge_id: &str,
         customer_ref: &str,
     ) -> Result<Option<HeldCharge>, ProviderError> {
-        let mut after: Option<String> = None;
+        let mut after = None;
         for _ in 0..MAX_PAGES {
-            let mut params = vec![("customer", customer_ref.to_owned()), ("limit", PAGE_LIMIT.to_string())];
-            params.extend(after.take().map(|id| ("starting_after", id)));
-            let page = self.client.get("v1/payment_intents", &params).await?;
-            let listed = page["data"]
-                .as_array()
-                .ok_or_else(|| unread("a list without its data"))?;
+            let of = ("customer", customer_ref);
+            let (listed, next) = self.client.page("v1/payment_intents", of, after).await?;
             let marked = listed.iter().filter(|p| metadata_at(p, CHARGE_MARK) == Some(charge_id));
             let marked: Option<Vec<HeldCharge>> = marked.map(|intent| held_of(intent, false)).collect();
             let marked = marked.ok_or_else(|| unread("a payment that cannot be read"))?;
@@ -141,14 +132,10 @@ impl StripeProvider {
                 ChargeState::Cancelled => 0,
                 _ => 1,
             });
-            if found.is_some() {
+            if found.is_some() || next.is_none() {
                 return Ok(found);
             }
-            match (page["has_more"].as_bool(), listed.last().and_then(|p| str_at(p, "id"))) {
-                (Some(false), _) => return Ok(None),
-                (Some(true), Some(last)) => after = Some(last.to_owned()),
-                _ => return Err(unread("a list that does not tell whether it goes on")),
-            }
+            after = next;
         }
         Err(unread("the customer has more payments than are listed"))
     }
@@ -172,4 +159,4 @@ impl StripeProvider {
 
 #[cfg(test)]
 #[path = "stripe_charges_tests.rs"]
-mod tests;
+pub(super) mod tests;

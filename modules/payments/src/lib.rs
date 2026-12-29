@@ -5,8 +5,8 @@
 //! them can be used. A person saves a card on the provider's page (`savings`, asked about by `savings_job`) after agreeing
 //! to a text (`consent`), and removes it again (`methods`, `removals`); an operator ends a removal the provider
 //! never answers (`given_up`). Another module charges a saved card once per key, can cancel the charge
-//! (`charges`) and gives its money back (`charges::refunds`), and is told when the next period of a schedule is due (`schedules`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe (`stripe`), which cannot
-//! give money back yet. The secrets of a provider are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
+//! (`charges`) and gives its money back (`charges::refunds`), and is told when the next period of a schedule is due (`schedules`). One provider is pretended (`pretended`), with a page of its own; the other is Stripe
+//! (`stripe`). The secrets of a provider are kept sealed under `PAYMENTS_SECRETS_KEK` with the account they are of (`secrets`) and entered on the page of
 //! `admin`; without the key the module starts and no provider can be armed. A provider tells what happened by webhooks
 //! (`webhooks`), and a job applies what they told (`facts`, `worker`); every job runs guarded (`job`). `user.deleted`
 //! marks the account (`purge`) and has what is kept of it at the providers removed. The tables, and the rules each writer of them keeps, are described in `schema`.

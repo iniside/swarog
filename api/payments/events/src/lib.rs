@@ -203,27 +203,31 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
         currency: "PLN".to_string(),
     };
     let charge = serde_json::to_value(charge).expect("ChargeChanged serializes to json");
+    let refund = ChargeReversed {
+        charge_id: "charge-1".to_string(),
+        caller: "store".to_string(),
+        key: "order-1".to_string(),
+        user_id: "user-1".to_string(),
+        kind: ReversalKind::Refund,
+        state: ReversalState::Made,
+        refund_key: Some("refund-1".to_string()),
+        reference: Some("re-1".to_string()),
+        provider: "fake".to_string(),
+        amount: 500,
+        currency: "PLN".to_string(),
+        returned: 500,
+    };
+    let without_references = ChargeReversed {
+        state: ReversalState::Failed,
+        refund_key: None,
+        reference: None,
+        returned: 0,
+        ..refund.clone()
+    };
+    let reversed = |sample: &ChargeReversed| serde_json::to_value(sample).expect("ChargeReversed serializes to json");
     vec![
         ("payments.charge_changed", 1, charge),
-        (
-            "payments.charge_reversed",
-            1,
-            serde_json::to_value(ChargeReversed {
-                charge_id: "charge-1".to_string(),
-                caller: "store".to_string(),
-                key: "order-1".to_string(),
-                user_id: "user-1".to_string(),
-                kind: ReversalKind::Refund,
-                state: ReversalState::Made,
-                refund_key: Some("refund-1".to_string()),
-                reference: Some("re-1".to_string()),
-                provider: "fake".to_string(),
-                amount: 500,
-                currency: "PLN".to_string(),
-                returned: 500,
-            })
-            .expect("ChargeReversed serializes to json"),
-        ),
+        ("payments.charge_reversed", 1, reversed(&refund)),
         (
             "payments.method_changed",
             1,
@@ -265,6 +269,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             })
             .expect("ScheduleChanged serializes to json"),
         ),
+        ("payments.charge_reversed", 1, reversed(&without_references)),
     ]
 }
 

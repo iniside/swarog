@@ -51,9 +51,6 @@ impl Kind for Renamed {
     fn secrets(&self) -> &'static [SecretField] {
         self.1.secrets()
     }
-    fn lacks(&self) -> Option<&'static str> {
-        self.1.lacks()
-    }
     async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount> {
         self.1.account_of(secrets).await
     }
@@ -543,20 +540,4 @@ async fn a_key_is_taken_only_with_the_account_stripe_names_for_it() {
         assert_eq!(matches!(answer, NoAccount::Refused { .. }), refused, "{answer:?}");
         assert!(!format!("{answer:?}").contains(KEY), "{answer:?}");
     }
-}
-
-/// No request leaves, and no answer says that there is nothing or that it was refused, which would end a refund.
-#[tokio::test]
-async fn no_money_is_given_back_yet() {
-    let (rx, _, p) = double().await;
-    let refund = RefundRequest {
-        refund_id: "r-1".into(),
-        payment_ref: "pi_1".into(),
-        amount: 100,
-        currency: "PLN".into(),
-    };
-    assert_eq!(class(p.refund(&refund).await), "not sent");
-    assert_eq!(class(p.refunds_of("pi_1").await), "not sent");
-    assert_eq!(class(p.disputes_of("pi_1").await), "not sent");
-    assert!(rx.received().is_empty());
 }

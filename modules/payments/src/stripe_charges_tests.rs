@@ -19,6 +19,8 @@ use crate::secrets::{save_secrets, Saved, OPEN_ELSEWHERE_SQL};
 use crate::test_support::{migrated, unique};
 use crate::webhooks::{Received, Webhooks, HELD_CHARGE_SQL};
 
+const PAYMENTS: &str = "/v1/payment_intents";
+
 const LIST: &str = "GET /v1/payment_intents?customer=cus_1&limit=100";
 
 fn request() -> ChargeRequest {
@@ -33,13 +35,13 @@ fn request() -> ChargeRequest {
 }
 
 /// The payment `pi_1` of the charge, made just now.
-fn intent(charge_id: &str, status: &str) -> Value {
+pub(in crate::stripe) fn intent(charge_id: &str, status: &str) -> Value {
     let received = if status == "succeeded" { 1299 } else { 0 };
     json!({"id": "pi_1", "status": status, "amount": 1299, "amount_received": received, "currency": "pln",
            "created": now_secs(), "last_payment_error": null, "metadata": {"payments_charge": charge_id}})
 }
 
-fn with(mut value: Value, change: Value) -> Value {
+pub(in crate::stripe) fn with(mut value: Value, change: Value) -> Value {
     value
         .as_object_mut()
         .unwrap()
@@ -65,12 +67,12 @@ fn declined(charge_id: &str, code: &str, decline_code: &str) -> Reply {
     Reply::status(402).body(json!({ "error": error }).to_string())
 }
 
-fn list(data: Value, has_more: Value) -> Value {
+pub(in crate::stripe) fn list(data: Value, has_more: Value) -> Value {
     json!({"object": "list", "data": data, "has_more": has_more})
 }
 
 /// The request arrives and its answer breaks off.
-fn lost() -> Reply {
+pub(in crate::stripe) fn lost() -> Reply {
     Reply::status(200).header("content-length", "9")
 }
 
@@ -399,7 +401,7 @@ async fn a_webhook_tells_of_our_payments_and_passes_over_those_of_the_shop() {
         told("payment_intent.created", intent("c-1", "requires_confirmation")),
         Ok(None)
     );
-    assert_eq!(told("charge.refunded", intent("c-1", "succeeded")), Ok(None), "not yet");
+    assert_eq!(told("charge.refunded", intent("c-1", "succeeded")), Ok(None));
     let unread = with(intent("c-1", "succeeded"), json!({"currency": null}));
     assert_eq!(
         class(told("payment_intent.succeeded", unread)),
@@ -410,18 +412,18 @@ async fn a_webhook_tells_of_our_payments_and_passes_over_those_of_the_shop() {
 }
 
 /// The charges of this module at the double, with one saved card of somebody.
-struct World {
-    pool: PgPool,
-    rx: HttpsReceiver,
-    charging: Charging,
+pub(in crate::stripe) struct World {
+    pub(in crate::stripe) pool: PgPool,
+    pub(in crate::stripe) rx: HttpsReceiver,
+    pub(in crate::stripe) charging: Charging,
     webhooks: Webhooks,
     facts: Facts,
-    name: &'static str,
+    pub(in crate::stripe) name: &'static str,
     user: String,
     method: String,
 }
 
-async fn world(pool: &PgPool) -> World {
+pub(in crate::stripe) async fn world(pool: &PgPool) -> World {
     let plane = asyncevents::Plane::new(pool.clone(), testdb::dsn()).unwrap();
     plane.migrate().await.unwrap();
     migrated(pool).await;
@@ -470,7 +472,7 @@ async fn world(pool: &PgPool) -> World {
 
 impl World {
     /// A new charge that was not sent yet; its id.
-    async fn charge(&self) -> String {
+    pub(in crate::stripe) async fn charge(&self) -> String {
         let new = NewCharge {
             caller: self.name.into(),
             key: "k".into(),
@@ -487,7 +489,7 @@ impl World {
     }
 
     /// Answers with `replies` what is asked while the charge, now that many hours older, is taken one step.
-    async fn step(&self, hours: i32, replies: impl IntoIterator<Item = Reply>) -> Charge {
+    pub(in crate::stripe) async fn step(&self, hours: i32, replies: impl IntoIterator<Item = Reply>) -> Charge {
         replies.into_iter().for_each(|reply| self.rx.reply(reply));
         sqlx::query(
             "UPDATE payments.charges SET next_at = now(), leased_until = '-infinity', \
@@ -502,12 +504,12 @@ impl World {
         self.read().await
     }
 
-    async fn read(&self) -> Charge {
+    pub(in crate::stripe) async fn read(&self) -> Charge {
         let read = self.charging.charge_by_key(self.name.into(), "k".into()).await;
         read.unwrap().unwrap()
     }
 
-    async fn post(&self, body: Value) -> Result<Received, Status> {
+    pub(in crate::stripe) async fn post(&self, body: Value) -> Result<Received, Status> {
         let body = body.to_string();
         let headers = signed(HOOK, &body);
         let received = self.webhooks.receive(self.name, &headers, body.as_bytes()).await;
@@ -516,19 +518,15 @@ impl World {
         received
     }
 
-    /// The keys of the requests that would make a payment.
-    fn keys(&self) -> Vec<String> {
-        let sent = self
-            .rx
-            .received()
-            .into_iter()
-            .filter(|r| r.path == "/v1/payment_intents");
+    /// The keys of the requests that would make a payment, or a refund.
+    pub(in crate::stripe) fn keys(&self, path: &str) -> Vec<String> {
+        let sent = self.rx.received().into_iter().filter(|r| r.path == path);
         sent.filter_map(|r| r.header("idempotency-key").map(str::to_owned))
             .collect()
     }
 }
 
-fn ok(body: Value) -> Reply {
+pub(in crate::stripe) fn ok(body: Value) -> Reply {
     Reply::status(200).body(body.to_string())
 }
 
@@ -555,10 +553,10 @@ async fn a_lost_answer_is_looked_up_and_never_takes_the_money_twice() {
         let id = w.charge().await;
         w.step(0, [lost()]).await;
         assert_eq!(w.step(0, [Reply::status(500)]).await.state, Stands::Waiting);
-        assert_eq!(w.keys().len(), 1, "without a lookup nothing is sent");
+        assert_eq!(w.keys(PAYMENTS).len(), 1, "without a lookup nothing is sent");
         let charge = w.step(hours, [none(), ok(intent(&id, "succeeded"))]).await;
         assert_eq!(charge.state, state, "after {hours} hours");
-        assert_eq!(w.keys(), vec![format!("payments-charge-{id}"); sent]);
+        assert_eq!(w.keys(PAYMENTS), vec![format!("payments-charge-{id}"); sent]);
     }
 }
 
@@ -582,6 +580,32 @@ async fn a_declined_payment_is_cancelled_before_the_charge_ends() {
         "GET /v1/payment_intents/pi_1",
     ];
     assert_eq!(asked(&w.rx), calls);
+}
+
+/// Stripe made the payment and never tried it, as in an outage: after an hour nothing works on it any more.
+#[tokio::test]
+async fn a_payment_that_was_never_tried_is_cancelled_after_an_hour_and_ends_its_charge() {
+    let Some(pool) = test_pool().await else { return };
+    let w = world(&pool).await;
+    let id = w.charge().await;
+    w.step(0, [lost()]).await;
+    let made = |secs: u64| {
+        let payment = intent(&id, "requires_payment_method");
+        with(payment, json!({ "created": now_secs() - secs }))
+    };
+    let young = w.step(0, [ok(list(json!([made(60)]), json!(false)))]).await;
+    assert_eq!(young.state, Stands::Waiting);
+    let ended = w.step(1, [ok(made(3700)), ok(intent(&id, "canceled"))]).await;
+    assert_eq!(
+        (ended.state, ended.decline_reason),
+        (Stands::Declined, Some(Reason::Refused))
+    );
+    assert_eq!(w.keys(PAYMENTS).len(), 1);
+    assert_eq!(
+        asked(&w.rx).last().unwrap(),
+        "POST /v1/payment_intents/pi_1/cancel",
+        "no end before the cancellation"
+    );
 }
 
 #[tokio::test]
@@ -632,6 +656,8 @@ async fn a_webhook_has_its_charge_looked_up_by_the_payment_it_names() {
         assert_eq!(answer, Ok(Received::NotOurs));
     }
     let paid = event("payment_intent.succeeded", intent(&id, "succeeded"));
+    let of_the_other_mode = with(paid.clone(), json!({"id": "evt_2", "livemode": true}));
+    assert_eq!(w.post(of_the_other_mode).await, Err(Status::Invalid));
     assert_eq!(w.post(paid.clone()).await, Ok(Received::Kept));
     assert_eq!(w.post(paid).await, Ok(Received::Again));
     let ended = w.step(0, [ok(intent(&id, "succeeded"))]).await;

@@ -55,11 +55,6 @@ pub(crate) trait Kind: Send + Sync {
 
     fn secrets(&self) -> &'static [SecretField];
 
-    /// What this version cannot do with it yet, for the operator.
-    fn lacks(&self) -> Option<&'static str> {
-        None
-    }
-
     /// Whose key this is, by the provider's own answer.
     async fn account_of(&self, secrets: &BTreeMap<String, String>) -> Result<ProviderAccount, NoAccount>;
 
