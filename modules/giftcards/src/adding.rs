@@ -20,7 +20,7 @@ const ACCOUNTS_DEADLINE: Duration = Duration::from_secs(8);
 
 const ADD_SQL: &str = "SELECT outcome, card::text FROM giftcards.add_card_with_holds($1, $2, $3, $4)";
 
-fn no_account() -> Error {
+pub(crate) fn no_account() -> Error {
     Error::forbidden(format!(
         "{GUEST_ACCOUNT}: a gift card needs an account with an email address"
     ))
@@ -33,18 +33,29 @@ pub(crate) fn check_size(code: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// The address of somebody who is no guest.
+pub(crate) struct Registered {
+    pub email: String,
+    pub verified: bool,
+}
+
 /// Refuses a guest, and everybody while `accounts` cannot say who is one.
-pub(crate) async fn refuse_guest(contacts: &dyn Contacts, user: &str) -> Result<(), Error> {
+pub(crate) async fn registered(contacts: &dyn Contacts, user: &str) -> Result<Registered, Error> {
     let asked = tokio::time::timeout(ACCOUNTS_DEADLINE, contacts.contact_of(user.to_owned())).await;
     let failure = match asked {
-        Ok(Ok(UserContact::Address { guest: Some(false), .. })) => return Ok(()),
+        Ok(Ok(UserContact::Address {
+            guest: Some(false),
+            email,
+            verified,
+            ..
+        })) => return Ok(Registered { email, verified }),
         Ok(Ok(UserContact::Address { guest: Some(true), .. } | UserContact::NoAddress)) => return Err(no_account()),
         Ok(Ok(UserContact::Address { guest: None, .. })) => "it does not know who is a guest".to_owned(),
         // Every error is no answer, NotFound included: a process that does not know the call gives it.
         Ok(Err(e)) => format!("{:?}: {}", e.status, e.msg),
         Err(_) => format!("no answer within {ACCOUNTS_DEADLINE:?}"),
     };
-    tracing::warn!(error = %failure, "giftcards: accounts did not say who adds a card");
+    tracing::warn!(error = %failure, "giftcards: accounts did not say who the caller is");
     Err(Error::unavailable(
         "the account cannot be checked now, try again in a moment",
     ))

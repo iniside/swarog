@@ -1,0 +1,13 @@
+[package]
+name = "textlinks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Whether a text holds a link or an internet address, read by the modules that refuse one in input (giftcards, opinions).
+# A shared/ crate: no workspace crate but another shared/ one, no tokio, tonic or sqlx (archcheck rule 24).
+[dependencies]
+invisiblechars = { workspace = true }
+# A link written with look-alike characters is read in its plain form.
+unicode-normalization = { workspace = true }

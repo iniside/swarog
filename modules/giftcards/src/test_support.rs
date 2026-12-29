@@ -83,6 +83,8 @@ pub(crate) fn service_of(pool: &PgPool, answer: Result<UserContact, Error>) -> S
     Service {
         pool: pool.clone(),
         contacts: Arc::new(contacts.into()),
+        pages: Default::default(),
+        shop: None,
     }
 }
 

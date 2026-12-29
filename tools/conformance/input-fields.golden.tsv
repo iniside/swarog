@@ -200,6 +200,14 @@ friends.pending	cursor	external
 friends.remove	edge_id	external
 friends.request	target_handle	external
 giftcards.addCard	code	external
+giftcards.buyCard	idempotency_key	external
+giftcards.buyCard	purchase.currency	external
+giftcards.buyCard	purchase.day	external
+giftcards.buyCard	purchase.language	external
+giftcards.buyCard	purchase.message	external
+giftcards.buyCard	purchase.recipient_email	external
+giftcards.buyCard	purchase.recipient_name	external
+giftcards.buyCard	purchase.return_url	external
 giftcards.cardHistory	card_id	external
 giftcards.cardHistory	cursor	external
 giftcards.giveBack	key	wire
@@ -209,6 +217,8 @@ giftcards.hold	hold.currency	wire
 giftcards.hold	hold.key	wire
 giftcards.hold	hold.order_id	wire
 giftcards.hold	hold.user_id	wire
+giftcards.myPurchases	cursor	external
+giftcards.purchase	purchase_id	external
 giftcards.release	key	wire
 giftcards.spend	key	wire
 groups.create	join_policy	external

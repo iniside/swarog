@@ -1,6 +1,7 @@
 //! The real giftcards-svc binary against an empty database of its own, started twice, without its `accounts` and with
 //! it: it migrates, gets ready, answers over its own edge, as gateway-svc and the portal in admin-svc call it, adds a card once `accounts` says who
-//! asks, and takes the deletion of an account from the log, one from before its first start too.
+//! asks, sells one on a page of another process and mails it once the log tells the payment, and takes the deletion of an account from the
+//! log, one from before its first start too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -12,10 +13,13 @@ use async_trait::async_trait;
 use bus::AnyTx;
 use controlplane::{ControlPlane as _, InvokeCall, InvokeOutcome};
 use giftcardsapi::{
-    Cards, GiveBackAnswer, HistoryPage, HoldAnswer, Holds, MyCards, NewHold, ReleaseAnswer, GUEST_ACCOUNT,
+    Cards, GiveBackAnswer, HistoryPage, HoldAnswer, Holds, MyCards, NewHold, NewPurchase, PurchaseState, ReleaseAnswer,
+    Sales, GUEST_ACCOUNT,
 };
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
+use paymentsapi::{ClosePageAnswer, NewPage, Page, PageAnswer, PageState, Pages};
+use paymentsevents::{ChargeChange, ChargeChanged};
 
 const ANN: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
@@ -35,6 +39,32 @@ impl Contacts for Accounts {
             language: "pl".into(),
             guest: Some(user_id == GUEST),
         })
+    }
+}
+
+/// The `payments` giftcards-svc dials: a page for everybody.
+struct Payments;
+
+#[async_trait]
+impl Pages for Payments {
+    async fn open_page(&self, page: NewPage) -> Result<PageAnswer, Error> {
+        Ok(PageAnswer::Page(Page {
+            id: "a-charge".into(),
+            state: PageState::Open,
+            url: Some(format!("/pay/{}", page.key)),
+            closing: false,
+            amount: page.amount,
+            currency: page.currency,
+            provider: "fake".into(),
+        }))
+    }
+
+    async fn page_by_key(&self, _: String, _: String) -> Result<Option<Page>, Error> {
+        Ok(None)
+    }
+
+    async fn close_page(&self, _: String, _: String) -> Result<ClosePageAnswer, Error> {
+        Ok(ClosePageAnswer::NoSuchPage)
     }
 }
 
@@ -66,7 +96,7 @@ fn free_udp_port() -> u16 {
     probe.local_addr().expect("udp local addr").port()
 }
 
-fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, accounts: &str, dsn: &str) -> SvcProcess {
+fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, peers: &str, dsn: &str) -> SvcProcess {
     let log = dir.join("giftcards.log");
     let out = std::fs::File::create(&log).expect("create log");
     let err = out.try_clone().expect("clone log handle");
@@ -76,7 +106,9 @@ fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, accounts: &str, dsn: &s
         .env("EDGE_ADDR", format!("127.0.0.1:{edge_port}"))
         .env("EDGE_CA_CERT", dir.join("ca.pem"))
         .env("EDGE_CA_KEY", dir.join("ca.key"))
-        .env("ACCOUNTS_EDGE_ADDR", accounts)
+        .env("ACCOUNTS_EDGE_ADDR", peers)
+        .env("PAYMENTS_EDGE_ADDR", peers)
+        .env("GIFTCARDS_SHOP_BASE_URL", "https://shop.example/")
         .env("DATABASE_URL", dsn)
         .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
         .stdin(Stdio::null())
@@ -149,6 +181,7 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
 
     let mut accounts = edge::Server::new();
     accountsrpc::contacts_rpc::register_server(&mut accounts, Arc::new(Accounts));
+    paymentsrpc::pages_rpc::register_server(&mut accounts, Arc::new(Payments));
     let accounts = accounts.listen("127.0.0.1:0".parse().unwrap(), &ca).expect("listen");
     let nobody = format!("127.0.0.1:{}", free_udp_port());
     for (gone, accounts, there) in [
@@ -185,6 +218,7 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
         let add = async |user: &str, code: &str| cards.add_card(Identity::user(user), code.into()).await;
         if there {
             let code = card_with_a_code(caller.clone()).await;
+            buy_and_get_the_mail(&pool, &ctx, caller.clone(), &svc).await;
             let refused = add(GUEST, &code).await.unwrap_err();
             assert!(refused.msg.starts_with(GUEST_ACCOUNT), "{refused:?}");
             let added = add(BOB, &code).await;
@@ -211,6 +245,7 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
             assert_eq!(give_back("1").await, GiveBackAnswer::Returned);
             delete_account(&pool, BOB).await;
             wait_closed(&pool, &card.id, &svc).await;
+            wait_forgotten(&pool, &svc).await;
             assert_eq!(give_back("2").await, GiveBackAnswer::CardClosed);
             assert_eq!(holds.release("unpaid".into()).await.unwrap(), ReleaseAnswer::Released);
             wait_closed(&pool, &card.id, &svc).await;
@@ -278,18 +313,117 @@ async fn wait_closed(pool: &sqlx::PgPool, card: &str, svc: &SvcProcess) {
     }
 }
 
+/// BOB buys a card for today over the edge, the log tells the payment as payments-svc does, and the code goes out.
+async fn buy_and_get_the_mail(pool: &sqlx::PgPool, ctx: &Context, caller: Arc<dyn Caller>, svc: &SvcProcess) {
+    sqlx::query(
+        "INSERT INTO asyncevents.subscriptions \
+           (subscription_id, topic, contract_version, state, cursor_generation, cursor_xid, cursor_tie, \
+            spec_hash, start_kind, updated_at) \
+         VALUES ('mail', 'mail.send_requested', 1, 'active', 0, '0'::xid8, 0, 'test', 'genesis', now())",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let sell = InvokeCall {
+        module: "giftcards".into(),
+        action: "change-gift-card-selling".into(),
+        entity: None,
+        input: [("enabled", "true"), ("amounts", "50")]
+            .map(|(k, v)| (k.into(), v.into()))
+            .into(),
+        expected_revision: Some(0),
+        reason: None,
+        operator: "ola".into(),
+        item: None,
+        items: Vec::new(),
+        request_id: None,
+    };
+    let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
+    let sold = portal.invoke(sell).await;
+    assert!(matches!(sold, Ok(InvokeOutcome::Ok { .. })), "{sold:?}");
+    let sales = ctx
+        .registry()
+        .try_require::<dyn Sales>(giftcardsapi::sales_rpc::REGISTRY_KEY)
+        .expect("remote_factories provides the sales");
+    let offer = sales.selling().await.unwrap().offer.expect("cards are sold");
+    let asked = NewPurchase {
+        amount: offer.amounts[0],
+        currency: offer.currency,
+        recipient_email: "eva@mail.example".into(),
+        recipient_name: "Eva".into(),
+        message: String::new(),
+        day: offer.first_day,
+        language: "en".into(),
+        return_url: "https://shop.example/".into(),
+    };
+    let bought = sales.buy_card(Identity::user(BOB), CARD.into(), asked).await;
+    let bought = bought.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
+    assert_eq!(bought.url, Some(format!("/pay/{}", bought.id)));
+
+    let paid = ChargeChanged {
+        charge_id: "a-charge".into(),
+        caller: "giftcards".into(),
+        key: bought.id.clone(),
+        user_id: BOB.into(),
+        change: ChargeChange::Succeeded,
+        provider: "fake".into(),
+        amount: bought.amount,
+        currency: bought.currency,
+    };
+    emit(pool, &paymentsevents::CHARGE_CHANGED, &paid).await;
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    let state = async || {
+        let found = sales.purchase(Identity::user(BOB), bought.id.clone()).await;
+        found.unwrap().purchase.expect("the purchase").state
+    };
+    while state().await != PurchaseState::Sent {
+        assert!(Instant::now() < deadline, "not sent; log:\n{}", svc.log_text());
+        sqlx::query("UPDATE giftcards.purchases SET due_at = now() WHERE state = 'paid'")
+            .execute(pool)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let mail: String =
+        sqlx::query_scalar("SELECT payload::text FROM asyncevents.events WHERE topic = 'mail.send_requested'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(
+        mail.contains("Hello, Eva!") && mail.contains("eva@mail.example"),
+        "a mail for Eva"
+    );
+    assert!(!svc.log_text().contains("eva@mail.example"), "the address is logged");
+}
+
+async fn wait_forgotten(pool: &sqlx::PgPool, svc: &SvcProcess) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    let forgotten = async || -> bool {
+        sqlx::query_scalar("SELECT num_nonnulls(user_id, recipient_email, recipient_name) = 0 FROM giftcards.purchases")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    while !forgotten().await {
+        assert!(Instant::now() < deadline, "not forgotten; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Logs the deletion of an account, as accounts does.
 async fn delete_account(pool: &sqlx::PgPool, user: &str) {
-    let transport = asyncevents::testing::transport(pool.clone());
-    let bus = bus::Bus::with_transport(transport.handle());
     let deleted = accountsevents::UserDeleted {
         user_id: user.into(),
         handle: "Gone#0000".into(),
     };
+    emit(pool, &accountsevents::USER_DELETED, &deleted).await;
+}
+
+async fn emit<T: serde::Serialize + Send + Sync + 'static>(pool: &sqlx::PgPool, topic: &bus::EventType<T>, event: &T) {
+    let transport = asyncevents::testing::transport(pool.clone());
+    let bus = bus::Bus::with_transport(transport.handle());
     let mut tx = pool.begin().await.unwrap();
-    bus.emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_DELETED, &deleted)
-        .await
-        .unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), topic, event).await.unwrap();
     tx.commit().await.unwrap();
 }
 

@@ -6,13 +6,12 @@
 //! customer. `Reviews` is what every visitor reads (`public`). `store.order_refunded` and `store.partial_refund_settled` have the "verified purchase" mark
 //! checked again (`checks`), and `user.deleted` takes the user's reviews away (`purge`). The operator's side
 //! is the Reviews page of the admin (`admin`) and its moves (`moderate`). The tables, and the rules each
-//! writer of them keeps, are described in `schema`; `links` tells which texts hold a link.
+//! writer of them keeps, are described in `schema`.
 
 mod admin;
 mod checks;
 #[doc(hidden)]
 pub mod conformance;
-mod links;
 mod mine;
 mod moderate;
 mod public;

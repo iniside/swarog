@@ -24,18 +24,27 @@ giftcardsrpc = { workspace = true }
 accountsapi = { workspace = true }
 # The purge tombstone and the closing of cards on `user.deleted`.
 accountsevents = { workspace = true }
+# The page a bought card is paid on, and the event of its charge.
+paymentsapi = { workspace = true }
+paymentsevents = { workspace = true }
 # The command that mails the code of a card, its address, the shop's public address and how an amount is written.
 mailevents = { workspace = true }
 emailaddress = { workspace = true }
 shopaddress = { workspace = true }
 mailtext = { workspace = true }
+invisiblechars = { workspace = true }
+# Which texts hold a link, refused in what a buyer writes to the recipient.
+textlinks = { workspace = true }
+unicode-normalization = { workspace = true }
 url = { workspace = true }
 sqlx = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 rand = { workspace = true }
 sha2 = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+futures = { workspace = true }
 tokio = { workspace = true, features = ["rt", "time", "macros"] }
 tracing = { workspace = true }
 

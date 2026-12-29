@@ -4,11 +4,11 @@
 //! function with a new name, and a new consequence of a deleted account into a subscription of its own.
 //!
 //! **Locks.** First the lock of the account (`giftcards.lock_user`), for a writer that gives an account something, then
-//! the row of a hold, then the rows of `cards`, several in the order of their ids. A writer that only changes what is on a card needs
+//! the row of a hold or a purchase, then the rows of `cards`, several in the order of their ids. A writer that only changes what is on a card needs
 //! no lock of the account.
 //!
-//! - `settings`: what the operator set, a JSON value per name; `giftcards.switched_on` says what a missing one means.
-//!   Every change of a row adds one to `version` and names who made it (`updated_by`), and a writer names the version
+//! - `settings`: what the operator set, a JSON value per name; `giftcards.switched_on` says what a missing one means,
+//!   and `selling::Sold` is what is under `selling`. Every change of a row adds one to `version` and names who made it (`updated_by`), and a writer names the version
 //!   it saw.
 //! - `cards`: a card, made once per `key`, which its maker names. `origin` is an open list. `number` is what people call
 //!   it by, and random, so it does not tell how many there are. `value` is what it was made with and never changes.
@@ -29,6 +29,7 @@
 //!   and the page that changes a card names the last one it saw (`admin_schema`).
 //! - `wrong_codes`: how many wrong codes an account tried in the hour that began with the first of them, written under
 //!   the account's lock. It goes with the account.
+//! - `purchases`: the cards people bought for somebody (`sales_schema`).
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`giftcards.lock_user`).
 //!   A writer that keeps something for an account takes that lock first and checks the tombstone under it, so nothing
 //!   is stored for a deleted account, in either order.
@@ -278,6 +279,9 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
         .sql(crate::holding::FUNCTIONS_DDL)
         .sql(crate::admin_schema::TABLES_DDL)
         .sql(crate::admin_schema::FUNCTIONS_DDL)
+        .sql(crate::sales_schema::TABLES_DDL)
+        .sql(crate::sales_schema::FUNCTIONS_DDL)
+        .index(crate::sales_schema::DUE_INDEX, crate::sales_schema::DUE_INDEX_DDL)
         .index(
             "giftcards.cards_created_at",
             "CREATE INDEX cards_created_at ON giftcards.cards (created_at DESC, id DESC)",

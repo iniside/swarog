@@ -13,6 +13,24 @@ const RELEASE_CALL: &str = "giftcards.release";
 const SPEND_CALL: &str = "giftcards.spend";
 const GIVE_BACK_CALL: &str = "giftcards.giveBack";
 
+const BUY_CALL: &str = "giftcards.buyCard";
+const PURCHASE_CALL: &str = "giftcards.purchase";
+const PURCHASES_CALL: &str = "giftcards.myPurchases";
+
+const PURCHASE_BASIS: &str = "giftcards::selling::checked refuses a recipient_email, recipient_name, message or return_url over its cap as the first checks of Sales::buy_card, before accounts, payments and the database; the address must then be one email address, the name only letters, spaces, hyphens, apostrophes and the full stops of initials, and the message without links, addresses and control or invisible characters (giftcards::buyers_words), and both are only bound parameters and plain text of one mail. The \"giftcards purchase\" CapCases drive Sales::buy_card itself";
+
+const PURCHASES_CURSOR_BASIS: &str = "giftcards::reading::decode_cursor, as for giftcards.cardHistory: Sales::my_purchases calls it before the limit and any statement. The \"giftcards purchases cursor\" CapCase drives Sales::my_purchases itself";
+
+const KEY_RATIONALE: &str = "an opaque uuid: giftcards::selling::checked admits only 36 bytes of hex digits and hyphens and answers Invalid for anything else before any statement; the value is a bound parameter kept with the purchase and compared with the keys of the caller's own";
+
+const PURCHASE_ID_RATIONALE: &str = "an opaque uuid: Sales::purchase answers any id giftcards::reading::can_be_a_card does not admit as an unknown purchase before any statement; the value is only compared with the ids of the caller's purchases, never stored or echoed";
+
+const PURCHASE_CURRENCY_RATIONALE: &str = "a closed set: giftcards::selling::sells admits only the currency of the offer, and begin_purchase stores no new purchase of another one; the value is a bound parameter and never echoed";
+
+const DAY_RATIONALE: &str = "a fixed shape, not free text: giftcards::selling::checked admits only 10 bytes of digits and hyphens, and begin_purchase compares it with the written days of the offer, so nothing else is stored";
+
+const PURCHASE_LANGUAGE_RATIONALE: &str = "a closed set, not free text: giftcards::selling::checked admits only pl and en and answers Invalid for anything else before any statement";
+
 const CURSOR_BASIS: &str = "giftcards::reading::decode_cursor checks MAX_CURSOR_BYTES as its first check after the empty cursor, and card_history calls it before the limit and any statement; what is left must be the decimal id of a movement as a page wrote it, else Invalid, and is only bound as the keyset parameter beside the caller's own id. The \"giftcards history cursor\" CapCase drives Cards::card_history itself and tells the two refusals apart by their message";
 
 const CODE_BASIS: &str = "giftcards::adding::check_size refuses a code over MAX_CODE_BYTES as the first check of Cards::add_card, before accounts and the database; giftcards::code::Code::typed then admits only the letters of a code, whose SHA-256 digest is the bound parameter, and it is never stored, echoed or logged. The \"giftcards code\" CapCase drives Cards::add_card itself";
@@ -31,7 +49,7 @@ const HOLD_CURRENCY_RATIONALE: &str = "a fixed shape, not free text: giftcards::
 
 const HOLD_USER_RATIONALE: &str = "the person a trusted caller names: only compared with the owner of the card, never stored or echoed; anybody but the owner is answered NoSuchCard";
 
-/// The input policy of the operations of `Cards` and `Holds` that take a text.
+/// The input policy of the operations of `Cards`, `Holds` and `Sales` that take a text.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let exposed = |method: &str, field: &str, exposure, policy| {
         let key = InputKey {
@@ -67,7 +85,37 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         cap: giftcardsapi::MAX_CODE_BYTES,
         basis: CODE_BASIS,
     };
+    let purchase = |cap| InputPolicy::Validated {
+        cap,
+        basis: PURCHASE_BASIS,
+    };
+    let purchases_cursor = InputPolicy::Validated {
+        cap: giftcardsapi::MAX_CURSOR_BYTES,
+        basis: PURCHASES_CURSOR_BASIS,
+    };
     vec![
+        row(BUY_CALL, "idempotency_key", opaque(KEY_RATIONALE)),
+        row(BUY_CALL, "purchase.currency", opaque(PURCHASE_CURRENCY_RATIONALE)),
+        row(BUY_CALL, "purchase.day", opaque(DAY_RATIONALE)),
+        row(BUY_CALL, "purchase.language", opaque(PURCHASE_LANGUAGE_RATIONALE)),
+        row(BUY_CALL, "purchase.message", purchase(giftcardsapi::MAX_MESSAGE_BYTES)),
+        row(
+            BUY_CALL,
+            "purchase.recipient_email",
+            purchase(giftcardsapi::MAX_RECIPIENT_EMAIL_BYTES),
+        ),
+        row(
+            BUY_CALL,
+            "purchase.recipient_name",
+            purchase(giftcardsapi::MAX_RECIPIENT_NAME_BYTES),
+        ),
+        row(
+            BUY_CALL,
+            "purchase.return_url",
+            purchase(paymentsapi::MAX_RETURN_URL_BYTES),
+        ),
+        row(PURCHASES_CALL, "cursor", purchases_cursor),
+        row(PURCHASE_CALL, "purchase_id", opaque(PURCHASE_ID_RATIONALE)),
         row(ADD_CALL, "code", code),
         row(HISTORY_CALL, "card_id", card),
         row(HISTORY_CALL, "cursor", cursor),
@@ -81,6 +129,23 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         wire(RELEASE_CALL, "key", hold_key()),
         wire(SPEND_CALL, "key", hold_key()),
     ]
+}
+
+fn purchase_cap(
+    name: &'static str,
+    field: &'static str,
+    cap: usize,
+    proves: &'static [(&'static str, &'static str)],
+) -> CapCase {
+    CapCase {
+        name,
+        cap,
+        exact: false,
+        writer: None,
+        credential: None,
+        proves,
+        probe: Arc::new(move |len| giftcards::conformance::conformance_purchase_text_rejected(field, len)),
+    }
 }
 
 pub(crate) fn entry() -> Entry {
@@ -115,6 +180,39 @@ pub(crate) fn entry() -> Entry {
                         credential: None,
                         proves: &[(HISTORY_CALL, "cursor")],
                         probe: Arc::new(giftcards::conformance::conformance_cursor_rejected),
+                    },
+                    purchase_cap(
+                        "giftcards purchase recipient_email",
+                        "recipient_email",
+                        giftcardsapi::MAX_RECIPIENT_EMAIL_BYTES,
+                        &[(BUY_CALL, "purchase.recipient_email")],
+                    ),
+                    purchase_cap(
+                        "giftcards purchase recipient_name",
+                        "recipient_name",
+                        giftcardsapi::MAX_RECIPIENT_NAME_BYTES,
+                        &[(BUY_CALL, "purchase.recipient_name")],
+                    ),
+                    purchase_cap(
+                        "giftcards purchase message",
+                        "message",
+                        giftcardsapi::MAX_MESSAGE_BYTES,
+                        &[(BUY_CALL, "purchase.message")],
+                    ),
+                    purchase_cap(
+                        "giftcards purchase return_url",
+                        "return_url",
+                        paymentsapi::MAX_RETURN_URL_BYTES,
+                        &[(BUY_CALL, "purchase.return_url")],
+                    ),
+                    CapCase {
+                        name: "giftcards purchases cursor",
+                        cap: giftcardsapi::MAX_CURSOR_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[(PURCHASES_CALL, "cursor")],
+                        probe: Arc::new(giftcards::conformance::conformance_purchases_cursor_rejected),
                     },
                     CapCase {
                         name: "giftcards code",

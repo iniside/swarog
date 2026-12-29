@@ -28,7 +28,7 @@ const SIZE_NAMES: &[&str] = &["r", "roz", "rozm", "rozmiar", "size"];
 
 /// Shown as nothing, beside the characters `invisiblechars` tells: joiners, fillers, variation
 /// selectors, tags, and combining marks left alone; and the spaces too thin to part two words.
-fn unseen(c: char) -> bool {
+pub fn unseen(c: char) -> bool {
     invisiblechars::is_invisible(c)
         || matches!(c, '\u{300}'..='\u{36f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
             | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{2006}' | '\u{2008}'..='\u{200a}' | '\u{202f}'
@@ -74,7 +74,8 @@ fn seen_as(c: char) -> char {
     }
 }
 
-pub(crate) fn has_link(text: &str) -> bool {
+/// Whether a reader sees a link, a web address or an email address in `text`.
+pub fn has_link(text: &str) -> bool {
     let seen: String = text
         .chars()
         .filter(|c| !unseen(*c))
@@ -151,5 +152,4 @@ fn host_at(text: &[char], dot: usize) -> bool {
 }
 
 #[cfg(test)]
-#[path = "links_tests.rs"]
 mod tests;

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use controlplane::{InvokeCall, Provider as _};
-use giftcardsapi::{Cards, Holds, NewHold};
+use giftcardsapi::{Cards, Holds, NewHold, NewPurchase, Sales};
 use opsapi::{Error, Identity, Status};
 
 use crate::reading::MALFORMED_CURSOR;
@@ -22,6 +22,8 @@ fn dead_service() -> Service {
     Service {
         pool,
         contacts: Default::default(),
+        pages: Default::default(),
+        shop: None,
     }
 }
 
@@ -100,6 +102,40 @@ pub fn conformance_order_id_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_return_key_rejected(len: usize) -> bool {
     invalid(async |svc: Service| svc.give_back("order".into(), "r".repeat(len), 1).await)
+}
+
+/// Whether `buy_card` refuses a purchase whose text `field` has `len` bytes for its length. At the cap one can be refused for what
+/// it says, and the message tells the two apart.
+#[doc(hidden)]
+pub fn conformance_purchase_text_rejected(field: &str, len: usize) -> bool {
+    let mut purchase = NewPurchase {
+        amount: 5_000,
+        currency: "PLN".into(),
+        recipient_email: "eva@mail.example".into(),
+        recipient_name: "Eva".into(),
+        message: String::new(),
+        day: "2027-01-31".into(),
+        language: "pl".into(),
+        return_url: "https://shop.example/".into(),
+    };
+    let text = "a".repeat(len);
+    match field {
+        "recipient_email" => purchase.recipient_email = text,
+        "recipient_name" => purchase.recipient_name = text,
+        "message" => purchase.message = text,
+        "return_url" => purchase.return_url = text,
+        other => panic!("a purchase has no text {other}"),
+    }
+    let key = "00000000-0000-4000-8000-000000000001".to_owned();
+    let refused = refusal(async |svc: Service| svc.buy_card(Identity::user("a-person"), key, purchase).await);
+    refused.is_some_and(|e| e.status == Status::Invalid && e.msg.starts_with(&format!("{field} exceeds")))
+}
+
+/// Whether `my_purchases` refuses a cursor of `len` bytes for its length, as `conformance_cursor_rejected`.
+#[doc(hidden)]
+pub fn conformance_purchases_cursor_rejected(len: usize) -> bool {
+    let refused = refusal(async |svc: Service| svc.my_purchases(Identity::user("a-person"), "1".repeat(len), 0).await);
+    refused.is_some_and(|e| e.status == Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
 /// Whether an address of `len` bytes in the form that issues a card is refused as invalid. At the cap it is refused as no

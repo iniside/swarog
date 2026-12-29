@@ -6,7 +6,6 @@ use opinionsapi::{
 };
 use opsapi::{Error, Identity};
 
-use crate::links::has_link;
 use crate::service::{caller, internal, product_key, Service};
 
 const SAVE_SQL: &str = "\
@@ -50,7 +49,7 @@ pub(crate) fn visible(field: &str, value: &str, breaks: bool) -> Result<(), Erro
 
 fn plain(field: &str, value: &str, breaks: bool) -> Result<(), Error> {
     visible(field, value, breaks)?;
-    if has_link(value) {
+    if textlinks::has_link(value) {
         return Err(Error::invalid(format!(
             "{field} must not contain a link, a web address or an email address"
         )));

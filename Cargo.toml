@@ -269,6 +269,8 @@ members = [
     "shared/sealing",
     # The characters a reader cannot see, refused in input by the review and shipping modules.
     "shared/invisible-chars",
+    # Whether a text holds a link or an internet address, refused in input by the giftcards and opinions modules.
+    "shared/text-links",
     # What counts as one email address, used by the accounts, mail and shipping modules.
     "shared/email-address",
     # The setting of the shop's public address and the links to its pages, used by the shipping and wishes modules.
@@ -571,6 +573,7 @@ planmarkdown = { path = "shared/plan-markdown" }
 shellassign = { path = "shared/shell-assign" }
 sealing = { path = "shared/sealing" }
 invisiblechars = { path = "shared/invisible-chars" }
+textlinks = { path = "shared/text-links" }
 emailaddress = { path = "shared/email-address" }
 returnorigins = { path = "shared/return-origins" }
 shopaddress = { path = "shared/shop-address" }

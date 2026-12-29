@@ -1,4 +1,4 @@
-//! The provider of the admin, and its page Gift cards of the Shop section: whether cards are on, the list of the cards and
+//! The provider of the admin, and its page Gift cards of the Shop section: whether cards are on, what is sold (`admin_selling`), the list of the cards and
 //! the form that gives one away. The page of one card is in `admin_card`. No panel is cached, so the portal keeps nothing
 //! of a deleted account.
 
@@ -19,13 +19,16 @@ use opsapi::{Error, Status};
 use sqlx::PgPool;
 use url::Url;
 
-use crate::adding::refuse_guest;
+use crate::adding::registered;
 use crate::issuing::{issue, Issue, Issued, To, SHOP_BASE_URL_ENV};
 use crate::reading::{can_be_a_card, unavailable};
+use crate::selling::CURRENCY;
 use crate::ContactsSlot;
 
 #[path = "admin_card.rs"]
 mod card;
+#[path = "admin_selling.rs"]
+mod selling;
 
 pub(crate) const MODULE: &str = "giftcards";
 const PAGE: &str = "gift-cards";
@@ -55,8 +58,6 @@ const PAGE_SIZE: usize = 50;
 /// What one form can give or correct, 10 000.00, so that a slip of the hand stays small.
 pub(crate) const MAX_AMOUNT: i64 = 1_000_000;
 const MAX_REASON_CHARS: usize = 500;
-/// The currency the shop sells in.
-const CURRENCY: &str = "PLN";
 
 const USER_KIND: &str = "user";
 const ALL: &str = "all";
@@ -629,14 +630,14 @@ impl GiftcardsAdmin {
                 }
                 let contacts = self.contacts.get();
                 let contacts = contacts.ok_or_else(|| Error::internal("giftcards: accounts are not wired"))?;
-                match refuse_guest(contacts.as_ref(), &user).await {
+                match registered(contacts.as_ref(), &user).await {
                     Err(e) if e.status == Status::Forbidden => {
                         return Ok(refused(
                             FIELD_USER,
                             "is a guest, has no email address or does not exist",
                         ));
                     }
-                    answer => answer?,
+                    answer => drop(answer?),
                 }
                 To::Account(&user)
             }
@@ -710,6 +711,7 @@ fn manifest() -> Manifest {
     let on_page = || Point::Page(PAGE.to_owned());
     let mut contributions = vec![
         contribution(SETTINGS, on_page(), 0, "Settings"),
+        contribution(selling::SELLING, on_page(), 5, "Selling"),
         contribution(CARDS, on_page(), 10, "Cards"),
     ];
     contributions.extend(card::contributions());
@@ -727,6 +729,7 @@ fn manifest() -> Manifest {
             ..form_action(ISSUE, tool(CARDS), "Issue a card…", "plus", issue_form())
         },
     ];
+    actions.push(selling::action());
     actions.extend(card::actions());
     Manifest {
         module: MODULE.to_owned(),
@@ -750,7 +753,7 @@ fn manifest() -> Manifest {
             subtitle: "Cards customers pay with: what is on them, whose they are, and giving one away.".to_owned(),
             head_actions: Vec::new(),
             tiles: Vec::new(),
-            layout: Layout::Stack(vec![SETTINGS.to_owned(), CARDS.to_owned()]),
+            layout: Layout::Stack(vec![SETTINGS.to_owned(), selling::SELLING.to_owned(), CARDS.to_owned()]),
             params: Vec::new(),
         }],
         entity_kinds: vec![card::kind()],
@@ -770,6 +773,7 @@ impl Provider for GiftcardsAdmin {
     async fn panel(&self, req: PanelQuery) -> Result<PanelBody, Error> {
         match req.contribution.as_str() {
             SETTINGS => self.settings().await,
+            selling::SELLING => self.selling().await,
             CARDS => self.cards(&req).await,
             _ => self.card_panel(&req).await,
         }
@@ -788,6 +792,7 @@ impl Provider for GiftcardsAdmin {
         }
         match req.action.as_str() {
             CHANGE => self.save(&req).await,
+            selling::CHANGE_SELLING => self.save_selling(&req).await,
             ISSUE => self.issue(&req).await,
             _ => self.change_card(&req).await,
         }
@@ -799,6 +804,7 @@ impl Provider for GiftcardsAdmin {
                 let (on, version, ..) = self.stored().await?;
                 Ok(Then::Form(settings_form(on, version)))
             }
+            selling::CHANGE_SELLING => self.selling_form().await.map(Then::Form),
             ISSUE => Ok(Then::Form(issue_form())),
             _ => self.card_form(&req).await.map(Then::Form),
         }

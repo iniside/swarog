@@ -2639,20 +2639,27 @@ dependencies = [
  "controlplane",
  "edge",
  "emailaddress",
+ "futures",
  "giftcardsapi",
  "giftcardsrpc",
+ "invisiblechars",
  "lifecycle",
  "mailevents",
  "mailtext",
  "opsapi",
+ "paymentsapi",
+ "paymentsevents",
  "rand 0.8.6",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "shopaddress",
  "sqlx",
  "testdb",
+ "textlinks",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "url",
 ]
 
@@ -2677,8 +2684,12 @@ dependencies = [
  "lifecycle",
  "metrics",
  "opsapi",
+ "paymentsapi",
+ "paymentsevents",
+ "paymentsrpc",
  "remote",
  "reqwest",
+ "serde",
  "sqlx",
  "testdb",
  "tokio",
@@ -4878,9 +4889,9 @@ dependencies = [
  "storeapi",
  "storeevents",
  "testdb",
+ "textlinks",
  "tokio",
  "tracing",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -7674,6 +7685,14 @@ dependencies = [
  "pgpipe",
  "sqlx",
  "tokio",
+]
+
+[[package]]
+name = "textlinks"
+version = "0.1.0"
+dependencies = [
+ "invisiblechars",
+ "unicode-normalization",
 ]
 
 [[package]]

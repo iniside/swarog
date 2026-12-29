@@ -317,6 +317,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             giftcardsapi::holds_rpc::describe(),
         ),
         (
+            "giftcardsapi::sales_rpc",
+            giftcardsapi::sales_rpc::route_bindings(),
+            giftcardsapi::sales_rpc::describe(),
+        ),
+        (
             "reviewapi::user_rpc",
             reviewapi::user_rpc::route_bindings(),
             reviewapi::user_rpc::describe(),

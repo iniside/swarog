@@ -297,12 +297,18 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("giftcards.myCards", STOREFRONT_ONLY),
     ("giftcards.cardHistory", STOREFRONT_ONLY),
     ("giftcards.addCard", STOREFRONT_ONLY),
+    ("giftcards.selling", NO_PAGE_YET),
+    ("giftcards.buyCard", NO_PAGE_YET),
+    ("giftcards.purchase", NO_PAGE_YET),
+    ("giftcards.myPurchases", NO_PAGE_YET),
     ("loyalty.myPoints", STOREFRONT_ONLY),
     ("loyalty.myHistory", STOREFRONT_ONLY),
     ("loyalty.orderPoints", STOREFRONT_ONLY),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";
+
+const NO_PAGE_YET: &str = "no page of the shop asks it yet; dev-key-server reaches it";
 
 const PORTAL_ONLY: &str = "the dev role's policy is at its size cap; the portal's own key holds this op";
 

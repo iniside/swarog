@@ -1,4 +1,4 @@
-//! A card the operator gives away: to an account, to whoever reads the mail with its code, or as a code the operator is
+//! The mail with the code of a card, and a card the operator gives away: to an account, to whoever reads the mail with its code, or as a code the operator is
 //! shown once. The mail is requested in the transaction that makes the card, so there is no card whose code nobody has.
 //! Neither a code nor an address is logged or put in an answer other than that one.
 
@@ -57,27 +57,65 @@ pub(crate) enum Issued {
     NobodySends,
 }
 
-fn issued_mail(shop: &Url, polish: bool, value: &str, code: &str) -> (String, String) {
+/// Whom a bought card is for, and what the buyer tells them.
+pub(crate) struct Bought<'a> {
+    pub name: &'a str,
+    pub message: &'a str,
+}
+
+/// The buyer's message, every line marked as theirs.
+fn marked(message: &str) -> String {
+    let lines = message
+        .lines()
+        .map(|line| format!("> {line}").trim_end().to_owned() + "\n");
+    lines.collect()
+}
+
+/// The subject and the body of the mail with the code of a card worth `value` in its currency. What the buyer wrote comes
+/// after all the shop says of the card.
+pub(crate) fn card_mail(
+    shop: &Url,
+    polish: bool,
+    value: (i64, &str),
+    code: &Code,
+    bought: Option<Bought<'_>>,
+) -> (String, String) {
+    let (value, code) = (money(value.0.into(), value.1, polish), code.text());
     let link = shopaddress::page(shop, CARDS_PAGE);
     let host = shop.host_str().unwrap_or_default();
+    let (greeting, message) = bought.map_or_else(Default::default, |Bought { name, message }| {
+        let (hello, from, end) = match polish {
+            true => (
+                "Dzień dobry",
+                "Wiadomość od kupującego",
+                "Koniec wiadomości od kupującego",
+            ),
+            false => ("Hello", "Message from the buyer", "End of the message from the buyer"),
+        };
+        let message = match message {
+            "" => String::new(),
+            _ => format!("\n{from}:\n{}{end}.\n", marked(message)),
+        };
+        (format!("{hello}, {name}!\n\n"), message)
+    });
     if polish {
         return (
             format!("Karta podarunkowa na {value}"),
             format!(
-                "Masz kartę podarunkową do sklepu {host} na {value}.\n\nKod karty:\n{code}\n\n\
+                "{greeting}Masz kartę podarunkową do sklepu {host} na {value}.\n\nKod karty:\n{code}\n\n\
                  Dodaj ją do swojego konta tutaj:\n{link}\n\n\
                  Jeśli nie masz konta, najpierw je załóż. Potem zapłacisz kartą przy zamówieniu, także w częściach.\n\n\
-                 Kod działa raz i dla każdego, kto go zna, więc nikomu go nie podawaj.\n"
+                 Kod działa raz i dla każdego, kto go zna, więc nikomu go nie podawaj.\n{message}"
             ),
         );
     }
     (
         format!("A gift card worth {value}"),
         format!(
-            "You have a gift card for {host} worth {value}.\n\nThe code of the card:\n{code}\n\n\
+            "{greeting}You have a gift card for {host} worth {value}.\n\nThe code of the card:\n{code}\n\n\
              Add it to your account here:\n{link}\n\n\
              If you have no account, create one first. Then you can pay with the card at the checkout, also in parts.\n\n\
-             The code works once and for anybody who knows it, so do not share it.\n"
+             The code works once and for anybody who knows it, so do not share it.\n{message}"
         ),
     )
 }
@@ -125,8 +163,7 @@ pub(crate) async fn issue(pool: &PgPool, bus: &Bus, asked: &Issue<'_>) -> anyhow
     }
     let code = match (&asked.to, code) {
         (To::Mail { address, polish, shop }, Some(code)) => {
-            let value = money(asked.value.into(), asked.currency, *polish);
-            let (subject, body) = issued_mail(shop, *polish, &value, &code.text());
+            let (subject, body) = card_mail(shop, *polish, (asked.value, asked.currency), &code, None);
             let command = SendRequested {
                 idempotency_key: format!("giftcards-issued-{card_id}"),
                 to: (*address).to_owned(),
@@ -147,4 +184,4 @@ pub(crate) async fn issue(pool: &PgPool, bus: &Bus, asked: &Issue<'_>) -> anyhow
 
 #[cfg(test)]
 #[path = "issuing_tests.rs"]
-mod tests;
+pub(crate) mod tests;

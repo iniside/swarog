@@ -110,3 +110,22 @@ fn the_answers_about_a_hold_have_these_words() {
     let left = serde_json::to_value(GiveBackAnswer::TooMuch { left: 0 }).unwrap();
     assert_eq!(left, json!({"too_much": {"left": 0}}));
 }
+
+/// A purchase of a later process is read, and none is logged with whom it is for.
+#[test]
+fn a_purchase_of_a_newer_process_is_read_and_its_recipient_is_not_logged() {
+    let newer = json!({
+        "id": "1", "state": "returned", "amount": 5000, "currency": "PLN", "recipient_email": "eva@mail.example",
+        "recipient_name": "Eva", "message": "for Eva", "day": "2027-01-31", "created_at": "2027-01-01T00:00:00Z", "more": 1,
+    });
+    let read = serde_json::from_value::<Purchase>(newer).unwrap();
+    assert_eq!((read.state, &read.url), (PurchaseState::Other, &None));
+    let asked = NewPurchase {
+        recipient_email: read.recipient_email.clone(),
+        recipient_name: read.recipient_name.clone(),
+        message: read.message.clone(),
+        ..NewPurchase::default()
+    };
+    let logged = format!("{read:?} {asked:?}").to_lowercase();
+    assert!(!logged.contains("eva"), "{logged}");
+}

@@ -6,7 +6,7 @@ it. `store` requires the module and it does not know `store`. The plan is
 [2026-12-29-1000-gift-cards-plan.md](../plans/2026-12-29-1000-gift-cards-plan.md).
 
 **What works now.** A signed-in customer adds a card by its code and reads what is on it and what came and went, once gift cards
-are switched on. They are off at the start; an operator switches them on and gives cards away (**The admin**). Nothing sells a card yet. A card can be put on an unpaid order and pays it whole or in part; a refund of the order, whole or in part, gives the card its part back
+are switched on. They are off at the start; an operator switches them on and gives cards away (**The admin**). Once they sell them, a customer buys one for somebody, who gets its code by mail (**Buying**). The shop has no page for that yet. A card can be put on an unpaid order and pays it whole or in part; a refund of the order, whole or in part, gives the card its part back
 ([shop.md](shop.md), **A gift card on an order**).
 
 | Call, signed in | What it answers | Wire method |
@@ -14,8 +14,12 @@ are switched on. They are off at the start; an operator switches them on and giv
 | `GET /giftcards/mine` | `cards`: the caller's cards with what is left on each, `null` while gift cards are switched off | `giftcards.myCards` |
 | `POST /giftcards/mine`, with `code` | The card the code gave to the caller, and whether it was new to them | `giftcards.addCard` |
 | `POST /giftcards/{id}/history`, with `cursor` and `limit` | A page of what came to a card and went from it, newest first; empty while switched off, and for a card that is not the caller's | `giftcards.cardHistory` |
+| `GET /giftcards/selling`, without signing in too | `offer`: the amounts, the limits of a free one and the days, `null` while nothing is sold | `giftcards.selling` |
+| `POST /giftcards/purchases`, with `idempotency_key` and `purchase` | The purchase, with the `url` to pay at | `giftcards.buyCard` |
+| `GET /giftcards/purchases/{id}` | `purchase`: how it stands, by the provider while it is unpaid; `null` for one that is not the caller's | `giftcards.purchase` |
+| `POST /giftcards/purchases/list`, with `cursor` and `limit` | The caller's purchases, newest first, without those never paid | `giftcards.myPurchases` |
 
-The fields and the words refusals start with are described in `api/giftcards/api/src/lib.rs`; amounts are in minor units of the card's
+The fields and the words refusals start with are described in `api/giftcards/api/src/lib.rs` and `sales.rs`; amounts are in minor units of the card's
 currency. An error, a 404 of an older process included, is no answer and never "switched off" or "no cards"; a page then leaves the
 cards out. The dev role `dev-storefront` holds all three, which the shop's checkout and the account's page `#/account/gift-cards` ask.
 
@@ -30,6 +34,28 @@ cards out. The dev role `dev-storefront` holds all three, which the shop's check
 - A guest is refused, and so is an account without an email address, which `accounts` does not tell apart from a guest without one. While it
   does not answer, or does not say who is a guest, no card is added (503) and nothing is counted.
 
+## Buying
+
+A person with a verified email address chooses an amount, the recipient's email and name, a message of up to 200 characters and a day,
+today to a year ahead (`modules/giftcards/src/selling.rs`, `sending.rs`; the table in `sales_schema.rs`).
+
+- **Paying.** The purchase is written down first and then `payments` opens its page under the purchase's id ([payments.md](payments.md)). A
+  call without an answer is repeated with the same key. A purchase whose page `payments` clearly refuses is deleted, unless another call with
+  the key may have opened one (`asking` counts them). An account starts at most 10 purchases in an hour.
+- **The card is made by the event `payments.charge_changed` alone**, once however often it is told, also when the page was closed or
+  ran out before. It has no code yet. The job asks `payments` about pages that should have ended and marks those purchases not paid.
+- **Sending.** At 9:00 in Warsaw on the day, or at once when that has passed, the job makes the code and requests the mail in one transaction. While
+  cards are switched off, no process takes mails, the shop's address is not set or the card is blocked, it tries again every five
+  minutes; `last_error` of the purchase tells why, and no other card waits for it.
+- **What the buyer writes** goes to an address they typed, so it cannot pass for the shop's words (`modules/giftcards/src/buyers_words.rs`). The
+  name has at most 60 characters: letters of any language, spaces, hyphens, apostrophes and the full stops of initials. The message has no
+  link and no web or email address, by the rule for reviews (`shared/text-links`). It stands last in the mail, after the code and how
+  to use it, with a heading, `> ` before each line and a line that says it ends.
+- The buyer sees a purchase as unpaid, waiting, sent or added, never the code or what is left on the card.
+- **A deleted buyer.** The recipients are forgotten. A card that was sent works on. One that was paid and not sent is `stranded`, also when the
+  payment comes after the deletion: it is never sent, the log has an error with the purchase's id, the panel Selling counts them, and the
+  money has to go back. Nothing gives it back by itself yet.
+
 ## The admin
 
 The page Gift cards of the Shop section (`modules/giftcards/src/admin.rs`, `admin_card.rs`, role operator or admin) has the switch, the
@@ -37,6 +63,9 @@ list of the cards by state, found by number, card id or user id, and the form th
 
 - **The switch.** Switch the cards on only when every `store` process knows them: an older one parks refunds to cards and asks a provider
   for the whole total. Of two operators with the form open the second is told that the setting changed.
+- **Selling** (`admin_selling.rs`), off at the start: up to 12 amounts, and a smallest and a largest free amount or neither. Each is
+  above 2.00 PLN, the least Stripe charges, and at most 10 000 PLN. Cards are sold only while they are switched on, `GIFTCARDS_SHOP_BASE_URL` is set and
+  a process takes the mails.
 - **Issuing** (`issuing.rs`), at most 10 000 PLN, always with a reason. For an account the card is there at once, and a guest is refused.
   For an email address the code goes in a mail, Polish or English, requested in the transaction that makes the card; the address is not kept
   with the card. It needs `GIFTCARDS_SHOP_BASE_URL`, cards that are on and a process that takes the mails. Otherwise the code is
@@ -62,19 +91,20 @@ matters to `hold` alone, and `store` asks about it nowhere else.
 ## A deleted account
 
 `giftcards.user-deleted.v1` leaves the mark. `giftcards.user-deleted-cards.v1` leaves it too, takes what is left off the cards in their
-ledgers, closes them and forgets whose they were. Later nothing is made for the account or added to it.
+ledgers, closes them and forgets whose they were. `giftcards.user-deleted-purchases.v1` forgets whom the account bought cards for. Later nothing is made for the account or added to it.
 
 ## The split
 
 The fleets of `tools/processctl` run `giftcards-svc` with HTTP on 8115 and its edge on 9032. gateway-svc, store-svc and admin-svc reach it at
 `GIFTCARDS_EDGE_ADDR` (default `127.0.0.1:9032`). For store-svc it is an optional peer: without it the process stays ready
 and sells. giftcards-svc dials accounts-svc at
-`ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`), an optional peer too: without it only adding a card and issuing one to an account are refused. `GIFTCARDS_SHOP_BASE_URL` is the shop's public address for the link in the mails; a
+`ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`), an optional peer too: without it only adding a card, buying one and issuing one to an account are refused. payments-svc at
+`PAYMENTS_EDGE_ADDR` (default `127.0.0.1:9029`) is one as well: without it no card is bought. `GIFTCARDS_SHOP_BASE_URL` is the shop's public address for the link in the mails; a
 value that is no http or https address fails the start.
 
 ## Data
 
-Schema `giftcards` (`modules/giftcards/src/schema.rs`): `settings` (a JSON value per name; `cards` holds `enabled`), `cards` (made once
+Schema `giftcards` (`modules/giftcards/src/schema.rs`): `settings` (a JSON value per name; `cards` holds `enabled`, `selling` what is sold), `purchases`, `cards` (made once
 per key, with the balance), `movements` (the ledger, only added to; its lines always add up to the balance), `operator_changes` (who blocked or unblocked a card, and why),
 `wrong_codes` and `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes that lock and
 checks the mark first. `giftcards.add_movement` changes a balance and its ledger together, and a balance below zero is an error.
