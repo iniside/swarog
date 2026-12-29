@@ -31,6 +31,7 @@ window.REG = (() => {
     { module: "store", section: "shop", id: "store.orders", label: "Orders", icon: "list", href: "store-orders.html", count: "4", countTone: "alert" },
     { module: "store", section: "shop", id: "store.payouts", label: "Payouts", icon: "coins", href: "store-payouts.html", count: "3", countTone: "warn" },
     { module: "store", section: "shop", id: "store.products", label: "Products & offers", icon: "box", href: "store-products.html" },
+    { module: "subscriptions", section: "shop", id: "subscriptions", label: "Subscriptions", icon: "refresh", href: "shop-subscriptions.html", count: "1", countTone: "warn" },
     { module: "store", section: "shop", id: "store.providers", label: "Payment providers", icon: "key", href: "store-providers.html" },
     { module: "shipping", section: "shop", id: "shipping", label: "Shipping", icon: "send", href: "shipping.html", count: "2", countTone: "warn" },
     { module: "erp", section: "shop", id: "erp", label: "ERP", icon: "server", href: "erp.html", count: "2", countTone: "warn" },

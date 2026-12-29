@@ -54,6 +54,7 @@ pub mod user_tab {
     pub const ACCOUNTS_IDENTITIES: i32 = 30;
     pub const WALLET: i32 = 30;
     pub const LOYALTY: i32 = 35;
+    pub const SUBSCRIPTIONS: i32 = 37;
     pub const ACCOUNTS_SESSIONS: i32 = 40;
     pub const INVENTORY: i32 = 40;
     pub const FRIENDS: i32 = 50;

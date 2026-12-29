@@ -190,8 +190,8 @@ the secrets of its providers, receives their webhooks, saves cards on the page o
 
 ## Subscriptions
 
-`subscriptions` (`SubscriptionsModule` `modules/subscriptions/src/lib.rs`) will deliver products of the shop again and again; today
-the operator prepares the offers, and it answers that nothing can be subscribed to and refuses every start. See [subscriptions](subscriptions.md).
+`subscriptions` (`SubscriptionsModule` `modules/subscriptions/src/lib.rs`) delivers products of the shop again and again: it keeps the
+offers and the subscriptions, brings each delivery to a paid order of `store` and has its pages in the admin. See [subscriptions](subscriptions.md).
 
 ## Loyalty
 

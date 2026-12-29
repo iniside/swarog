@@ -6,7 +6,8 @@ is [2026-12-29-0405-shop-subscriptions-plan.md](../plans/2026-12-29-0405-shop-su
 
 **What works now.** The operator says which products can be subscribed to, on the page **Shop > Subscription offers** of
 the admin. A subscription can be started and changed, its periods come to paid orders, and the person is told of them by mail.
-A delivery that cannot be made waits, is passed over after a week and never charged. The pages of the shop do not offer
+A delivery that cannot be made waits, is passed over after a week and never charged. The operator sees all of them, with what
+needs attention, on **Shop > Subscriptions**. The pages of the shop do not offer
 subscriptions yet.
 
 | Call | What it answers | Wire method |
@@ -36,6 +37,36 @@ belongs to one variant and has a discount of 0 to 50 % and at least one rhythm.
 - Offers can be prepared without an armed provider and without `SUBSCRIPTIONS_SHOP_BASE_URL`. The page says when customers see none, and why.
 - A save names the version it saw; of two operators the second learns that the offer changed.
 
+## The operator's pages
+
+**Shop > Subscriptions** (`admin_subscriptions.rs`, `admin_subscription.rs`, SQL in `admin_schema.rs`) lists the subscriptions by state,
+those that need attention first, with the next day and the reasons; the number in the menu counts them. A search finds the id of a
+subscription, a customer or an order. The page of one shows its deliveries, its orders with a link to the store's page, its mails
+(sent, waiting, dropped, last error), its schedule and card as `payments` tells them, and what operators changed. The page of a user has the
+tab **Subscriptions**. A viewer reads. `store` and `payments` are asked once per panel for half a second; without an answer the page says so
+and stands.
+
+What needs attention (`subscriptions.needs_attention`), each until it is over:
+
+| Reason | When |
+|---|---|
+| `starting` | `payments` has not confirmed a start for 10 minutes |
+| `clock` | `payments` has not taken the last change in 6 tries, which is about ten minutes |
+| an obstacle | an active subscription or its open delivery has one (**What is in the way**, and those of a failed charge) |
+| `step_failed` | the last step of the open delivery failed |
+| `order_stands` | an order has waited for its charge for more than a day |
+| `mail_waits` | a mail does not go for an hour, with an error |
+| `paused_charge_failed`, `paused_not_delivered` | the shop paused it in the last 30 days |
+
+- **Pause, resume, end** are for an operator, for a customer who asks by phone. Each is the change the customer would make
+  (`set_state_and_tell` under the person's lock): the same mail, the same 30 days to take an ended one up, no more after them.
+  No operator starts a subscription or changes its contents.
+- The form names the version it saw; of two operators the second learns that the subscription changed. The state it has already is
+  no change.
+- A reason has to be given. It is kept in `operator_changes` with the operator and is emptied with the account. The portal keeps it in its
+  audit log too.
+- A deleted account is said in words; its subscriptions can be read and not changed.
+
 ## Starting
 
 A start names the product, quantity, rhythm, delivery method, address and payment method, the total and currency the
@@ -51,6 +82,7 @@ can be sent again.
 - Only then `payments` is asked to start the schedule, under a reference the row holds. The schedule begins with period 2,
   three days before its delivery. Until `payments` answers the subscription is `starting`; a job asks again after 10 s and
   then ever later, up to an hour. A repeated start asks at once.
+- Once the start is settled the job asks how the schedule stands, so a card that went away meanwhile is noticed at once.
 - When `payments` refuses the schedule, as for a card removed meanwhile, the subscription ends and its key answers why.
 - The discount is the one of the offer at the start; a later change of the offer does not change it. The zone of the first
   day is Europe/Warsaw, also when `payments` is set to another.
@@ -128,8 +160,9 @@ worker looks again each day. The rules are in `obstacles_schema.rs`.
 | `method_unusable` | the card was removed or has expired | another is chosen, or the bank renews it |
 | `not_chargeable` | `payments` can charge nothing with this provider now | it can |
 
-- **After a week** with the same obstacle the period is closed as `skipped` with the obstacle as its `state_reason`; the next
-  delivery stays on its day. **The second in a row** pauses the subscription with the reason `not_delivered`. A paid delivery and a
+- **After a week** the period is closed as `skipped` with the obstacle as its `state_reason`; the next
+  delivery stays on its day. The week is of the period: when another obstacle takes the place of the first one, its days go on. They
+  begin anew only after the way was free, or after a failed charge. **The second in a row** pauses the subscription with the reason `not_delivered`. A paid delivery and a
   resume begin the count anew; a delivery the person skipped does not count.
 - **A card** that is removed, expires or is renewed is heard of at once, by `payments.method_changed`. The event only makes the job
   ask how the schedule stands (`telling.rs`). The obstacle is then that of the subscription, also without an open period and for a
@@ -175,10 +208,10 @@ The fleets of `tools/processctl` run `subscriptions-svc` with HTTP on 8113 and i
 `SUBSCRIPTIONS_EDGE_ADDR` (default `127.0.0.1:9030`). It dials
 `store-svc` at `STORE_EDGE_ADDR` (default `127.0.0.1:9022`), `payments-svc` at `PAYMENTS_EDGE_ADDR` (default
 `127.0.0.1:9029`), `shipping-svc` at `SHIPPING_EDGE_ADDR` (default `127.0.0.1:9023`) and `accounts-svc` at
-`ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`), and is ready only while it reaches all four. admin-svc dials it for its page.
+`ACCOUNTS_EDGE_ADDR` (default `127.0.0.1:9003`), and is ready only while it reaches all four. admin-svc dials it for its pages.
 
 ## Data
 
 Schema `subscriptions` (`modules/subscriptions/src/schema.rs`): `offers` (one row per product, changed by version, with who
-changed it last), `subscriptions` and `periods` (`subscriptions_schema.rs` describes their columns), `wished_days` (`keeping_schema.rs`), `orders` and `mails` (`periods_schema.rs`), `mail_quota` (`mails_schema.rs`, with the rules of the mails) and `purged_users`, the mark `user.deleted` leaves under the
+changed it last), `subscriptions` and `periods` (`subscriptions_schema.rs` describes their columns), `wished_days` (`keeping_schema.rs`), `orders` and `mails` (`periods_schema.rs`), `mail_quota` (`mails_schema.rs`, with the rules of the mails), `operator_changes` (`admin_schema.rs`) and `purged_users`, the mark `user.deleted` leaves under the
 account's lock. A writer that keeps something for an account takes that lock and checks the mark first.

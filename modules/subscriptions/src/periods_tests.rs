@@ -609,7 +609,9 @@ async fn an_obstacle_keeps_its_day_through_the_daily_tries_and_ends_with_a_paid_
             shop.work().await;
             let stands = "(SELECT concat_ws(' ', state, obstacle, obstacle_since > now() - interval '1 hour', \
                           next_at > now() + interval '23 hours') FROM subscriptions.periods WHERE number = 2)";
-            assert_eq!(shop.read(stands).await, format!("open {word} t t"));
+            // Another obstacle in the place of the first one goes on with its days.
+            let new = if word == "out_of_stock" { "t" } else { "f" };
+            assert_eq!(shop.read(stands).await, format!("open {word} {new} t"));
             shop.run("UPDATE subscriptions.periods SET obstacle_since = now() - interval '2 days' WHERE number = 2")
                 .await;
             shop.time_passes().await;

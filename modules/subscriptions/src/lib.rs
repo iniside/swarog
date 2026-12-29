@@ -1,7 +1,8 @@
 //! `subscriptions` — products of the shop delivered again and again at a lower price. It keeps what is wanted and
 //! when; orders stay in `store`, addresses in `shipping` and cards in `payments`, and none of them calls it back.
 //!
-//! The operator prepares the offers (`offers`) on a page of the admin (`admin`). `Offers` tells a visitor what can be
+//! The operator prepares the offers (`offers`) on a page of the admin (`admin`), and on another sees the subscriptions and pauses,
+//! ends or resumes one for a customer who asks. `Offers` tells a visitor what can be
 //! subscribed to (`service`): `store` says what is on sale and `payments` whether anything can be charged. `Subscribing`
 //! starts a subscription (`starting`) after a text (`consent`), with a schedule in `payments`, and `Keeping` lists and changes
 //! those of a person (`keeping`), of which `payments` is told afterwards (`telling`). `payments` tells when a period is due, and a worker
@@ -9,9 +10,10 @@
 //! delivery is charged before its mail went out. So without `SUBSCRIPTIONS_SHOP_BASE_URL`, where the links of the mails lead,
 //! `Offers` answers with nothing and `Subscribing` refuses. `user.deleted` marks the account and
 //! ends its subscriptions (`purge`). The tables, and the rules each writer of them keeps, are described in `schema`, `subscriptions_schema`,
-//! `keeping_schema`, `periods_schema`, `mails_schema` and `obstacles_schema`.
+//! `keeping_schema`, `periods_schema`, `mails_schema`, `obstacles_schema` and `admin_schema`.
 
 mod admin;
+mod admin_schema;
 #[doc(hidden)]
 pub mod conformance;
 mod consent;
@@ -177,6 +179,16 @@ impl Module for SubscriptionsModule {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purge::end_person(conn, &e.user_id).await
+                })
+            },
+        );
+        ctx.bus().on_tx(
+            purge::USER_DELETED_REASONS_SUB,
+            &accountsevents::USER_DELETED,
+            |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    purge::forget_reasons(conn, &e.user_id).await
                 })
             },
         );

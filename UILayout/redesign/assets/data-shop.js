@@ -66,6 +66,20 @@ DATA.shop = (() => {
   ];
   // store.payout_missing: paid more than 14 days ago and in no payout.
   const missingPayouts = [{ order: "o-7610", provider: "fake", total: 62000, currency: CUR, paid: "2026-12-05 22:48", days: 15, why: "its payout failed" }];
+  // subscriptions.subscriptions with their periods, orders, mails and operator_changes. attention: [reason, since, detail].
+  const subscriptions = [
+{ id: "sub-41", user: "MiraVoss", product: "Blade oil 100 ml", wish: "2 pcs, every month", percent: 10, state: "active", since: "2026-10-22 09:14", started: "2026-10-22 09:12", next: "2026-12-22", nextNote: "not mailed yet",
+  attention: [["out of stock", "2026-12-19 03:10", "warn", "The shop has too few pieces. The delivery is made once there are enough."], ["mail not sent", "2026-12-19 03:10", "warn", "A mail to the customer does not go out. A delivery is not charged before its mail went."]],
+  periods: [[3, "2026-12-22", "open", "", "out of stock", 1, ""], [2, "2026-11-22", "paid", "9100", "", 1, ""], [1, "2026-10-22", "paid", "9100", "", 1, ""]],
+  orders: [[2, 1, "o-7a90", 9100, "paid", "2026-11-22 00:00"], [1, 1, "o-7610", 9100, "paid", "2026-10-22 09:14"]],
+  mails: [["Something is in the way of a delivery", 3, "waiting", 4, "accounts did not answer", "2026-12-19 03:10"], ["A delivery is coming, with its price", 2, "sent", 1, "", "2026-11-19 03:10"], ["The subscription started", 1, "sent", 1, "", "2026-10-22 09:14"]], changes: [] },
+{ id: "sub-38", user: "kestrel", product: "Honing steel", wish: "1 pcs, every 3 months", percent: 5, state: "paused", why: "by ola, as the customer asked", since: "2026-12-18 12:40", started: "2026-09-02 18:01", next: "2027-01-02", nextNote: "if it goes on today", attention: [],
+  periods: [[2, "2026-12-02", "paid", "13755", "", 2, ""], [1, "2026-09-02", "paid", "13755", "", 1, ""]],
+  orders: [[2, 2, "o-79e4", 13755, "paid", "2026-12-05 00:00"], [2, 1, "o-79a0", 13755, "declined: no funds", "2026-12-02 00:00"], [1, 1, "o-7b52", 13755, "paid", "2026-09-02 18:02"]],
+  mails: [["The subscription is paused", "", "sent", 1, "", "2026-12-18 12:40"], ["The charge failed", 2, "sent", 1, "", "2026-12-02 00:01"]], changes: [["2026-12-18 12:40", "ola", "paused", "Called: away until January"]] },
+{ id: "sub-22", user: "u-5c1f90", deleted: true, product: "Blade oil 100 ml", wish: "1 pcs, every month", percent: 10, state: "ended", why: "the account was deleted", since: "2026-12-01 08:00", started: "2026-08-14 10:30", next: "", attention: [],
+  periods: [[1, "2026-08-14", "paid", "4900", "", 1, ""]], orders: [[1, 1, "o-7c08", 4900, "paid", "2026-08-14 10:31"]], mails: [], changes: [["2026-11-02 09:20", "ola", "resumed", ""]] },
+  ];
   const shipments = [
 { order: "o-7c08", user: "MiraVoss", status: "awaiting", tracking: "", recipient: "Mira Voss", city: "Wroclaw", country: "PL", paid: true, at: "2026-12-20 17:41" },
 { order: "o-7b52", user: "kestrel", status: "shipped", tracking: "DPD-0049913320", recipient: "K. Estrel", city: "Gdansk", country: "PL", paid: true, at: "2026-12-19 15:20" },
@@ -107,5 +121,5 @@ fakeOrders: [
 ],
   };
   const money = (n, c) => (n / 100).toFixed(2) + " " + c;
-  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, payouts, missingPayouts, shipments, fulfilJobs, erp, money };
+  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, payouts, missingPayouts, subscriptions, shipments, fulfilJobs, erp, money };
 })();

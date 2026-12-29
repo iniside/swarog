@@ -879,7 +879,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   `payments.charge_changed` only makes `store` ask; without it the worker asks at least every five minutes. Charges are followed beside the
   other work of the worker, so a `payments` that does not answer delays no refund, expiry or check, and an error on one charge ends only its own turn.
 - **The internal provider** is in no list, takes no checkout and no webhook, and an order paid by it has no `paid_provider` for the customer. The
-  admin Orders page shows its payment as `payments:<order id>`.
+  admin Orders page shows its payment as `payments:<order id>`, and until the charge has ended that it is being charged or cancelled, when that was
+  asked for and the last error. A search there for the id or number of one order opens the tab of its state.
 - **Money that comes too late.** A payment of a recurring order that was given up or already paid, by a charge or by hand, never revives or pays
   it: it is kept as mismatched and its refund is queued at once. The same goes for one that comes when the account is deleted, also of an
   order that is still open; an order paid before the deletion stays paid.

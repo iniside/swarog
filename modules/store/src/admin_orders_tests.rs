@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use paymentsapi::ChargeState;
 use storeapi::{OrderProblems, ProblemAnswer, ProblemChoice};
 use testdb::test_pool;
 
@@ -11,6 +12,7 @@ use crate::order_company::tests::{bistro, keep};
 use crate::order_tests::{cleanup, fed_product, level, line, order, paid_order, payment, user, wired, Wired};
 use crate::payment_methods::tests::Kit as Payments;
 use crate::recurring::tests::{opened, wanted};
+use crate::recurring_charges::tests::World;
 use crate::tests::{unique, DB_LOCK};
 use crate::vat::tests::Kit;
 
@@ -174,6 +176,39 @@ async fn an_order_of_a_subscription_says_so() {
     let cells = listed(&a, &made.id, "pending", false).await.expect("listed").cells;
     assert_eq!(shown(&cells[5]), ["28.00 XTS", "lines 9.00 XTS", "subscription -10%"]);
     k.close().await;
+}
+
+/// The search names no tab, as a link from another page: the order is found under the tab of its state.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_charge_of_an_order_and_its_last_error_are_shown_until_it_ends() {
+    let Some(w) = World::new().await else { return };
+    let a = admin(w.k.s.svc(), &w.k.pool, None);
+    let o = w.charging().await;
+    let shows = async || {
+        let body = a.panel(query(ORDERS, Some(&o.id), None)).await.unwrap();
+        let Primitive::WorkQueue(mut queue) = body.primitive else {
+            panic!("expected a work queue");
+        };
+        let mut cells = shown(&queue.items.remove(0).cells[6]);
+        cells.retain(|c| !c.starts_with("asked 2"));
+        (queue.selected, cells)
+    };
+    let charged = "the saved card is being charged".to_string();
+    assert_eq!(shows().await, ("pending".to_string(), vec![charged.clone()]));
+
+    w.bank.set_away(true);
+    w.work().await;
+    let (_, cells) = shows().await;
+    assert_eq!((cells.len(), &cells[0]), (2, &charged));
+    assert!(cells[1].starts_with("last error of the charge: "), "{cells:?}");
+
+    w.bank.set_away(false);
+    w.bank.ends(&o.id, ChargeState::Succeeded);
+    w.told(&o).await;
+    let paid = format!("payments:{}", o.id);
+    let (tab, cells) = shows().await;
+    assert_eq!((tab.as_str(), cells), ("paid", vec![paid, "paid by card".to_string()]));
+    w.k.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

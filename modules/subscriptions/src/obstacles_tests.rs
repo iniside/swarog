@@ -4,6 +4,7 @@ use shippingapi::BookAddressAnswer;
 use storeapi::ChargeRefusal;
 
 use super::*;
+use crate::fake_payments::Script;
 use crate::fake_person::price;
 use crate::periods::{NOT_CHARGEABLE, OUT_OF_STOCK};
 
@@ -306,6 +307,80 @@ async fn an_obstacle_whose_mail_was_dropped_unsent_is_told_again() {
         shop.work().await;
         shop.send().await;
         assert_eq!(shop.sent().await, ["started", "cannot-deliver"]);
+    })
+    .await;
+}
+
+/// The event of the card comes while the start still waits for its answer.
+#[tokio::test]
+async fn a_card_removed_while_a_subscription_is_starting_is_told_after_the_start() {
+    on_own_database(async |pool| {
+        let shop = shop_with_mail(pool).await;
+        shop.script(Script::LoseAnswer);
+        shop.start("key", shop.wish()).await.unwrap();
+        shop.card_becomes(HeldMethodState::Removed, MethodChange::Removed).await;
+        assert_eq!(shop.obstacle().await, None, "it is not active yet");
+        shop.script(Script::Answer);
+        let started = shop.start("key", shop.wish()).await.unwrap();
+        assert_eq!(started.state, SubscriptionState::Active);
+        shop.svc.tell_due_schedules().await.unwrap();
+        assert_eq!(shop.obstacle().await.as_deref(), Some(METHOD_UNUSABLE));
+        shop.send().await;
+        assert_eq!(shop.sent().await, ["started", "card-unusable"]);
+    })
+    .await;
+}
+
+/// Found by turns that charge nothing, and by one that had begun to.
+#[tokio::test]
+async fn obstacles_that_take_turns_share_one_week() {
+    for charging in [false, true] {
+        on_own_database(async |pool| {
+            let shop = shop_with_mail(pool).await;
+            shop.second_period().await;
+            if charging {
+                shop.work().await;
+                shop.send().await;
+                shop.charge_day().await;
+            }
+            shop.store_answers(Some(RecurringRefusal::OutOfStock));
+            shop.work().await;
+            shop.stands_for(6).await;
+            assert_eq!(shop.last_period().await, "2 open", "{charging}");
+            shop.store_answers(Some(RecurringRefusal::NoDelivery));
+            shop.time_passes().await;
+            shop.work().await;
+            assert_eq!(shop.obstacle().await.as_deref(), Some(NO_DELIVERY));
+            let stands =
+                "(SELECT round(extract(epoch FROM now() - obstacle_since) / 86400) FROM subscriptions.periods \
+                           WHERE number = 2)";
+            assert_eq!(shop.read(stands).await, "6", "{charging}");
+            shop.store_answers(Some(RecurringRefusal::OutOfStock));
+            shop.stands_for(7).await;
+            assert_eq!(shop.last_period().await, "2 skipped out_of_stock", "{charging}");
+        })
+        .await;
+    }
+}
+
+/// The days of a failed charge are not those of the obstacle after it.
+#[tokio::test]
+async fn an_obstacle_after_a_failed_charge_has_a_week_of_its_own() {
+    on_own_database(async |pool| {
+        let shop = shop_with_mail(pool).await;
+        shop.second_period().await;
+        shop.work().await;
+        shop.send().await;
+        shop.charge_day().await;
+        shop.charges_become(RecurringCharge::GivenUp {
+            declined: Some(ChargeDecline::NoFunds),
+        });
+        shop.work().await;
+        shop.store_answers(Some(RecurringRefusal::OutOfStock));
+        shop.stands_for(8).await;
+        assert_eq!(shop.last_period().await, "2 open");
+        shop.stands_for(7).await;
+        assert_eq!(shop.last_period().await, "2 skipped out_of_stock");
     })
     .await;
 }

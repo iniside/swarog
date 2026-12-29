@@ -1,5 +1,6 @@
-//! The Subscription offers page of the admin's Shop section: the offers there are, and the products on sale, searched
-//! by name, to give one to.
+//! What the module shows in the admin's Shop section. The Subscription offers page is here: the offers there are, and the
+//! products on sale, searched by name, to give one to. The list of the subscriptions is in `admin_subscriptions` and the page
+//! of one in `admin_subscription`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -18,6 +19,11 @@ use subscriptionsapi::{MAX_DISCOUNT_PERCENT, RHYTHM_MONTHS};
 
 use crate::offers::{offers_of, page_of_offers, save_offer, StoredOffer, Terms};
 use crate::service::{answer, internal, Service, ASK_TIMEOUT};
+
+#[path = "admin_subscription.rs"]
+mod subscription;
+#[path = "admin_subscriptions.rs"]
+mod subscriptions;
 
 pub(crate) const MODULE: &str = "subscriptions";
 const PAGE: &str = "subscription-offers";
@@ -461,10 +467,10 @@ impl SubscriptionsAdmin {
     }
 }
 
-fn manifest() -> Manifest {
-    let contribution = |id: &str, order: i32, title: &str| ContributionDecl {
+fn contribution(id: &str, point: Point, order: i32, title: &str) -> ContributionDecl {
+    ContributionDecl {
         id: id.to_owned(),
-        point: Point::Page(PAGE.to_owned()),
+        point,
         order,
         title: title.to_owned(),
         icon: String::new(),
@@ -472,8 +478,12 @@ fn manifest() -> Manifest {
         cache_ttl_s: None,
         deadline_ms: DEFAULT_PANEL_DEADLINE_MS,
         readonly: None,
-    };
-    let action = |id: &str, table: &str, label: &str| ActionDecl {
+    }
+}
+
+/// A form of an operator on a row of `table`, prepared for the row.
+fn row_action(id: &str, table: &str, label: &str) -> ActionDecl {
+    ActionDecl {
         id: id.to_owned(),
         point: ActionPoint::TableRow(table.to_owned()),
         label: label.to_owned(),
@@ -489,7 +499,22 @@ fn manifest() -> Manifest {
         icon_only: false,
         when_empty: false,
         prepare: true,
-    };
+    }
+}
+
+fn manifest() -> Manifest {
+    let on_page = || Point::Page(PAGE.to_owned());
+    let mut contributions = vec![
+        contribution(OFFERS, on_page(), 0, "Offers"),
+        contribution(PRODUCTS, on_page(), 10, "Products on sale"),
+    ];
+    contributions.extend(subscriptions::list_contributions());
+    contributions.extend(subscription::page_contributions());
+    let mut actions = vec![
+        row_action(EDIT_OFFER, OFFERS, "Edit offer…"),
+        row_action(SET_OFFER, PRODUCTS, "Set offer…"),
+    ];
+    actions.extend(subscription::move_actions());
     Manifest {
         module: MODULE.to_owned(),
         sections: vec![NavSection {
@@ -497,34 +522,35 @@ fn manifest() -> Manifest {
             label: "Shop".to_owned(),
             order: 35,
         }],
-        entries: vec![NavEntry {
-            section: "shop".to_owned(),
-            id: PAGE.to_owned(),
-            label: TITLE.to_owned(),
-            icon: "coins".to_owned(),
-            order: 32,
-            page: PAGE.to_owned(),
-            counter: None,
-        }],
-        pages: vec![PageDecl {
-            id: PAGE.to_owned(),
-            title: TITLE.to_owned(),
-            subtitle: "Which products a customer can have delivered again and again, how often and how much cheaper."
-                .to_owned(),
-            head_actions: Vec::new(),
-            tiles: Vec::new(),
-            layout: Layout::Stack(vec![OFFERS.to_owned(), PRODUCTS.to_owned()]),
-            params: Vec::new(),
-        }],
-        entity_kinds: Vec::new(),
-        contributions: vec![
-            contribution(OFFERS, 0, "Offers"),
-            contribution(PRODUCTS, 10, "Products on sale"),
+        entries: vec![
+            subscriptions::subscriptions_nav(),
+            NavEntry {
+                section: "shop".to_owned(),
+                id: PAGE.to_owned(),
+                label: TITLE.to_owned(),
+                icon: "coins".to_owned(),
+                order: 32,
+                page: PAGE.to_owned(),
+                counter: None,
+            },
         ],
-        actions: vec![
-            action(EDIT_OFFER, OFFERS, "Edit offer…"),
-            action(SET_OFFER, PRODUCTS, "Set offer…"),
+        pages: vec![
+            subscriptions::subscriptions_page(),
+            PageDecl {
+                id: PAGE.to_owned(),
+                title: TITLE.to_owned(),
+                subtitle:
+                    "Which products a customer can have delivered again and again, how often and how much cheaper."
+                        .to_owned(),
+                head_actions: Vec::new(),
+                tiles: Vec::new(),
+                layout: Layout::Stack(vec![OFFERS.to_owned(), PRODUCTS.to_owned()]),
+                params: Vec::new(),
+            },
         ],
+        entity_kinds: vec![subscription::subscription_kind()],
+        contributions,
+        actions,
         search: Vec::new(),
         writes: true,
     }
@@ -540,6 +566,17 @@ impl Provider for SubscriptionsAdmin {
         match req.contribution.as_str() {
             OFFERS => self.offers(&req).await,
             PRODUCTS => self.products(&req).await,
+            subscriptions::NAV_ATTENTION => self.attention_count().await,
+            subscriptions::SUBSCRIPTIONS => self.subscriptions(&req).await,
+            subscriptions::OF_USER => self.of_user(&req).await,
+            subscription::HEADER => self.header(&req).await,
+            subscription::STATE => self.state_and_moves(&req).await,
+            subscription::FACTS => self.facts(&req).await,
+            subscription::PERIODS => self.periods(&req).await,
+            subscription::ORDERS => self.orders(&req).await,
+            subscription::MAILS => self.mails(&req).await,
+            subscription::SCHEDULE => self.schedule(&req).await,
+            subscription::CHANGES => self.changes(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
@@ -557,7 +594,7 @@ impl Provider for SubscriptionsAdmin {
         }
         match req.action.as_str() {
             SET_OFFER | EDIT_OFFER => self.save(&req).await,
-            other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
+            _ => self.make_move(&req).await,
         }
     }
 
@@ -567,7 +604,7 @@ impl Provider for SubscriptionsAdmin {
                 let product_id = product_item(req.item.as_deref())?;
                 Ok(Then::Form(self.form(product_id).await?))
             }
-            other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
+            _ => self.prepare_move(&req).await,
         }
     }
 }

@@ -208,6 +208,51 @@ render: () => {
 },
   };
 
+  // ---------- subscriptions ----------
+  const subTone = { active: "ok", paused: "warn", starting: "info", ended: "" };
+  const subUser = s => s.deleted ? mono(s.user) + sub(badge("account deleted", "err")) : UI.userCell(s.user);
+  const subState = s => badge(s.state, subTone[s.state]) + (s.why ? sub(esc(s.why)) : "");
+  const subNext = s => s.next ? s.next + sub(esc(s.nextNote)) : dash;
+  const subWhat = s => `<a href="shop-subscriptions.html?s=${s.id}">${esc(s.product)}</a>` + sub(esc(s.wish));
+  const subWhy = s => s.attention.map(([label, since, tone]) => badge(label, tone) + sub("since " + since)).join("") || dash;
+  const MOVES = { pause: ["Pause", "clock", "Nothing is delivered or charged until it is resumed. A charge that is on its way is not stopped. The customer gets a mail."],
+resume: ["Resume", "refresh", "Deliveries go on with the card, the address and the price discount it had. The next one is at least three days away, and the customer is mailed before it is charged."],
+end: ["End", "x", "Nothing more is delivered or charged. A charge that is on its way is not stopped. The customer gets a mail, and it can be taken up again within 30 days."] };
+  P.moveSubscription = what => { const [label, ic, note] = MOVES[what]; UI.modal(`${frag({ module: "subscriptions", point: "table.row", prim: "Form" }, `<div class="modal-head"><div class="modal-icon info">${icon(ic)}</div><div><h2>${label} the subscription</h2><div class="muted" style="font-size:12px">${note}</div></div></div><div class="modal-body">${UI.form({ actions: false, fields: [{ label: "Why, for the other operators", required: true, value: "", help: "At most 500 characters. Emptied when the account is deleted." }] })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('${label} saved')">${label}</button></div>`); };
+  const subscriptionDetail = s => {
+const c = prim => ({ module: "subscriptions", point: "entity.shop_subscription.tab", prim });
+const moves = s.deleted ? [] : s.state === "active" ? ["pause", "end"] : s.state === "paused" ? ["resume", "end"] : [];
+const buttons = `<span class="row" style="justify-content:flex-end;gap:4px">${moves.map(w => `<button class="btn sm ${w === "end" ? "danger" : ""}" onclick="PAGES.moveSubscription('${w}')">${icon(MOVES[w][1])} ${MOVES[w][0]}…</button>`).join("")}</span>`;
+const banner = s.attention.length ? `<div class="banner warn">${icon("alert")} ${s.attention.map(a => `${a[0]}: ${a[3]}`).join(" ")}</div>` : "";
+const list = (title, cols, rows, empty) => panel({ c: c("DataTable"), flush: true, title, body: rows.length ? table({ pager: false, cols, rows }) : UI.stateBlock("empty", { title: empty, detail: "", actions: "" }) });
+const cols = (...labels) => labels.map(label => ({ label }));
+const state = panel({ c: c("DataTable"), flush: true, title: "State", body: banner + table({ pager: false, cols: cols("State", "Since (UTC)", "Next delivery", ""), rows: [[subState(s), dim(s.since), subNext(s), buttons]] }) });
+const facts = panel({ c: c("PropertyList"), title: "What is delivered", body: `<div style="padding:12px 14px">${props([["Product", esc(s.product)], ["Customer", subUser(s)], ["Each delivery", s.wish], ["Discount", s.percent + "%"]])}</div>` });
+const deliveries = list("Deliveries", cols("No.", "Day", "State", "Price mailed", "In the way", "Try", "Last error"), s.periods.map(p => [p[0], p[1], badge(p[2], p[2] === "paid" ? "ok" : "info"), p[3] ? sumCell(+p[3], S.currency) : none("not mailed yet"), p[4] ? badge(p[4], "warn") : dash, p[5], p[6] || dash]), "No delivery yet");
+const orders = list("Orders", cols("Delivery", "Try", "Order", "Total", "Result", "Made (UTC)"), s.orders.map(o => [o[0], o[1], orderLink(o[2]), sumCell(o[3], S.currency), o[4] === "paid" ? badge("paid", "ok") : badge("not paid", "warn") + sub(o[4]), dim(o[5])]), "No order yet");
+const mails = list("Mails", cols("Mail", "Delivery", "State", "Tries", "Last error", "Written (UTC)"), s.mails.map(x => [x[0], x[1] || dash, badge(x[2], x[2] === "sent" ? "ok" : "info"), x[3], x[4] || dash, dim(x[5])]), "No mail yet");
+const schedule = panel({ c: c("PropertyList"), title: "Schedule and card", body: `<div style="padding:12px 14px">${props([["Schedule", mono("ref-" + s.id)], ["Clock in payments", badge(s.state, subTone[s.state])], ["Card", s.deleted ? dash : "Visa 4242 " + badge("can be charged", "ok")], ["Payments is told next", none("nothing to tell")]])}</div>` });
+const changes = list("Changes by operators", cols("When (UTC)", "Operator", "Change", "Why"), s.changes.map(x => [dim(x[0]), x[1], badge(x[2], ""), x[3] ? esc(x[3]) : none("gone with the account")]), "No operator has changed it");
+return P.head("Subscription", `${s.wish} · started ${s.started} UTC`, badge(s.state, subTone[s.state])) + `<div class="stack">${state}${facts}${deliveries}${orders}${mails}${schedule}${changes}</div>`;
+  };
+  P.shopSubscriptions = {
+meta: { nav: "subscriptions", crumbs: [shop, ["Subscriptions"]] },
+render: () => {
+  const one = S.subscriptions.find(s => s.id === qs().get("s"));
+  if (one) return subscriptionDetail(one);
+  const tab = P.subTab || "attention";
+  const within = (s, k) => k === "all" || (k === "attention" ? s.attention.length > 0 : s.state === k);
+  const tabs = [["attention", "Needs attention"], ["active", "Active"], ["paused", "Paused"], ["ended", "Ended"], ["starting", "Starting"], ["all", "All"]];
+  const list = S.subscriptions.filter(s => within(s, tab));
+  const counts = tabs.map(([k, l]) => `<div class="q-count ${tab === k ? "on" : ""}" onclick="PAGES.subTab='${k}';REG.render()"><div class="n">${S.subscriptions.filter(s => within(s, k)).length}</div><div class="l">${l}</div></div>`).join("");
+  const t = panel({ c: pg("subscriptions", "WorkQueue"), flush: true, title: "Subscriptions", body: `<div class="q-counts">${counts}</div>` + table({ searchPlaceholder: "Id of a subscription, customer or order",
+    cols: [{ label: "Product" }, { label: "Customer" }, { label: "State" }, { label: "Next delivery" }, { label: "Needs attention (UTC)" }, { label: "Started (UTC)" }],
+    rows: list.map(s => [subWhat(s), subUser(s), subState(s), subNext(s), subWhy(s), dim(s.started)]), total: `${list.length} subscriptions`, page: "1 / 1" })
+    + `<div class="muted" style="font-size:12px;padding:8px 14px">Most of what needs attention is tried again by itself, and the customer is mailed. Open a subscription to see its deliveries, orders and mails, and to pause, end or resume it.</div>` });
+  return P.head("Subscriptions", "What customers have delivered again and again, and which of it needs somebody to look.", "") + `<div class="stack">${t}</div>`;
+},
+  };
+
   // ---------- shipping ----------
   P.markShipped = id => UI.modal(`${frag({ module: "shipping", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("send")}</div><div><h2>Mark ${esc(id)} shipped</h2><div class="muted" style="font-size:12px">The buyer sees the tracking number in My orders.</div></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
 { label: "Tracking number", required: true, mono: true, value: "", help: "At most 128 bytes. Replaying the same request (same idempotency key) is a no-op; a new request with the same tracking is a conflict (already shipped with this tracking); a new tracking number replaces the old one." },

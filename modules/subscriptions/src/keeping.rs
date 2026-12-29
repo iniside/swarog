@@ -17,6 +17,7 @@ const LIST_SQL: &str = "SELECT subscriptions.subscriptions_of($1, $2, $3, $4)::t
 const CHANGE_SQL: &str = "SELECT subscriptions.change_kept($1, $2, $3, $4::jsonb, $5, $6, $7)::text";
 const SKIP_SQL: &str = "SELECT subscriptions.skip_delivery($1, $2, $3, $4, $5, $6)::text";
 const STATE_SQL: &str = "SELECT subscriptions.set_state_and_tell($1, $2, $3, $4, $5, $6)::text";
+const BY_OPERATOR_SQL: &str = "SELECT subscriptions.set_state_by_operator($1, $2, $3, $4, $5, $6, $7, $8)::text";
 
 /// No version of a row, so a change that names it changes nothing.
 const NO_VERSION: i64 = -1;
@@ -42,6 +43,36 @@ enum Refusal {
     TooMany,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AnswerToOperator {
+    Changed,
+    Already,
+    /// With the version of the subscription now.
+    ChangedMeanwhile(i64),
+    Refused(Refusal),
+}
+
+/// A change of the state for a customer who asked an operator for it.
+pub(crate) struct OperatorChange<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) seen_version: i64,
+    /// `active`, `paused` or `ended`.
+    pub(crate) state: &'a str,
+    pub(crate) operator: &'a str,
+    pub(crate) reason: &'a str,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum OperatorOutcome {
+    Changed,
+    /// It had the state already.
+    Already,
+    ChangedMeanwhile {
+        version: i64,
+    },
+}
+
 fn no_such() -> Error {
     refused(
         Status::NotFound,
@@ -51,11 +82,14 @@ fn no_such() -> Error {
 }
 
 fn answered(answer: &str) -> Result<KeptSubscription, Error> {
-    let refusal = match serde_json::from_str(answer).map_err(internal)? {
-        Answer::Kept(kept) => return Ok(*kept),
-        Answer::Refused(refusal) => refusal,
-    };
-    Err(match refusal {
+    match serde_json::from_str(answer).map_err(internal)? {
+        Answer::Kept(kept) => Ok(*kept),
+        Answer::Refused(refusal) => Err(refusal_error(refusal)),
+    }
+}
+
+fn refusal_error(refusal: Refusal) -> Error {
+    match refusal {
         Refusal::NoSuchSubscription => no_such(),
         Refusal::Starting => conflict(STILL_STARTING, "the subscription is not active yet; try again later"),
         Refusal::Paused => conflict(IS_PAUSED, "the subscription is paused"),
@@ -65,7 +99,7 @@ fn answered(answer: &str) -> Result<KeptSubscription, Error> {
         Refusal::DayNotPossible => conflict(DAY_NOT_POSSIBLE, "the next delivery cannot be on this day"),
         Refusal::DeliveryPassed => conflict(DELIVERY_PASSED, "it is too late for this delivery"),
         Refusal::TooMany => too_many(),
-    })
+    }
 }
 
 /// Whether `text` is written as a day. Whether the calendar has it is told by the database.
@@ -183,6 +217,28 @@ impl Service {
             .await
             .map_err(internal)?;
         answered(&answer)
+    }
+
+    /// The change the owner could make, made by an operator who saw `seen_version`.
+    pub(crate) async fn set_state_by_operator(&self, change: OperatorChange<'_>) -> Result<OperatorOutcome, Error> {
+        let answer: String = sqlx::query_scalar(BY_OPERATOR_SQL)
+            .bind(askable(change.id)?)
+            .bind(change.seen_version)
+            .bind(change.state)
+            .bind(change.operator)
+            .bind(change.reason)
+            .bind(DAYS_AHEAD)
+            .bind(TAKE_UP_DAYS as i32)
+            .bind(MAX_SUBSCRIPTIONS_PER_PERSON)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(internal)?;
+        match serde_json::from_str(&answer).map_err(internal)? {
+            AnswerToOperator::Changed => Ok(OperatorOutcome::Changed),
+            AnswerToOperator::Already => Ok(OperatorOutcome::Already),
+            AnswerToOperator::ChangedMeanwhile(version) => Ok(OperatorOutcome::ChangedMeanwhile { version }),
+            AnswerToOperator::Refused(refusal) => Err(refusal_error(refusal)),
+        }
     }
 }
 

@@ -163,9 +163,12 @@ SELECT o.id, o.user_id, o.state, o.total, o.currency, o.paid_provider || ':' || 
        dv.rate_bp AS delivery_rate, co.name AS company_name, co.tax_number AS company_number, \
        concat_ws(', ', NULLIF(co.line1, ''), NULLIF(co.line2, ''), \
                  NULLIF(concat_ws(' ', NULLIF(co.postal_code, ''), NULLIF(co.city, '')), ''), \
-                 NULLIF(co.country, '')) AS company_address, rc.percent AS recurring_percent \
+                 NULLIF(co.country, '')) AS company_address, rc.percent AS recurring_percent, \
+       CASE WHEN ch.state IN ('asked', 'standing', 'cancelling') THEN ch.state END AS charge, \
+       to_char(ch.asked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS charge_asked, ch.last_error AS charge_error \
   FROM store.orders o \
   LEFT JOIN store.recurring_orders rc ON rc.order_id = o.id \
+  LEFT JOIN store.recurring_charges ch ON ch.order_id = o.id \
   LEFT JOIN store.order_companies co ON co.order_id = o.id \
   LEFT JOIN store.order_delivery_vat_rates dv ON dv.order_id = o.id \
   LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
@@ -230,7 +233,24 @@ struct OrderRow {
     company_address: String,
     /// The discount of an order a subscription made; any other has none.
     recurring_percent: Option<i32>,
+    /// The state of its charge through `payments` while that has not ended, and when it was asked for last.
+    charge: Option<String>,
+    charge_asked: Option<String>,
+    charge_error: Option<String>,
 }
+
+/// The tab that lists an order of the state.
+pub(super) fn tab_of(state: &str) -> &str {
+    match state {
+        "refunded" | "chargeback" | "cancelled" => "closed",
+        other => other,
+    }
+}
+
+/// The state of the one order with the id or the number.
+const STATE_OF_SQL: &str = "\
+SELECT o.state FROM store.orders o \
+ WHERE o.id IN (SELECT $1 UNION ALL SELECT n.order_id FROM store.order_numbers n WHERE n.number = $1) LIMIT 1";
 
 const MISMATCHES_SQL: &str = "\
 SELECT m.provider, m.payment_ref, m.order_id, m.amount, m.currency, store.payment_amount(o.id, m.provider), o.total, o.currency, \
@@ -293,8 +313,25 @@ type RefundRow = (
 );
 
 impl StoreAdmin {
+    /// The tab of the order whose id or number is searched for; a link names only the order, whose state changes.
+    async fn tab_searched(&self, req: &PanelQuery) -> Result<Option<String>, Error> {
+        let Some(order) = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        let state: Option<String> = sqlx::query_scalar(STATE_OF_SQL)
+            .bind(order)
+            .fetch_optional(&self.svc.pool)
+            .await
+            .map_err(internal)?;
+        Ok(state.map(|s| tab_of(&s).to_string()))
+    }
+
     pub(super) async fn orders(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let selected = match req.queue_state.as_deref() {
+        let chosen = match &req.queue_state {
+            None => self.tab_searched(req).await?,
+            some => some.clone(),
+        };
+        let selected = match chosen.as_deref() {
             None => 0,
             Some(key) => TABS
                 .iter()
@@ -670,6 +707,9 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         company_number,
         company_address,
         recurring_percent,
+        charge,
+        charge_asked,
+        charge_error,
     } = r;
     let mut total_cell = text(CellKind::Mono, money(total, &currency));
     total_cell
@@ -765,14 +805,30 @@ fn order_item_row(r: OrderRow) -> QueueItem {
         });
     }
     let method = paid_method.as_deref().and_then(method_label);
-    let payment = match payment {
+    let mut payment = match payment {
         Some(paid) => Cell {
             more: Vec::from_iter(method.map(|m| text(CellKind::Text, format!("paid by {m}")))),
             ..text(CellKind::Ref, paid)
         },
         None if has_mismatch => text(CellKind::Text, "unpaid; mismatch payment below"),
-        None => text(CellKind::Text, "no payment"),
+        None => match charge.as_deref() {
+            None => text(CellKind::Text, "no payment"),
+            Some("cancelling") => text(CellKind::Text, "the charge of the saved card is being cancelled"),
+            Some(_) => text(CellKind::Text, "the saved card is being charged"),
+        },
     };
+    if charge.is_some() {
+        let asked = charge_asked.map(|at| text(CellKind::Time, format!("asked {at}")));
+        payment.more.extend(asked);
+    }
+    let error = charge_error.map(|e| {
+        toned(
+            CellKind::Text,
+            format!("last error of the charge: {e}"),
+            Some(Tone::Err),
+        )
+    });
+    payment.more.extend(error);
     let company = company_name.zip(company_number).map(|(name, number)| {
         [
             text(CellKind::Text, format!("for {name}")),

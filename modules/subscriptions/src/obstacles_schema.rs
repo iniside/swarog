@@ -1,9 +1,10 @@
 //! How what is in the way of a delivery ends.
 //!
-//! - An obstacle of a period is looked at again each day. When one has stood for a week the period is closed as `skipped` with the
-//!   obstacle as its reason; nothing was charged, since only a period that is `open`, whose last order was given up, is closed. The
-//!   second one in a row (`skipped_in_row`) pauses the subscription for `not_delivered`. A failed charge has rules of its own
-//!   (`periods_schema`).
+//! - An obstacle of a period is looked at again each day. The week is of the period: another obstacle in the place of the first
+//!   one goes on with its days (`keep_since`), and only a look that finds none ends them. When it is over the period is closed
+//!   as `skipped` with the obstacle as its reason; nothing was charged, since only a period that is `open`, whose last order was
+//!   given up, is closed. The second one in a row (`skipped_in_row`) pauses the subscription for `not_delivered`. A failed
+//!   charge has rules of its own (`periods_schema`).
 //! - Only the turn that found the obstacle closes: a change of the person meanwhile gives the period another look.
 //! - A card that is gone is the `obstacle` of the subscription as well, from the moment `payments` tells of it or a period finds
 //!   it. `payments` decides: whoever hears of a card sets `schedule_ask_at`, and the telling answers whether the schedule has a
@@ -56,38 +57,65 @@ BEGIN
 END
 $$;
 
+-- Goes on with p_since, the days of the obstacle p_was, when another one took its place. A failed charge has days of its own.
+CREATE OR REPLACE FUNCTION subscriptions.keep_since(p_id text, p_number bigint, p_was text, p_since timestamptz) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+	UPDATE subscriptions.periods SET obstacle_since = p_since
+	 WHERE (subscription_id, number, state) = (p_id, p_number, 'open') AND closed_at IS NULL AND obstacle <> p_was
+	   AND obstacle NOT IN ('charge_declined', 'customer_needed') AND p_was NOT IN ('charge_declined', 'customer_needed')
+$$;
+
 -- `put_off_period` with what follows from the obstacle. An error is no look at the obstacle that stands.
-CREATE OR REPLACE FUNCTION subscriptions.leave_period(
+CREATE OR REPLACE FUNCTION subscriptions.put_off_and_follow(
 	p_id text, p_number bigint, p_lease timestamptz, p_after interval, p_obstacle text, p_error text
 ) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
+	p        subscriptions.periods;
 	v_looked boolean;
 BEGIN
 	PERFORM subscriptions.lock_user(user_id) FROM subscriptions.subscriptions WHERE id = p_id;
-	v_looked := p_error IS NULL AND EXISTS (SELECT 1 FROM subscriptions.periods
-		WHERE (subscription_id, number) = (p_id, p_number) AND leased_until = p_lease AND next_at = p_lease);
+	SELECT * INTO p FROM subscriptions.periods
+	 WHERE (subscription_id, number) = (p_id, p_number) AND leased_until = p_lease AND next_at = p_lease;
+	v_looked := FOUND AND p_error IS NULL;
 	PERFORM subscriptions.put_off_period(p_id, p_number, p_lease, p_after, p_obstacle, p_error);
 	IF v_looked THEN
+		PERFORM subscriptions.keep_since(p_id, p_number, p.obstacle, p.obstacle_since);
 		PERFORM subscriptions.follow_obstacle(p_id, p_number);
 	END IF;
 END
 $$;
 
 -- `end_try` with what follows from the obstacle.
-CREATE OR REPLACE FUNCTION subscriptions.leave_try(
+CREATE OR REPLACE FUNCTION subscriptions.end_try_and_follow(
 	p_id text, p_number bigint, p_lease timestamptz, p_outcome text, p_obstacle text, p_after interval, p_tell_anew boolean,
 	p_days_ahead integer
 ) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
+	p      subscriptions.periods;
 	v_mine boolean;
 BEGIN
 	PERFORM subscriptions.lock_user(user_id) FROM subscriptions.subscriptions WHERE id = p_id;
-	v_mine := EXISTS (SELECT 1 FROM subscriptions.periods
-		WHERE (subscription_id, number) = (p_id, p_number) AND leased_until = p_lease);
+	SELECT * INTO p FROM subscriptions.periods
+	 WHERE (subscription_id, number) = (p_id, p_number) AND leased_until = p_lease;
+	v_mine := FOUND;
 	PERFORM subscriptions.end_try(p_id, p_number, p_lease, p_outcome, p_obstacle, p_after, p_tell_anew, p_days_ahead);
 	IF v_mine THEN
+		PERFORM subscriptions.keep_since(p_id, p_number, p.obstacle, p.obstacle_since);
 		PERFORM subscriptions.follow_obstacle(p_id, p_number);
 	END IF;
+END
+$$;
+
+-- `settle_start_and_tell`, and a subscription that is active then asks how its schedule stands: a card that went away while it was
+-- starting was passed over by `ask_about_method`.
+CREATE OR REPLACE FUNCTION subscriptions.settle_start_and_ask(p_id text, p_next date, p_days_ahead integer, p_refused text)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+	v_answer jsonb := subscriptions.settle_start_and_tell(p_id, p_next, p_days_ahead, p_refused);
+BEGIN
+	UPDATE subscriptions.subscriptions SET version = version + 1, schedule_ask_at = now()
+	 WHERE id = p_id AND state = 'active' AND state_since = now();
+	RETURN v_answer;
 END
 $$;
 

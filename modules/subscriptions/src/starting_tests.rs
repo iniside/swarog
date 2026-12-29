@@ -367,8 +367,12 @@ async fn the_job_ends_a_start_without_an_answer_and_leaves_one_somebody_asks_for
         one.and(two).unwrap();
         assert_eq!((asked(), shop.kept()), (2, 1));
         let state =
-            "SELECT state || ' ' || (schedule_ask_at IS NULL AND last_error IS NULL) FROM subscriptions.subscriptions";
-        assert_eq!(shop.text(state).await, "active true");
+            "SELECT state || ' ' || (schedule_ask_at <= now() AND last_error IS NULL) FROM subscriptions.subscriptions";
+        assert_eq!(
+            shop.text(state).await,
+            "active true",
+            "it asks once how the schedule stands"
+        );
     })
     .await;
 }

@@ -3,6 +3,7 @@
 
 use controlplane::{EntityHeader, EntityKindDecl, PAGE_PARAM_QUEUE_STATE, PAGE_PARAM_SEARCH};
 
+use super::orders::tab_of;
 use super::*;
 use crate::payout_checks::ask_check_on;
 
@@ -344,12 +345,8 @@ fn payout_ref(id: &str) -> EntityRef {
 
 /// The order by its number, linked to the tab of the Orders page that lists it.
 fn order_cell(id: &str, number: Option<&str>, state: &str) -> Cell {
-    let tab = match state {
-        "refunded" | "chargeback" | "cancelled" => "closed",
-        other => other,
-    };
     let shown = number.unwrap_or(id);
-    let params = [(PAGE_PARAM_SEARCH, shown), (PAGE_PARAM_QUEUE_STATE, tab)];
+    let params = [(PAGE_PARAM_SEARCH, shown), (PAGE_PARAM_QUEUE_STATE, tab_of(state))];
     Cell {
         link: Some(Link::Page {
             module: MODULE.to_string(),
