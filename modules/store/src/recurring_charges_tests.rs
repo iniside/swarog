@@ -127,6 +127,10 @@ impl Bank {
         });
     }
 
+    pub(crate) fn set_away(&self, away: bool) {
+        self.away.store(away, Ordering::SeqCst);
+    }
+
     fn state(&self, order_id: &str) -> Option<ChargeState> {
         self.held.lock().unwrap().get(order_id).map(|(_, c)| c.state)
     }

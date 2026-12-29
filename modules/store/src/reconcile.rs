@@ -11,6 +11,7 @@ use tokio::task::JoinHandle;
 
 use crate::partial_refund_worker::lock_order_on;
 use crate::payments::{PaymentStatus, StatusQuery};
+use crate::payout_checks::WALK_PAGE;
 use crate::recurring_charges::CHARGED;
 use crate::refunds::{backoff_secs, request_auto_refunds_on, Lane, JOB_LEASE, MAX_JOB_ATTEMPTS};
 use crate::service::{internal, Service};
@@ -134,9 +135,11 @@ impl Service {
         self.give_back(Lane::Charges, max).await
     }
 
-    /// One worker pass over the due payouts.
-    async fn payouts_pass(&self, max: usize) -> Result<(), Error> {
-        self.drain_payouts(max).await.map(|_| ())
+    /// One worker pass over the due payouts and what they leave open. The walks come first, as they wait for nobody.
+    pub(crate) async fn payouts_pass(&self, max: usize) -> Result<(), Error> {
+        self.walk_payouts(max, WALK_PAGE).await?;
+        self.drain_payouts(max).await?;
+        self.ask_charged_providers(max).await
     }
 
     async fn give_back(&self, lane: Lane, max: usize) -> Result<(), Error> {

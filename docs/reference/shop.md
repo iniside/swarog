@@ -57,7 +57,8 @@ The provider's webhook therefore reaches `store-svc` through gateway-svc, and `S
 HTTP address. The fleets of `tools/processctl` run store-svc's HTTP on 8105.
 
 Scheduled work (`modules/scheduler/src/lib.rs:198-204`): `store-reservations` every 60 s (expires reservations),
-`store-reconcile` every 300 s (asks the provider about pending orders and refunds), `erp-sync` every 60 s.
+`store-reconcile` every 300 s (asks the provider about pending orders and refunds), `store-payouts` once a day (**Payouts beside the
+orders**), `erp-sync` every 60 s.
 
 ## The order loop
 
@@ -1160,6 +1161,14 @@ or raises an attention row when the picking is already done. A refund that fails
   | `unknown_refund` | Neither a partial refund with this reference nor a whole refund of the order, or of the mismatched payment, explains it. A part returned at the provider is one |
 
   A whole refund can come in several pieces, so each piece only has to fit into the payment. A `fee`, and an `other` that names no payment, need no order.
+- **Checked again** (`modules/store/src/payout_checks.rs`). The schedule `store-payouts` only makes the walks of `store.payout_walks` due; the worker takes a
+  page of 200 per transaction with the place to go on. Lines with a difference of the last 60 days are matched again, so a payment whose webhook came
+  late finds its order. A line without a difference is not touched.
+- **Paid, but in no payout.** Orders paid longer ago than 14 days are walked once and those whose payment no payout carries go into
+  `store.payout_missing`. A later line takes the row away. A failed payout carries nothing: its orders are put there when it fails, or by the walk when that has not
+  come to them yet. The orders of a provider count from the day (UTC) its first payout known here arrived, so a provider without payouts has none
+  missing; an order paid before that day is shown only when the payout with it fails. For an order paid by a charge `payments` is asked for the
+  provider of the charge, and until it answers the row has no `provider` and is no finding yet.
 
 #### What the customer chooses
 

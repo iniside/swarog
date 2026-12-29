@@ -89,6 +89,9 @@ pub mod schedule_names {
     /// the auto-refunds that are due. The scheduler seeds this schedule (300s); store reacts to
     /// `scheduler.fired{name}` matching it.
     pub const STORE_RECONCILE: &str = "store-reconcile";
+    /// The daily cadence on which `store` matches the open differences of the payouts again and looks for paid orders that
+    /// came in no payout. The scheduler seeds this schedule (86400s); store reacts to `scheduler.fired{name}` matching it.
+    pub const STORE_PAYOUTS: &str = "store-payouts";
     /// The minute cadence on which `erp` syncs the ERP's products, stock levels and done
     /// pickings into store and shipping. The scheduler seeds this schedule (60s); erp reacts to
     /// `scheduler.fired{name}` matching it.

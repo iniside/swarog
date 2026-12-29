@@ -392,7 +392,7 @@ impl Service {
         Ok(())
     }
 
-    fn charges(&self) -> Result<&dyn Charges, Error> {
+    pub(crate) fn charges(&self) -> Result<&dyn Charges, Error> {
         self.charges
             .get()
             .map(|charges| charges.as_ref())

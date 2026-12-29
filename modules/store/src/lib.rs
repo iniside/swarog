@@ -65,6 +65,7 @@ mod partial_refund_worker;
 mod partial_refunds;
 mod payment_methods;
 mod payments;
+mod payout_checks;
 mod payouts;
 mod price_lists;
 mod prices;
@@ -541,6 +542,17 @@ impl Module for StoreModule {
             .sql(recurring_charges::RECURRING_CHARGES_FUNCTIONS_DDL)
             .sql(payouts::PAYOUTS_DDL)
             .sql(payouts::PAYOUTS_FUNCTIONS_DDL)
+            .sql(payout_checks::PAYOUT_CHECKS_DDL)
+            .sql(payout_checks::PAYOUT_CHECKS_FUNCTIONS_DDL)
+            .index(
+                "store.payout_missing_due_idx",
+                "CREATE INDEX payout_missing_due_idx ON store.payout_missing (next_attempt_at) \
+                 WHERE next_attempt_at IS NOT NULL",
+            )
+            .index(
+                "store.orders_paid_walk_idx",
+                "CREATE INDEX orders_paid_walk_idx ON store.orders (paid_provider, paid_at, id) WHERE paid_at IS NOT NULL",
+            )
             .index(
                 "store.payouts_due_idx",
                 "CREATE INDEX payouts_due_idx ON store.payouts (next_attempt_at) WHERE next_attempt_at IS NOT NULL",
@@ -757,6 +769,11 @@ impl Module for StoreModule {
                     payouts::heard(conn, &e.payout_id, &e.provider).await
                 })
             },
+        );
+        ctx.bus().on_tx_raw(
+            payout_checks::PAYOUTS_SUB,
+            schedulerevents::FIRED.topic(),
+            Arc::new(payout_checks::PayoutCheck),
         );
         let reconcile: Arc<dyn bus::TxHandler> = Arc::new(reconcile::ReconcileSweep {
             auto_refund_after: svc.auto_refund_after,

@@ -196,12 +196,13 @@ UPDATE store.payouts p \
        state text, reason text, detail text, closed_at timestamptz, failed_at timestamptz) \
  WHERE p.id = $1 AND p.generation = $2";
 
-/// Ends the pass of the claim; without `$5` nothing more is to be asked.
+/// Ends the pass of the claim; without `$5` nothing more is to be asked. A page that is followed by another takes back only
+/// its own attempt, so the pauses also grow for a payout of several pages that never adds up.
 const MOVE_SQL: &str = "\
 UPDATE store.payouts \
    SET place = $3, copied_at = CASE WHEN $4 THEN now() ELSE copied_at END, \
        next_attempt_at = now() + make_interval(secs => $5), last_error = $6, \
-       attempts = CASE WHEN $6::text IS NULL THEN 0 ELSE attempts END, updated_at = now() \
+       attempts = CASE WHEN $6::text IS NOT NULL THEN attempts WHEN $5::float8 IS NULL THEN 0 ELSE attempts - 1 END, updated_at = now() \
  WHERE id = $1 AND generation = $2";
 
 #[derive(sqlx::FromRow)]
@@ -288,6 +289,8 @@ impl Service {
 
     pub(crate) async fn record_payout(&self, claimed: &ClaimedPayout, told: Result<Told, Error>) -> Result<(), Error> {
         let pause = Some(backoff_secs(claimed.attempts));
+        // No page of its lines is to follow.
+        let all_told = matches!(&told, Ok(Told { page, .. }) if page.as_ref().is_none_or(|p| p.next.is_none()));
         let mut tx = self.pool.begin().await.map_err(internal)?;
         let (place, copied, after_secs, error) = match told {
             Err(e) => {
@@ -327,6 +330,13 @@ impl Service {
                 }
             }
         };
+        if all_told {
+            sqlx::query("SELECT store.settle_payout_missing($1)")
+                .bind(&claimed.id)
+                .execute(&mut *tx)
+                .await
+                .map_err(internal)?;
+        }
         sqlx::query(MOVE_SQL)
             .bind(&claimed.id)
             .bind(claimed.generation)

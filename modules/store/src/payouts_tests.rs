@@ -19,7 +19,7 @@ use crate::partial_refund_tests::ask;
 use crate::recurring_charges::tests::World;
 use crate::{PaidOutcome, VerifiedPayment, VerifiedReversal};
 
-const TOTAL: i64 = 900 + PRICE;
+pub(crate) const TOTAL: i64 = 900 + PRICE;
 
 /// The payouts of a `payments` that a test makes answer. It gives two lines a page.
 #[derive(Default)]
@@ -28,7 +28,7 @@ pub(crate) struct Till {
     /// Where each page it was asked for starts.
     asked: Mutex<Vec<Option<i64>>>,
     /// What every call fails with.
-    fails: Mutex<Option<Error>>,
+    pub(crate) fails: Mutex<Option<Error>>,
     /// No call ever returns.
     hangs: AtomicBool,
 }
@@ -42,7 +42,7 @@ impl Till {
     }
 
     /// A payout `id` of the pretended provider with these lines, closed.
-    fn pays(&self, id: &str, lines: Vec<PayoutLine>) {
+    pub(crate) fn pays(&self, id: &str, lines: Vec<PayoutLine>) {
         let payout = Payout {
             id: id.into(),
             provider: "fake".into(),
@@ -59,7 +59,7 @@ impl Till {
         self.held.lock().unwrap().insert(id.into(), (payout, lines));
     }
 
-    fn put(&self, id: &str, change: impl FnOnce(&mut Payout)) {
+    pub(crate) fn put(&self, id: &str, change: impl FnOnce(&mut Payout)) {
         change(&mut self.held.lock().unwrap().get_mut(id).unwrap().0);
     }
 
@@ -96,7 +96,7 @@ impl Payouts for Till {
 }
 
 /// A line of `amount` for the payment `paid`, whose own amount is the same in the currency of the orders.
-fn line(reference: &str, kind: Kind, amount: i64, paid: &str) -> PayoutLine {
+pub(crate) fn line(reference: &str, kind: Kind, amount: i64, paid: &str) -> PayoutLine {
     let away = matches!(kind, Kind::Refund | Kind::Dispute);
     let signed = if away { -amount } else { amount };
     PayoutLine {
@@ -123,7 +123,7 @@ fn refund(reference: &str, kind: Kind, amount: i64, paid: &str, refund_ref: &str
 }
 
 /// The line is of the charge `key` that `caller` asked for.
-fn charged(line: PayoutLine, caller: &str, key: &str) -> PayoutLine {
+pub(crate) fn charged(line: PayoutLine, caller: &str, key: &str) -> PayoutLine {
     PayoutLine {
         charge: Some(PayoutCharge {
             id: format!("charge-{key}"),
@@ -134,38 +134,38 @@ fn charged(line: PayoutLine, caller: &str, key: &str) -> PayoutLine {
     }
 }
 
-struct Desk {
-    w: World,
-    till: Arc<Till>,
+pub(crate) struct Desk {
+    pub(crate) w: World,
+    pub(crate) till: Arc<Till>,
 }
 
 /// Reference, order and difference.
 type Found = (String, Option<String>, Option<String>);
 
 impl Desk {
-    async fn new() -> Option<Desk> {
+    pub(crate) async fn new() -> Option<Desk> {
         let w = World::new().await?;
         let till = Arc::new(Till::default());
         w.svc().connect_payouts(till.clone());
         Some(Desk { w, till })
     }
 
-    async fn heard(&self, id: &str) {
+    pub(crate) async fn heard(&self, id: &str) {
         let mut conn = self.w.k.pool.acquire().await.unwrap();
         heard(&mut conn, id, "fake").await.unwrap();
     }
 
     /// The event arrives and the worker runs.
-    async fn told(&self, id: &str) {
+    pub(crate) async fn told(&self, id: &str) {
         self.heard(id).await;
         self.w.svc().drain_payouts(50).await.unwrap();
     }
 
-    async fn run(&self, sql: &'static str) {
+    pub(crate) async fn run(&self, sql: &'static str) {
         sqlx::query(sql).execute(&self.w.k.pool).await.unwrap();
     }
 
-    async fn due(&self) {
+    pub(crate) async fn due(&self) {
         self.run(
             "UPDATE store.payouts SET next_attempt_at = now() - interval '1 minute' WHERE next_attempt_at IS NOT NULL",
         )
@@ -215,7 +215,7 @@ impl Desk {
         (o, paid)
     }
 
-    async fn paid(&self) -> (Order, String) {
+    pub(crate) async fn paid(&self) -> (Order, String) {
         self.paid_with(None, PaidOutcome::Paid).await
     }
 
@@ -590,10 +590,26 @@ async fn a_payout_is_complete_only_when_it_is_closed_and_adds_up() {
         (Some("failed".into()), false, 0, false)
     );
 
+    // Read again from its first page, it waits longer each time, for all that each of its pages came.
     d.till.put("short", |p| p.net += 1);
-    d.told("short").await;
-    assert_eq!(d.standing("short").await, (Some("closed".into()), false, 5, true));
-    assert!(d.error("short").await.unwrap().contains("do not add up"));
+    d.heard("short").await;
+    for round in 1..=3 {
+        d.due().await;
+        assert_eq!(d.w.svc().drain_payouts(50).await.unwrap(), 3);
+        assert_eq!(d.standing("short").await, (Some("closed".into()), false, 5, true));
+        assert!(d.error("short").await.unwrap().contains("do not add up"));
+        let (attempts, wait): (i32, f64) = sqlx::query_as(
+            "SELECT attempts, extract(epoch FROM next_attempt_at - updated_at)::float8 FROM store.payouts WHERE id = 'short'",
+        )
+        .fetch_one(&d.w.k.pool)
+        .await
+        .unwrap();
+        assert_eq!((attempts, wait), (round, backoff_secs(round)));
+    }
+    d.till.put("short", |p| p.net -= 1);
+    d.due().await;
+    d.w.svc().drain_payouts(50).await.unwrap();
+    assert_eq!(d.standing("short").await, closed(5));
     d.w.k.close().await;
 }
 
