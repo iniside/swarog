@@ -262,6 +262,7 @@ async fn pay_and_deliver(pool: &sqlx::PgPool, order: &str) {
 async fn switch_on(caller: Arc<dyn Caller>) {
     let portal = controlplanerpc::control_plane_rpc::Client::new(caller);
     let manifest = portal.manifests().await.expect("the control-plane face").remove(0);
+    let action = manifest.actions.iter().find(|a| a.id == "change-loyalty-settings");
     let input = [
         ("enabled", "true"),
         ("days_after_delivery", "30"),
@@ -269,7 +270,7 @@ async fn switch_on(caller: Arc<dyn Caller>) {
     ];
     let call = InvokeCall {
         module: "loyalty".into(),
-        action: manifest.actions[0].id.clone(),
+        action: action.expect("the action of the settings").id.clone(),
         entity: None,
         input: input.map(|(k, v)| (k.to_owned(), v.to_owned())).into(),
         expected_revision: Some(0),
@@ -317,6 +318,7 @@ async fn give_a_part_back(pool: &sqlx::PgPool, order: &str) {
         lines_amount: 5_000,
         delivery_amount: 0,
         lines: Vec::new(),
+        card_share: None,
     };
     emit(pool, &storeevents::PARTIAL_REFUND_SETTLED, &part).await;
 }

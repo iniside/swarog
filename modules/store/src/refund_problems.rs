@@ -39,8 +39,7 @@ RETURNS TABLE (problem text, kind text, amount bigint, currency text, detail tex
 LANGUAGE sql STABLE AS $fn$
 	WITH o AS (SELECT * FROM store.orders WHERE id = p_order),
 	made AS (
-		SELECT COALESCE(sum(r.lines_amount::numeric + r.delivery_amount), 0) AS amount
-		  FROM store.partial_refunds r WHERE r.order_id = p_order AND r.state = 'done'
+		SELECT p.made AS amount FROM store.refunded_in_parts(p_order) p
 	),
 	found (problem, kind, amount, currency, detail) AS (
 		SELECT 'partial:' || r.id || ':' || r.state
@@ -85,11 +84,11 @@ LANGUAGE sql STABLE AS $fn$
 		  FROM store.order_cards c WHERE c.order_id = p_order AND c.state = 'refused'
 		UNION ALL
 		-- An older store refunded the order and queued no return for its card: the worker does.
-		SELECT 'card:' || c.id || ':kept', 'card_kept', c.amount, c.currency, NULL
+		SELECT 'card:' || c.id || ':kept', 'card_kept', store.card_left(o.id), c.currency, NULL
 		  FROM store.order_cards c, o
 		 WHERE c.order_id = o.id AND o.state = 'refunded' AND o.paid_provider <> 'giftcards'
 		   AND c.state NOT IN ('asking', 'releasing', 'released')
-		   AND NOT EXISTS (SELECT 1 FROM store.card_returns r WHERE r.order_card_id = c.id)
+		   AND store.card_left(o.id) > 0
 		UNION ALL
 		SELECT 'card:' || r.order_card_id || ':return:' || r.part || ':' || r.state,
 		       CASE r.state WHEN 'refused' THEN 'card_return_refused' ELSE 'card_return_unclear' END,
@@ -101,11 +100,11 @@ LANGUAGE sql STABLE AS $fn$
 		  FROM store.order_cards c
 		 WHERE c.order_id = p_order AND c.state = 'releasing' AND c.next_attempt_at IS NULL
 		UNION ALL
-		-- A failed refund is shown until a later one for the same lines was made, or a whole refund is on its way or
+		-- Without the share that stays on a gift card. A failed refund is shown until a later one for the same lines was made, or a whole refund is on its way or
 		-- done. A parked one does not hide it: the operator may have settled that before this failure.
 		SELECT 'partial:' || f.id || ':failed:' || extract(epoch FROM f.updated_at),
-		       'part_failed', f.lines_amount + f.delivery_amount, f.currency, f.last_error
-		  FROM store.partial_refunds f, o
+		       'part_failed', f.lines_amount + f.delivery_amount - k.lines_amount - k.delivery_amount, f.currency, f.last_error
+		  FROM store.partial_refunds f CROSS JOIN LATERAL store.refund_on_card(f.id) k, o
 		 WHERE f.order_id = o.id AND f.state = 'failed' AND o.state IN ('paid', 'fulfilled')
 		   AND COALESCE(store.standing_whole_refund(o.paid_provider, o.payment_ref), 'parked') = 'parked'
 		   AND NOT EXISTS (
@@ -164,6 +163,10 @@ BEGIN
 	INSERT INTO store.refund_settlements (order_id, problem, operator, note)
 	SELECT p_order, p.problem, p_operator, p_note FROM store.open_refund_problems(p_order) p
 	ON CONFLICT DO NOTHING;
+	-- The operator dealt with it another way, so a card that did not answer is not asked for it again.
+	UPDATE store.card_returns r
+	   SET next_attempt_at = NULL, ended_at = now(), generation = r.generation + 1, updated_at = now()
+	 WHERE r.order_id = p_order AND r.state = 'unclear' AND r.next_attempt_at IS NOT NULL;
 	PERFORM store.settle_refund_attention(p_order);
 	RETURN 'settled';
 END

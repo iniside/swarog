@@ -17,6 +17,13 @@ const PRESS_SQL: &str = "SELECT outcome, now_changes, user_gone FROM shipping.pr
 
 const SETTLE_SQL: &str = "SELECT shipping.settle_return_refund($1, $2, $3, $4, $5, $6)";
 
+const KEEP_SHARE_SQL: &str = "\
+INSERT INTO shipping.return_refund_card_shares (return_id, press, lines_amount, delivery_amount) \
+SELECT x.return_id, x.press, $3, $4 FROM shipping.return_refunds x JOIN shipping.returns r ON r.id = x.return_id \
+ WHERE x.request_key = $1 AND r.order_id = $2 \
+ON CONFLICT (return_id, press) DO UPDATE \
+   SET lines_amount = EXCLUDED.lines_amount, delivery_amount = EXCLUDED.delivery_amount";
+
 /// The state a return must be in for its refund to be asked for.
 pub(crate) const REFUNDABLE: &str = "received";
 
@@ -76,6 +83,16 @@ impl Service {
             .fetch_one(&mut *conn)
             .await
             .map_err(bus::Error::transport)?;
+        if let Some(share) = &e.card_share {
+            sqlx::query(KEEP_SHARE_SQL)
+                .bind(&e.key)
+                .bind(&e.order_id)
+                .bind(share.lines_amount)
+                .bind(share.delivery_amount)
+                .execute(&mut *conn)
+                .await
+                .map_err(bus::Error::transport)?;
+        }
         // `settle_return_refund` took the user's lock for a refund it knows.
         self.queue_refund_mail(&mut *conn, &e.key, &e.order_id)
             .await

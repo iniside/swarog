@@ -46,7 +46,7 @@ LANGUAGE sql STABLE AS $fn$
 	                              WHERE a.order_id = o.id AND a.reason = 'out_of_stock') THEN 'not_short'
 	            WHEN EXISTS (SELECT 1 FROM store.payment_jobs j
 	                          WHERE j.kind = 'refund' AND j.provider = o.paid_provider AND j.ref = o.payment_ref)
-	              OR EXISTS (SELECT 1 FROM store.partial_refunds r WHERE r.order_id = o.id AND r.state <> 'failed')
+	              OR (SELECT p.taken FROM store.refunded_in_parts(o.id) p) > 0
 	              OR EXISTS (SELECT 1 FROM store.returned_payments t
 	                          WHERE t.provider = o.paid_provider AND t.payment_ref = o.payment_ref
 	                            AND (t.state <> 'settled' OR t.outside_amount > 0)) THEN 'refund_begun' END

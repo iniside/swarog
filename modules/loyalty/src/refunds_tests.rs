@@ -5,7 +5,7 @@ use storeevents::{PartialRefundOutcome, RefundReason};
 use testdb::test_pool;
 
 use crate::earning::on_order_paid;
-use crate::test_support::{begin, line, order, part, pay, points, row, set, uuid, whole};
+use crate::test_support::{begin, line, order, part, part_with_share, pay, points, row, set, uuid, whole};
 use PartialRefundOutcome::{Failed, Made};
 
 async fn year_points(conn: &mut PgConnection, user: &str) -> i64 {
@@ -97,6 +97,31 @@ async fn a_part_made_failed_and_made_again_follows_its_last_outcome() {
         .await
         .unwrap();
     assert_eq!(kinds, ["earned", "taken_back", "given_back", "taken_back"]);
+}
+
+#[tokio::test]
+async fn the_share_that_stays_on_a_gift_card_keeps_its_points_taken_back() {
+    let Some(mut tx) = begin().await else { return };
+    set(&mut tx, |s| s.enabled = true).await;
+    let ann = uuid(&mut tx).await;
+    let (order, _) = pay(&mut tx, &ann, 100).await;
+    for outcome in [Made, Failed, Failed] {
+        part_with_share(&mut tx, &order, "1", outcome, 5_000, Some(2_000)).await;
+    }
+    assert_eq!(points(&mut tx, &order).await, [100, -50, 30]);
+    // The rest is given back by a refund of its own, and the first one is made after all.
+    part(&mut tx, &order, "2", Made, 3_000).await;
+    assert_eq!(points(&mut tx, &order).await, [100, -50, 30, -30]);
+    part_with_share(&mut tx, &order, "1", Made, 5_000, Some(2_000)).await;
+    assert_eq!(points(&mut tx, &order).await.iter().sum::<i64>(), 20);
+
+    let (delivery, _) = pay(&mut tx, &ann, 100).await;
+    part_with_share(&mut tx, &delivery, "1", Failed, 5_000, Some(0)).await;
+    assert_eq!(
+        points(&mut tx, &delivery).await,
+        [100],
+        "only the delivery stays on the card"
+    );
 }
 
 #[tokio::test]

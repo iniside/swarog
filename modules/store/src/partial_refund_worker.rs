@@ -10,6 +10,7 @@ use bus::Bus;
 use opsapi::Error;
 use sqlx::PgConnection;
 
+use crate::card_shares::queue_card_share_on;
 use crate::partial_refund_events::tell_settled_on;
 use crate::partial_refunds::{parse_state, PartialRefund, PartialRefundState};
 use crate::payments::{
@@ -39,13 +40,13 @@ const CLAIM_SQL: &str = concat!(
      UPDATE store.partial_refunds r SET attempts = r.attempts + 1, generation = r.generation + 1, \
             next_attempt_at = now() + make_interval(secs => $1), updated_at = now() \
        FROM due WHERE r.id = due.id \
-     RETURNING r.id, r.order_id, r.provider, r.payment_ref, r.lines_amount + r.delivery_amount, r.currency, r.state, \
+     RETURNING r.id, r.order_id, r.provider, r.payment_ref, store.provider_share(r.id), r.currency, r.state, \
                r.provider_ref, r.attempts, r.generation"
 );
 
 const CLAIM_PARKED_SQL: &str = "\
 UPDATE store.partial_refunds r SET generation = r.generation + 1 WHERE r.id = $1 AND r.state = 'parked' \
-RETURNING r.id, r.order_id, r.provider, r.payment_ref, r.lines_amount + r.delivery_amount, r.currency, r.state, \
+RETURNING r.id, r.order_id, r.provider, r.payment_ref, store.provider_share(r.id), r.currency, r.state, \
           r.provider_ref, r.attempts, r.generation";
 
 pub(crate) const LOCK_ORDER_SQL: &str = "SELECT state FROM store.orders WHERE id = $1 FOR NO KEY UPDATE";
@@ -85,7 +86,7 @@ UPDATE store.partial_refunds SET state = 'parked', last_error = $3, updated_at =
  WHERE id = $1 AND generation = $2 AND state = 'sent'";
 
 const STANDING_ROW_SQL: &str = "\
-SELECT state, provider_ref IS NOT NULL, payment_ref, lines_amount + delivery_amount, currency \
+SELECT state, provider_ref IS NOT NULL, payment_ref, store.provider_share(id), currency \
   FROM store.partial_refunds WHERE id = $1 FOR UPDATE";
 
 const RECORD_STANDING_SQL: &str = "\
@@ -106,6 +107,7 @@ pub(crate) struct ClaimedRefund {
     pub(crate) order_id: String,
     provider: String,
     payment_ref: String,
+    /// The provider's share; zero when the gift card gives all of it back.
     amount: i64,
     currency: String,
     pub(crate) state: PartialRefundState,
@@ -126,6 +128,18 @@ type ClaimTuple = (
     i32,
     i32,
 );
+
+impl ClaimedRefund {
+    fn request(&self) -> RefundRequest {
+        RefundRequest {
+            order_id: self.order_id.clone(),
+            payment_ref: self.payment_ref.clone(),
+            amount: self.amount,
+            currency: self.currency.clone(),
+            idempotency_key: self.id.clone(),
+        }
+    }
+}
 
 fn claimed(row: ClaimTuple) -> Result<ClaimedRefund, Error> {
     let (id, order_id, provider, payment_ref, amount, currency, state, provider_ref, attempts, generation) = row;
@@ -152,7 +166,8 @@ pub(crate) enum RefundAnswer {
     Unclear(String),
     /// It may not be sent again and its last request may still arrive; ends with `LATE_SEND_GRACE`.
     Waiting(String),
-    /// The row moved under another hand, or was never sent, may no longer be and was failed.
+    /// Nothing is left to record: the row moved under another hand, was failed as it may no longer be sent, or was made by
+    /// the gift card alone.
     Settled,
 }
 
@@ -326,6 +341,9 @@ pub(crate) async fn record_standing_on(
         .execute(&mut *conn)
         .await
         .map_err(internal)?;
+    if next == PartialRefundState::Done {
+        queue_card_share_on(conn, refund_id).await?;
+    }
     if matches!(next, PartialRefundState::Done | PartialRefundState::Failed) {
         tell_settled_on(bus, conn, &[refund_id.to_owned()]).await?;
     }
@@ -382,6 +400,16 @@ impl Service {
     /// Looks a refund that was ever sent up at the provider. It alone turns "the provider holds none" into "surely
     /// not made", which frees the part.
     async fn look_up(&self, provider: &dyn PaymentProvider, refund: &ClaimedRefund) -> Result<Lookup, Error> {
+        if provider.refunds_at_once() {
+            // It has its answer to a key at once and for good, so asking again is the lookup.
+            let again = tokio::time::timeout(PROVIDER_CALL_TIMEOUT, provider.refund_part(&refund.request())).await;
+            return Ok(match again {
+                Ok(Ok(held)) => Lookup::Held(held),
+                Ok(Err(PartRefusal::Refused(_))) => Lookup::NotMade,
+                Ok(Err(PartRefusal::Unclear(m))) => Lookup::Unknown(m),
+                Err(_) => Lookup::Unknown("the payment provider did not answer in time".into()),
+            });
+        }
         // Read before the provider is asked: a request may land between an early lookup and a late judgement.
         let none_on_its_way: bool = sqlx::query_scalar(NONE_ON_ITS_WAY_SQL)
             .bind(&refund.id)
@@ -405,6 +433,10 @@ impl Service {
     }
 
     pub(crate) async fn attempt_partial_refund(&self, refund: &ClaimedRefund) -> Result<RefundAnswer, Error> {
+        if refund.amount == 0 {
+            self.make_by_card(refund).await?;
+            return Ok(RefundAnswer::Settled);
+        }
         let sent = refund.state == PartialRefundState::Sent;
         let Some(provider) = self.holder(&refund.provider) else {
             let m = format!("payment provider {:?} is not registered", refund.provider);
@@ -436,14 +468,7 @@ impl Service {
             }
             Sending::Stopped => return Ok(RefundAnswer::Settled),
         }
-        let request = RefundRequest {
-            order_id: refund.order_id.clone(),
-            payment_ref: refund.payment_ref.clone(),
-            amount: refund.amount,
-            currency: refund.currency.clone(),
-            idempotency_key: refund.id.clone(),
-        };
-        let call = tokio::time::timeout(PROVIDER_CALL_TIMEOUT, provider.refund_part(&request)).await;
+        let call = tokio::time::timeout(PROVIDER_CALL_TIMEOUT, provider.refund_part(&refund.request())).await;
         Ok(match call {
             Err(_) => RefundAnswer::Unclear("the payment provider did not answer in time".into()),
             Ok(Ok(held)) => RefundAnswer::Held(held),

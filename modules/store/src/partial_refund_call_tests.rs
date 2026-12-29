@@ -75,7 +75,7 @@ async fn stands(s: &Shop, refund_id: &str) -> PartialRefundState {
 }
 
 /// The payloads of the order's events under `topic`, in the order consumers get them.
-async fn events(pool: &PgPool, topic: &str, order_id: &str) -> Vec<Value> {
+pub(crate) async fn events(pool: &PgPool, topic: &str, order_id: &str) -> Vec<Value> {
     sqlx::query_scalar(
         "SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'order_id' = $2 \
           ORDER BY generation, producer_xid, tie_breaker",

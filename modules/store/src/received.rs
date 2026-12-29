@@ -8,7 +8,7 @@ use storeapi::{ReceivedProduct, MAX_RECEIVED_PRODUCTS};
 use crate::catalog::is_uuid_text;
 use crate::service::{internal, Service};
 
-/// The sum is NULL without a made refund, so an order whose total is zero is not taken for a refunded one.
+/// An order whose total is zero is not taken for a refunded one.
 const RECEIVED_SQL: &str = "\
 SELECT DISTINCT l.product_id \
   FROM store.orders o JOIN store.order_lines l ON l.order_id = o.id \
@@ -17,8 +17,7 @@ SELECT DISTINCT l.product_id \
          SELECT sum(rl.quantity) FROM store.partial_refunds r \
            JOIN store.partial_refund_lines rl ON rl.refund_id = r.id \
           WHERE r.order_id = o.id AND r.state = 'done' AND rl.idx = l.idx), 0) \
-   AND ((SELECT sum(r.lines_amount::numeric + r.delivery_amount) FROM store.partial_refunds r \
-          WHERE r.order_id = o.id AND r.state = 'done') >= o.total) IS NOT TRUE";
+   AND NOT EXISTS (SELECT 1 FROM store.refunded_in_parts(o.id) p WHERE p.made > 0 AND p.made >= o.total)";
 
 const FAMILY_SQL: &str = "\
 SELECT COALESCE(x.product_id, p.id) \

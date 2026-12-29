@@ -648,12 +648,22 @@ async fn a_payments_that_hangs_holds_up_no_refund_and_no_charge() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
+    let attempts = || async {
+        sqlx::query_scalar::<_, i32>("SELECT attempts FROM store.payouts WHERE id = 'p'")
+            .fetch_one(&d.w.k.pool)
+            .await
+            .unwrap()
+    };
+    // The lane of the payouts may come to its row after the others have ended.
+    let both = async {
+        done.await;
+        while attempts().await == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
     // Half of what one question may take.
-    let in_time = tokio::time::timeout(Duration::from_secs(5), done).await;
-    let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM store.payouts WHERE id = 'p'")
-        .fetch_one(&d.w.k.pool)
-        .await
-        .unwrap();
+    let in_time = tokio::time::timeout(Duration::from_secs(5), both).await;
+    let attempts = attempts().await;
     crate::reconcile::stop_worker(stop, worker).await;
     assert!(in_time.is_ok(), "the other work waited for the payout");
     assert_eq!(attempts, 1, "the payout was being asked about meanwhile");
@@ -679,15 +689,35 @@ async fn a_line_of_an_order_with_a_card_is_compared_with_the_provider_s_part() {
     };
     let paid = fact.payment_ref.clone();
     assert_eq!(d.w.svc().mark_paid(fact).await.unwrap(), PaidOutcome::Paid);
-    let lines = [("rest", TOTAL - 100), ("whole", TOTAL)];
+    let part =
+        d.w.svc()
+            .request_partial_refund(&ask(&o, &[], TOTAL - 30, 0))
+            .await
+            .unwrap();
+    sqlx::query("UPDATE store.partial_refunds SET state = 'done', provider_ref = 'part' WHERE id = $1")
+        .bind(&part.id)
+        .execute(&d.w.k.pool)
+        .await
+        .unwrap();
     d.till.pays(
         "p",
-        lines
-            .map(|(name, amount)| line(name, Kind::Payment, amount, &paid))
-            .to_vec(),
+        vec![
+            line("rest", Kind::Payment, TOTAL - 100, &paid),
+            line("whole", Kind::Payment, TOTAL, &paid),
+            refund("part", Kind::Refund, TOTAL - 100, &paid, "part"),
+            refund("with the card", Kind::Refund, TOTAL - 30, &paid, "part"),
+        ],
     );
     d.told("p").await;
-    d.assert_found("p", &[("rest", Some(&o), None), ("whole", Some(&o), Some("amount"))])
-        .await;
+    d.assert_found(
+        "p",
+        &[
+            ("rest", Some(&o), None),
+            ("whole", Some(&o), Some("amount")),
+            ("part", Some(&o), None),
+            ("with the card", Some(&o), Some("amount")),
+        ],
+    )
+    .await;
     d.w.k.close().await;
 }

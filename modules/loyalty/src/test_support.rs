@@ -1,5 +1,7 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use storeevents::{Delivery, Line, OrderPaid, OrderRefunded, PartialRefundOutcome, PartialRefundSettled, RefundReason};
+use storeevents::{
+    CardShare, Delivery, Line, OrderPaid, OrderRefunded, PartialRefundOutcome, PartialRefundSettled, RefundReason,
+};
 use testdb::test_pool;
 
 use crate::earning::on_order_paid;
@@ -142,6 +144,18 @@ pub(crate) async fn whole(conn: &mut PgConnection, order: &str, reason: RefundRe
 
 /// A partial refund, told apart by `name` within its order.
 pub(crate) async fn part(conn: &mut PgConnection, order: &str, name: &str, outcome: PartialRefundOutcome, amount: i64) {
+    part_with_share(conn, order, name, outcome, amount, None).await;
+}
+
+/// The same with the share of its lines on a gift card.
+pub(crate) async fn part_with_share(
+    conn: &mut PgConnection,
+    order: &str,
+    name: &str,
+    outcome: PartialRefundOutcome,
+    amount: i64,
+    on_card: Option<i64>,
+) {
     let e = PartialRefundSettled {
         refund_id: format!("{order}/{name}"),
         key: name.into(),
@@ -152,6 +166,10 @@ pub(crate) async fn part(conn: &mut PgConnection, order: &str, name: &str, outco
         lines_amount: amount,
         delivery_amount: 0,
         lines: Vec::new(),
+        card_share: on_card.map(|lines_amount| CardShare {
+            lines_amount,
+            delivery_amount: 7,
+        }),
     };
     on_partial_refund_settled(conn, &e).await.unwrap();
 }

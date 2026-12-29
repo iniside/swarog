@@ -35,6 +35,7 @@ fn golden_samples_cover_every_topic_and_round_trip() {
             ("store.order_paid", 1),
             ("store.order_refunded", 1),
             ("store.partial_refund_settled", 1),
+            ("store.partial_refund_settled", 1),
             ("store.order_short_of_stock", 1),
             ("store.company_approval_changed", 1)
         ]
@@ -152,6 +153,21 @@ fn partial_refund_outcomes_on_the_wire() {
     ] {
         assert_eq!(serde_json::to_value(outcome).expect("serializes"), json!(wire));
     }
+}
+
+#[test]
+fn a_share_on_a_gift_card_is_told_only_when_there_is_one() {
+    let samples = crate::golden_samples();
+    let settled = samples
+        .iter()
+        .filter(|(topic, ..)| *topic == "store.partial_refund_settled");
+    let [without, with] = &settled.map(|(_, _, value)| value).collect::<Vec<_>>()[..] else {
+        panic!("two samples of the event");
+    };
+    assert_eq!(without.get("card_share"), None, "as an older store writes it");
+    let old: PartialRefundSettled = serde_json::from_value((*without).clone()).expect("settled parses");
+    assert_eq!(old.card_share, None);
+    assert_eq!(with["card_share"], json!({"lines_amount": 999, "delivery_amount": 0}));
 }
 
 #[test]

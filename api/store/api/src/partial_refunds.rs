@@ -17,7 +17,8 @@ pub enum PartialRefundState {
     /// The store sends it, or waits for the provider's word.
     Asked,
     Made,
-    /// No money moved, or it came back; the amount and the pieces can be asked for again under a new key.
+    /// No money moved, or it came back; the amount and the pieces can be asked for again under a new key. A part that went to
+    /// a gift card before stays there and is not free again; `store.partial_refund_settled` tells how much.
     Failed,
     /// Its outcome is unknown and the store no longer sends it. The money may have moved: a new key could
     /// refund twice.

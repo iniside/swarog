@@ -325,11 +325,6 @@ async fn expire_checkout(provider: &dyn PaymentProvider, job: &ClaimedJob) -> Jo
     }
 }
 
-/// Refused for now, not for good.
-pub(crate) fn paid_with_card() -> Error {
-    Error::conflict("a gift card paid the order or a part of it; the shop cannot refund a part of such an order yet")
-}
-
 impl Service {
     /// Queues a refund of the order's payment; a parked refund is queued again. The order
     /// moves only when the provider's answer is verified.

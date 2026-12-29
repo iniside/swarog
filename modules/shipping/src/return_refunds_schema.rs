@@ -48,10 +48,13 @@ DECLARE
 	v_delivery bigint;
 	v_press    integer;
 BEGIN
-	-- Neither changes once the return is open, so no lock is needed yet.
-	SELECT r.delivery_price, (SELECT sum(l.quantity::numeric * l.unit_price) FROM shipping.return_lines l
-	                           WHERE l.return_id = r.id)
-	  INTO v_delivery, v_worth FROM shipping.returns r WHERE r.id = p_return;
+	-- Only a refund that fails changes what is left to give back, and the return moves with it: a press that saw the return
+	-- before is then stale, so no lock is needed yet.
+	SELECT r.delivery_price - k.delivery_amount,
+	       (SELECT sum(l.quantity::numeric * l.unit_price) FROM shipping.return_lines l WHERE l.return_id = r.id)
+	       - k.lines_amount
+	  INTO v_delivery, v_worth FROM shipping.returns r CROSS JOIN LATERAL shipping.left_on_card(r.id) k
+	 WHERE r.id = p_return;
 	IF p_lines_amount NOT BETWEEN 0 AND v_worth OR p_delivery_amount NOT BETWEEN 0 AND v_delivery
 	   OR (p_lines_amount = 0 AND p_delivery_amount = 0) THEN
 		outcome := 'amount';

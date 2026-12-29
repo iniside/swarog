@@ -29,6 +29,7 @@ fn each_kind_is_written_in_polish_and_in_english() {
     let failed = |others| News::RefundFailed {
         amount: 12_050,
         currency: "PLN",
+        on_card: None,
         others,
     };
     let cases = [
@@ -137,6 +138,25 @@ fn the_operators_lines_and_markup_stay_as_typed_and_hide_nothing() {
 }
 
 #[test]
+fn a_failed_refund_with_a_share_on_the_card_says_what_stays_there() {
+    let shop = "https://shop.example/".parse().unwrap();
+    let order = paid_order("o-1", "u-1");
+    let news = News::RefundFailed {
+        amount: 12_050,
+        currency: "PLN",
+        on_card: Some(2_000),
+        others: None,
+    };
+    let body = |language| return_mail(&news, &shop, Some(language), &order).body;
+    let pl = "Ten zwrot pieniędzy udał się tylko w części: 20,00 PLN zostaje na Twojej karcie podarunkowej, \
+              a 100,50 PLN nie trafi z niego na Twoje konto.\n";
+    let en = "Only a part of that refund was made: 20.00 PLN stays on your gift card, and 100.50 PLN will not reach \
+              your account from it.\n";
+    assert!(body("pl").contains(pl), "{}", body("pl"));
+    assert!(body("en").contains(en), "{}", body("en"));
+}
+
+#[test]
 fn the_longest_text_keeps_to_the_limits_of_mail() {
     let text = "a\n".repeat(MAX_RETURN_TEXT_BYTES / 2);
     let shop = "https://shop.example/".parse().unwrap();
@@ -149,6 +169,7 @@ fn the_longest_text_keeps_to_the_limits_of_mail() {
         News::RefundFailed {
             amount: i128::from(i64::MAX) * 2,
             currency: "PLN",
+            on_card: None,
             others: Some(i128::from(i64::MAX)),
         },
         News::Refunded {

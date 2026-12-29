@@ -15,6 +15,7 @@ mod capabilities;
 mod card_on_order;
 mod card_payment;
 mod card_returns;
+mod card_shares;
 mod card_words;
 mod card_worker;
 mod cart_products;
@@ -521,6 +522,7 @@ impl Module for StoreModule {
             .sql(refund_problems::REFUND_PROBLEMS_TABLES_DDL)
             .sql(card_returns::CARD_RETURNS_TABLES_DDL)
             .sql(charge_returns::FAILED_RETURNS_DDL)
+            .sql(card_shares::CARD_SHARES_FUNCTIONS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_FUNCTIONS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)
             .sql(refunds::REFUND_FUNCTIONS_DDL)
@@ -701,15 +703,8 @@ impl Module for StoreModule {
                 "store.payment_jobs_refund_order_idx",
                 "CREATE INDEX payment_jobs_refund_order_idx ON store.payment_jobs (order_id) WHERE kind = 'refund'",
             )
-            .index(
-                "store.partial_refunds_order_idx",
-                "CREATE INDEX partial_refunds_order_idx ON store.partial_refunds (order_id)",
-            )
-            .index(
-                "store.partial_refunds_due_idx",
-                "CREATE INDEX partial_refunds_due_idx ON store.partial_refunds (next_attempt_at) \
-                 WHERE state IN ('pending', 'sent')",
-            )
+            .index(partial_refunds::ORDER_INDEX, partial_refunds::ORDER_INDEX_DDL)
+            .index(partial_refunds::DUE_INDEX, partial_refunds::DUE_INDEX_DDL)
             .index(
                 "store.returned_payments_due_idx",
                 "CREATE INDEX returned_payments_due_idx ON store.returned_payments (next_attempt_at) \

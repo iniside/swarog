@@ -13,8 +13,8 @@ use sqlx::PgConnection;
 use crate::order_cards::BY_CARD;
 use crate::partial_refund_worker::lock_order_on;
 use crate::payments::{
-    CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderSession, RefundRequest, StatusQuery,
-    VerifiedEvent,
+    CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderRefund, ProviderSession,
+    RefundRequest, RefundStanding, StatusQuery, VerifiedEvent,
 };
 use crate::recurring_charges::answer;
 use crate::refund_problems::{settle_attention_on, MAX_SETTLE_NOTE_BYTES};
@@ -27,7 +27,8 @@ const WHOLE: &str = "whole";
 
 /// What goes back to the card of an order, `order_card_id` being the key of the hold. `part` is 'whole', or the id of the
 /// partial refund the card's share belongs to; with the hold it is the key of the return. `asked_by` and `note` are of the
-/// operator who gave it back beside a dispute. `pending` waits for `giftcards`, `unclear` had no answer often enough to be
+/// operator who gave it back beside a dispute. `waiting` is a share whose refund the provider
+/// has not made yet, or that failed before. `pending` waits for `giftcards`, `unclear` had no answer often enough to be
 /// shown and is still asked, `returned` and `refused` are ends. Nothing is to be asked while `next_attempt_at` is null. The
 /// words have no closed list, as a constraint of a table that is there cannot be widened.
 pub(crate) const CARD_RETURNS_TABLES_DDL: &str = r#"
@@ -52,13 +53,14 @@ CREATE TABLE IF NOT EXISTS store.card_returns (
 "#;
 
 pub(crate) const CARD_RETURNS_FUNCTIONS_DDL: &str = r#"
--- Queues the return of all that the card paid beside a payment outside: 'queued', 'standing' when it was queued before,
--- 'no_card' without such a card. A card that giftcards never spent has nowhere to take it, so its return ends refused at once.
+-- Queues the return of all that the card paid beside a payment outside and did not get back yet: 'queued', 'standing' when
+-- nothing more is to go, 'no_card' without such a card. A card that giftcards never spent has nowhere to take it, so its return ends refused at once.
 -- The caller holds the order and settles its attention.
 CREATE OR REPLACE FUNCTION store.queue_card_return(p_order text, p_operator text, p_note text) RETURNS text
 LANGUAGE plpgsql VOLATILE AS $fn$
 DECLARE
 	v_card store.order_cards;
+	v_left bigint;
 BEGIN
 	SELECT c.* INTO v_card FROM store.order_cards c JOIN store.orders o ON o.id = c.order_id
 	 WHERE c.order_id = p_order AND c.state NOT IN ('asking', 'releasing', 'released')
@@ -66,9 +68,13 @@ BEGIN
 	IF NOT FOUND THEN
 		RETURN 'no_card';
 	END IF;
+	v_left := store.card_left(p_order);
+	IF v_left = 0 THEN
+		RETURN 'standing';
+	END IF;
 	INSERT INTO store.card_returns (order_card_id, part, order_id, amount, currency, state, asked_by, note, next_attempt_at,
 	                                last_error, ended_at)
-	VALUES (v_card.id, 'whole', p_order, v_card.amount, v_card.currency,
+	VALUES (v_card.id, 'whole', p_order, v_left, v_card.currency,
 	        CASE WHEN v_card.state = 'refused' THEN 'refused' ELSE 'pending' END, p_operator, p_note,
 	        CASE WHEN v_card.state <> 'refused' THEN now() END,
 	        CASE WHEN v_card.state = 'refused' THEN v_card.last_error END,
@@ -199,6 +205,22 @@ impl PaymentProvider for ByCard {
         }
     }
 
+    async fn refund_part(&self, request: &RefundRequest) -> Result<ProviderRefund, PartRefusal> {
+        let (hold, part) = (&request.payment_ref, &request.idempotency_key);
+        match give_back(self.0.as_ref(), hold, part, request.amount).await {
+            Ok(Ok(())) => Ok(ProviderRefund {
+                refund_id: Some(part.clone()),
+                provider_ref: format!("{hold}:{part}"),
+                payment_ref: hold.clone(),
+                amount: request.amount,
+                currency: request.currency.clone(),
+                standing: RefundStanding::Made,
+            }),
+            Ok(Err(why)) => Err(PartRefusal::Refused(why)),
+            Err(e) => Err(PartRefusal::Unclear(e.msg)),
+        }
+    }
+
     async fn status(&self, _: &StatusQuery) -> Result<PaymentStatus, ProviderError> {
         Err(ProviderError::Unavailable(
             "gift cards do not tell how a payment stands".into(),
@@ -214,7 +236,7 @@ impl PaymentProvider for ByCard {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DisputedCard {
     Queued,
-    /// It was queued before, by an operator or by a refund.
+    /// All of it was queued before, by an operator or by refunds.
     Standing,
     /// No gift card paid a part of the order.
     NoCard,
@@ -345,4 +367,4 @@ impl Service {
 
 #[cfg(test)]
 #[path = "card_returns_tests.rs"]
-mod tests;
+pub(crate) mod tests;

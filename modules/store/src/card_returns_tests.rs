@@ -18,11 +18,11 @@ use crate::refunds::{JobOutcome, MAX_JOB_ATTEMPTS};
 use crate::tests::unique;
 use crate::{PaidOutcome, ReversalOutcome, VerifiedPayment, VerifiedReversal};
 
-const PART: i64 = 1_800;
-const DUE: i64 = TOTAL - PART;
+pub(crate) const PART: i64 = 1_800;
+pub(crate) const DUE: i64 = TOTAL - PART;
 
 /// An order paid with `PART` of `CARD` and the rest at the fake provider, its card spent.
-async fn mixed(k: &Kit) -> Placed {
+pub(crate) async fn mixed(k: &Kit) -> Placed {
     let p = k.placed().await;
     put(k, &p, CARD).await.unwrap();
     let session = k.press(&p, None).await.unwrap();
@@ -34,7 +34,7 @@ async fn mixed(k: &Kit) -> Placed {
 }
 
 /// An order paid wholly by `OTHER`, its card spent.
-async fn wholly(k: &Kit) -> Placed {
+pub(crate) async fn wholly(k: &Kit) -> Placed {
     let p = k.placed().await;
     put(k, &p, OTHER).await.unwrap();
     pay(k, &p).await.unwrap();
@@ -44,8 +44,8 @@ async fn wholly(k: &Kit) -> Placed {
 }
 
 /// The return of the order's card beside a payment outside: state and amount.
-async fn returns(k: &Kit, p: &Placed) -> Vec<(String, i64)> {
-    sqlx::query_as("SELECT state, amount FROM store.card_returns WHERE order_id = $1")
+pub(crate) async fn returns(k: &Kit, p: &Placed) -> Vec<(String, i64)> {
+    sqlx::query_as("SELECT state, amount FROM store.card_returns WHERE order_id = $1 ORDER BY created_at")
         .bind(&p.id)
         .fetch_all(&k.pool)
         .await
@@ -53,7 +53,7 @@ async fn returns(k: &Kit, p: &Placed) -> Vec<(String, i64)> {
 }
 
 /// The refund jobs of the order: provider, state and amount.
-async fn jobs(k: &Kit, p: &Placed) -> Vec<(String, String, i64)> {
+pub(crate) async fn jobs(k: &Kit, p: &Placed) -> Vec<(String, String, i64)> {
     sqlx::query_as(
         "SELECT provider, state, amount FROM store.payment_jobs WHERE order_id = $1 AND kind = 'refund' ORDER BY created_at",
     )
@@ -63,7 +63,7 @@ async fn jobs(k: &Kit, p: &Placed) -> Vec<(String, String, i64)> {
     .unwrap()
 }
 
-async fn refunds_told(k: &Kit, p: &Placed) -> i64 {
+pub(crate) async fn refunds_told(k: &Kit, p: &Placed) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM asyncevents.events WHERE topic = 'store.order_refunded' AND payload->>'order_id' = $1",
     )
@@ -73,12 +73,12 @@ async fn refunds_told(k: &Kit, p: &Placed) -> i64 {
     .unwrap()
 }
 
-async fn problems(k: &Kit, p: &Placed) -> Vec<(String, Option<i64>)> {
+pub(crate) async fn problems(k: &Kit, p: &Placed) -> Vec<(String, Option<i64>)> {
     let open = k.svc().open_refund_problems(&p.id).await.unwrap().problems;
     open.into_iter().map(|o| (o.kind, o.amount)).collect()
 }
 
-async fn settle(k: &Kit, p: &Placed) {
+pub(crate) async fn settle(k: &Kit, p: &Placed) {
     let open = k.svc().open_refund_problems(&p.id).await.unwrap();
     k.svc()
         .settle_refund_problems(&p.id, &open.seen, "op", "paid in cash")
@@ -88,10 +88,11 @@ async fn settle(k: &Kit, p: &Placed) {
 }
 
 /// A pass over the returns once everything of the order is due.
-async fn give_back(k: &Kit, p: &Placed) {
+pub(crate) async fn give_back(k: &Kit, p: &Placed) {
     for due in [
         "UPDATE store.card_returns SET next_attempt_at = now() WHERE order_id = $1 AND next_attempt_at IS NOT NULL",
         "UPDATE store.payment_jobs SET next_attempt_at = now() WHERE order_id = $1",
+        "UPDATE store.partial_refunds SET next_attempt_at = now() WHERE order_id = $1",
     ] {
         run(k, due, p).await;
     }
@@ -106,7 +107,7 @@ async fn paid_by(k: &Kit, p: &Placed) -> (String, String) {
         .unwrap()
 }
 
-async fn reversed(k: &Kit, p: &Placed, reason: RefundReason) -> ReversalOutcome {
+pub(crate) async fn reversed(k: &Kit, p: &Placed, reason: RefundReason) -> ReversalOutcome {
     let (provider, payment_ref) = paid_by(k, p).await;
     let fact = VerifiedReversal {
         order_id: p.id.clone(),
@@ -318,7 +319,7 @@ async fn a_dispute_leaves_the_card_to_the_operator_and_a_refund_beside_it_return
 }
 
 /// A mixed order whose card pays `PART` though more is left on it.
-async fn mixed_of(k: &Kit, cards: &Arc<Cards>) -> Placed {
+pub(crate) async fn mixed_of(k: &Kit, cards: &Arc<Cards>) -> Placed {
     let p = k.placed().await;
     cards.go(Goes::Well);
     put(k, &p, CARD).await.unwrap();
@@ -326,6 +327,72 @@ async fn mixed_of(k: &Kit, cards: &Arc<Cards>) -> Placed {
     let fact = at_provider(k, &p, DUE).await;
     assert_eq!(k.svc().mark_paid(fact).await.unwrap(), PaidOutcome::Paid);
     p
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_return_the_operator_settled_is_not_asked_any_more() {
+    let Some((k, cards)) = with_card(PART).await else {
+        return;
+    };
+    let p = mixed(&k).await;
+    k.svc().request_refund(&p.id).await.unwrap();
+    k.svc().drain_payment_jobs(10).await.unwrap();
+    cards.go(Goes::Away);
+    for _ in 1..MAX_JOB_ATTEMPTS {
+        give_back(&k, &p).await;
+    }
+    // Nothing is shown yet, so there is nothing to settle and it goes on.
+    settle(&k, &p).await;
+    give_back(&k, &p).await;
+    assert_eq!(problems(&k, &p).await, [("card_return_unclear".into(), Some(PART))]);
+    settle(&k, &p).await;
+    cards.go(Goes::Well);
+    cards.asked();
+    give_back(&k, &p).await;
+    assert_eq!((cards.asked(), cards.left(CARD)), (vec![], 0), "it was paid in cash");
+    assert_eq!(returns(&k, &p).await, [("unclear".into(), PART)]);
+    assert_eq!(problems(&k, &p).await, []);
+    k.close().await;
+}
+
+/// Only `payments` tells of a whole refund that fails later, and a card is on no order it charges yet: the word is given here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_refund_that_fails_after_the_card_got_its_part_is_made_again_without_the_card() {
+    let Some((k, cards)) = with_card(PART).await else {
+        return;
+    };
+    let p = mixed(&k).await;
+    k.svc().request_refund(&p.id).await.unwrap();
+    k.svc().drain_payment_jobs(10).await.unwrap();
+    give_back(&k, &p).await;
+    let (provider, payment_ref) = paid_by(&k, &p).await;
+    let mut tx = k.pool.begin().await.unwrap();
+    sqlx::query("SELECT store.whole_refund_failed($1, $2, $3, $4, 'PLN', 'the account is closed')")
+        .bind(&p.id)
+        .bind(&provider)
+        .bind(&payment_ref)
+        .bind(DUE)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    crate::refund_problems::settle_attention_on(&mut tx, &p.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(problems(&k, &p).await, [("whole_parked".into(), Some(DUE))]);
+    k.svc().request_refund_payment(&provider, &payment_ref).await.unwrap();
+    assert_eq!(jobs(&k, &p).await, [("fake".into(), "pending".into(), DUE)]);
+    cards.asked();
+    k.svc().drain_payment_jobs(10).await.unwrap();
+    give_back(&k, &p).await;
+    assert_eq!(jobs(&k, &p).await, [("fake".into(), "done".into(), DUE)]);
+    assert_eq!((cards.asked(), cards.left(CARD)), (vec![], PART));
+    assert_eq!(
+        (returns(&k, &p).await, problems(&k, &p).await),
+        (returned(PART), vec![])
+    );
+    assert_eq!(refunds_told(&k, &p).await, 1);
+    k.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -467,7 +534,7 @@ async fn a_late_payment_beside_an_order_paid_by_card_goes_back_by_itself() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_waited_for_the_refund_goes_on() {
+async fn an_order_short_of_stock_is_refunded_with_its_card() {
     let Some((k, cards)) = with_card(PART).await else {
         return;
     };
@@ -482,9 +549,6 @@ async fn what_waited_for_the_refund_goes_on() {
         lines_amount: TOTAL,
         delivery_amount: 0,
     };
-    let waits = k.svc().request_partial_refund(&shipping).await;
-    assert!(matches!(waits, Err(NotAsked::NotYet(_))), "{waits:?}");
-
     let user_id = chosen.who.user_id().unwrap();
     let answer = k
         .svc()

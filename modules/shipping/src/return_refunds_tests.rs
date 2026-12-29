@@ -131,6 +131,7 @@ pub(crate) async fn settle(k: &Kit, order_id: &str, key: &str, outcome: PartialR
             lines_amount: 150,
             delivery_amount: 20,
             lines: Vec::new(),
+            card_share: None,
         };
         k.svc.on_refund_settled(&mut tx, &e).await.unwrap();
         tx.commit().await.unwrap();
@@ -346,6 +347,33 @@ async fn a_lost_answer_is_asked_for_under_the_same_key() {
     settle(&k, &r.order_id, &key, Failed).await;
     k.svc.record_told(&dead, late).await.unwrap();
     assert_eq!(presses(&pool, &r.id).await, [row("failed", Some("failed"))]);
+    cleanup(&pool, &r.order_id).await;
+    drop_database(&shared, database, pool).await;
+}
+
+/// An older store refuses no refund of an order with a gift card and does not take it either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refund_store_put_off_goes_on_once_store_takes_it() {
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
+    let k = kit(&pool).await;
+    let r = received(&k, &user()).await;
+    let key = press(&k, &r.id).await;
+    let not_yet = (Status::Conflict, false);
+    k.refunds.down.lock().unwrap().insert(r.order_id.clone(), not_yet);
+    for _ in 0..12 {
+        work(&k, &key).await;
+    }
+    assert_eq!(presses(&pool, &r.id).await, [row("asking", None)]);
+    assert_eq!(state(&pool, &r.id).await.0, "refund_asked");
+
+    k.refunds.down.lock().unwrap().clear();
+    work(&k, &key).await;
+    assert_eq!(presses(&pool, &r.id).await, [row("asked", Some("asked"))]);
+    let asked = k.refunds.asked_for(&r.order_id);
+    assert!(asked.iter().all(|a| *a == asked[0]), "{asked:?}");
+    settle(&k, &r.order_id, &key, Made).await;
+    assert_eq!(state(&pool, &r.id).await.0, "refunded");
     cleanup(&pool, &r.order_id).await;
     drop_database(&shared, database, pool).await;
 }

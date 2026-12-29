@@ -67,8 +67,7 @@ const ORDERS_SQL: &str = concat!(
     " AS refunded_at, ",
     ts!("cb.created_at"),
     " AS charged_back_at, \
-       (SELECT sum(p.lines_amount + p.delivery_amount)::bigint FROM store.partial_refunds p \
-         WHERE p.order_id = o.id AND p.state = 'done') AS refunded_in_parts, \
+       (SELECT NULLIF(p.made, 0)::bigint FROM store.refunded_in_parts(o.id) p) AS refunded_in_parts, \
        (SELECT json_agg(json_build_object('id', os.set_id, \
                                           'name', json_build_object('pl', os.name_pl, 'en', os.name_en), \
                                           'percent', os.percent, 'times', os.times, 'taken_off', os.taken_off) \

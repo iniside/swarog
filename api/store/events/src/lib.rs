@@ -89,12 +89,21 @@ pub struct RefundedPieces {
     pub quantity: i64,
 }
 
+/// The part of the amounts of a partial refund that is given back to the gift card of the order and not by the payment
+/// provider, in minor units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardShare {
+    pub lines_amount: i64,
+    pub delivery_amount: i64,
+}
+
 /// A partial refund was made or has failed: one event each time it becomes one of the two, in that order. The
 /// last one tells where it stands, and none is surely the last: one refund can be `made` and then `failed`, or
 /// `failed` and then `made`. When the provider turns out to hold a failed refund, the store takes it back without
 /// an event and waits for an operator; `made` follows only once the provider confirms it. The order's state does
 /// not change and no `store.order_refunded` comes of it. `key` is the one it was asked for with. Amounts are minor units of `currency`; `lines` is empty
-/// for an amount asked for without pieces.
+/// for an amount asked for without pieces. With `failed`, `card_share` stays given back and only the rest of the amounts has
+/// failed; it is absent without a gift card and from an older store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartialRefundSettled {
     pub refund_id: String,
@@ -106,6 +115,8 @@ pub struct PartialRefundSettled {
     pub lines_amount: i64,
     pub delivery_amount: i64,
     pub lines: Vec<RefundedPieces>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_share: Option<CardShare>,
 }
 
 /// A paid order was marked `out_of_stock`: the shop cannot send all of it now. One event per order, when it is
@@ -204,6 +215,22 @@ fn sample_delivery(erp_ref: Option<String>) -> Delivery {
     }
 }
 
+fn sample_part(outcome: PartialRefundOutcome, card_share: Option<CardShare>) -> serde_json::Value {
+    serde_json::to_value(PartialRefundSettled {
+        refund_id: "refund-1".to_string(),
+        key: "key-1".to_string(),
+        order_id: "order-1".to_string(),
+        user_id: "user-1".to_string(),
+        outcome,
+        currency: "PLN".to_string(),
+        lines_amount: 4_999,
+        delivery_amount: 1_900,
+        lines: vec![RefundedPieces { index: 0, quantity: 1 }],
+        card_share,
+    })
+    .expect("PartialRefundSettled serializes to json")
+}
+
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     vec![
@@ -228,18 +255,18 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
         (
             "store.partial_refund_settled",
             1,
-            serde_json::to_value(PartialRefundSettled {
-                refund_id: "refund-1".to_string(),
-                key: "key-1".to_string(),
-                order_id: "order-1".to_string(),
-                user_id: "user-1".to_string(),
-                outcome: PartialRefundOutcome::Made,
-                currency: "PLN".to_string(),
-                lines_amount: 4_999,
-                delivery_amount: 1_900,
-                lines: vec![RefundedPieces { index: 0, quantity: 1 }],
-            })
-            .expect("PartialRefundSettled serializes to json"),
+            sample_part(PartialRefundOutcome::Made, None),
+        ),
+        (
+            "store.partial_refund_settled",
+            1,
+            sample_part(
+                PartialRefundOutcome::Failed,
+                Some(CardShare {
+                    lines_amount: 999,
+                    delivery_amount: 0,
+                }),
+            ),
         ),
         (
             "store.order_short_of_stock",

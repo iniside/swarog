@@ -65,7 +65,7 @@ impl Service {
             }),
             Err(NotAsked::Refused { reason, .. }) => Ok(PartialRefundAnswer::Refused(reason)),
             Err(NotAsked::UnknownOrder) => Ok(PartialRefundAnswer::UnknownOrder),
-            Err(NotAsked::NotYet(e) | NotAsked::Unclear(e)) => Err(e),
+            Err(NotAsked::Unclear(e)) => Err(e),
         }
     }
 

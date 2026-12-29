@@ -14,7 +14,7 @@
 //!   Closing it also deletes its `partial_refunds`.
 //!   A writer of the movements of an order holds the order's row, and takes the person's lock, if it needs it, before.
 //! - `partial_refunds`: money given back for a part of an order, each with its last outcome, also for an order whose
-//!   payment is not heard of yet. What the movements of an order add up to follows from its row and these (`refunds`).
+//!   payment is not heard of yet. A failed one of which a share stays on a gift card is kept as made, for that share. What the movements of an order add up to follows from its row and these (`refunds`).
 //! - `movements`: the ledger. A row is only added, and deleted only with its account. `key` makes a movement happen
 //!   once. `kind` is an open list. `order_id` is set on the points of an order alone, and they wait and become usable
 //!   with it; a movement without one is usable at once. `level_at` is the time at which it counts towards a level, the

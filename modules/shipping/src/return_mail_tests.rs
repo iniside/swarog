@@ -1,10 +1,10 @@
 use mailevents::SendRequested;
-use opsapi::Identity;
+use opsapi::{Identity, Status};
 use shippingapi::ShipmentStatus;
 use sqlx::PgPool;
 use storeapi::Order;
 use storeevents::PartialRefundOutcome::{self, Failed, Made};
-use storeevents::{PartialRefundSettled, RefundReason};
+use storeevents::{CardShare, PartialRefundSettled, RefundReason};
 use testdb::test_pool;
 
 use crate::mail_job::Outcome;
@@ -16,7 +16,7 @@ use crate::return_notice::ClaimedNotice;
 use crate::return_refunds::RefundAmounts;
 use crate::return_refunds_tests::{quiet, state};
 use crate::returns_operator::{Moved, ReturnMove, SeenReturn};
-use crate::returns_tests::{ask, bought, put, store_has};
+use crate::returns_tests::{ask, bought, put, read, store_has};
 use crate::tests::*;
 
 pub(crate) struct Asked {
@@ -95,6 +95,18 @@ pub(crate) async fn refund(k: &Kit, r: &Asked, lines: i64, delivery: i64, text: 
 
 /// Delivers store's word on a refund twice.
 pub(crate) async fn settled(k: &Kit, r: &Asked, key: &str, outcome: PartialRefundOutcome, lines: i64, delivery: i64) {
+    settled_on_card(k, r, key, outcome, [lines, delivery], None).await;
+}
+
+/// The same with the share of the lines and of the delivery on the gift card.
+async fn settled_on_card(
+    k: &Kit,
+    r: &Asked,
+    key: &str,
+    outcome: PartialRefundOutcome,
+    [lines, delivery]: [i64; 2],
+    on_card: Option<[i64; 2]>,
+) {
     for _ in 0..2 {
         let mut tx = k.pool.begin().await.unwrap();
         let e = PartialRefundSettled {
@@ -107,6 +119,10 @@ pub(crate) async fn settled(k: &Kit, r: &Asked, key: &str, outcome: PartialRefun
             lines_amount: lines,
             delivery_amount: delivery,
             lines: Vec::new(),
+            card_share: on_card.map(|[lines_amount, delivery_amount]| CardShare {
+                lines_amount,
+                delivery_amount,
+            }),
         };
         k.svc.on_refund_settled(&mut tx, &e).await.unwrap();
         tx.commit().await.unwrap();
@@ -291,6 +307,58 @@ async fn each_press_is_mailed_with_its_own_amount_and_reason() {
     assert!(sent[2].body.contains("also refunded 0.60 PLN"), "{}", sent[2].body);
     let keys: std::collections::BTreeSet<&str> = sent.iter().map(|m| m.idempotency_key.as_str()).collect();
     assert_eq!(keys.len(), sent.len());
+    clear(&pool, &r).await;
+    drop_database(&shared, database, pool).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_refund_leaves_its_share_on_the_card_and_the_next_one_gives_the_rest() {
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
+    let k = mailing(&pool).await;
+    let owner = user();
+    let r = received(&k, &owner, None).await;
+    let refunded = async || read(&k, &owner, &r.order_id).await.returns.remove(0).refunded;
+    let first = refund(&k, &r, 150, 20, None).await;
+    settled_on_card(&k, &r, &first, Made, [150, 20], Some([40, 5])).await;
+    assert_eq!(refunded().await, Some(170), "the share is a part of it");
+    drain(&k).await;
+    settled_on_card(&k, &r, &first, Failed, [150, 20], Some([40, 5])).await;
+    assert_eq!(refunded().await, Some(45));
+    drain(&k).await;
+
+    let (from, changes) = state(&pool, &r.id).await;
+    assert_eq!(from, "received");
+    let seen = SeenReturn {
+        id: &r.id,
+        state: &from,
+        changes,
+    };
+    for (lines, delivery) in [(111, 0), (110, 16)] {
+        let above = k
+            .svc
+            .press_refund(&seen, RefundAmounts { lines, delivery }, "ola", None)
+            .await;
+        assert_eq!(above.unwrap_err().status, Status::Invalid, "{lines} {delivery}");
+    }
+    // It is all that is left, so it needs no reason.
+    let second = refund(&k, &r, 110, 15, None).await;
+    settled(&k, &r, &second, Made, 110, 15).await;
+    assert_eq!(refunded().await, Some(170));
+    drain(&k).await;
+
+    let sent = mails(&pool, &r).await;
+    let failed = sent.iter().find(|m| m.kind == "return-refund-failed").unwrap();
+    for part in [
+        "had refunded 1.70 PLN",
+        "0.45 PLN stays on your gift card",
+        "1.25 PLN will not reach",
+    ] {
+        assert!(failed.body.contains(part), "{part}: {}", failed.body);
+    }
+    // The first one was made after all: nothing of it is counted twice.
+    settled_on_card(&k, &r, &first, Made, [150, 20], Some([40, 5])).await;
+    assert_eq!(refunded().await, Some(295));
     clear(&pool, &r).await;
     drop_database(&shared, database, pool).await;
 }

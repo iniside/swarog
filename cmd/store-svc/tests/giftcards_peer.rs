@@ -1,5 +1,5 @@
 //! The modules of store-svc against a live edge of `giftcards`: a card is held for an order, released, spent and
-//! given its value back over it. An older
+//! given its value back, whole or in part, over it. An older
 //! peer or none at all is an error, never a refusal of the card, and stops neither the process nor the shop.
 
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,18 @@ struct Cards {
     asked: Mutex<Vec<NewHold>>,
     released: Mutex<Vec<String>>,
     spent: Mutex<Vec<String>>,
-    returned: Mutex<Vec<(String, i64)>>,
+    /// The card's key, the key of the return and its amount.
+    returned: Mutex<Vec<(String, String, i64)>>,
+}
+
+impl Cards {
+    /// The returns to one card, by the key of the return and the amount.
+    fn of(&self, key: &str) -> Vec<(String, i64)> {
+        let returned = self.returned.lock().unwrap();
+        let of = returned.iter().filter(|(card, ..)| card == key);
+        of.map(|(_, return_key, amount)| (return_key.clone(), *amount))
+            .collect()
+    }
 }
 
 #[async_trait::async_trait]
@@ -41,8 +52,8 @@ impl Holds for Cards {
         Ok(SpendAnswer::Spent { amount: 1_000 })
     }
 
-    async fn give_back(&self, key: String, _: String, amount: i64) -> Result<GiveBackAnswer, Error> {
-        self.returned.lock().unwrap().push((key, amount));
+    async fn give_back(&self, key: String, return_key: String, amount: i64) -> Result<GiveBackAnswer, Error> {
+        self.returned.lock().unwrap().push((key, return_key, amount));
         Ok(GiveBackAnswer::Returned)
     }
 }
@@ -126,7 +137,7 @@ async fn store_svc_holds_and_spends_a_card_over_the_edge_and_sells_without_its_g
     assert_eq!(shop.take_card_off_order(anna(), order).await.unwrap().card, None);
     assert_eq!(*cards.released.lock().unwrap(), [hold.key.as_str()]);
 
-    let (process, order) = shop_with_order(&pool, address, 1_000).await;
+    let (process, order) = shop_with_order(&pool, address.clone(), 1_000).await;
     let shop = &process.shop;
     shop.put_card_on_order(anna(), order.clone(), CARD.into())
         .await
@@ -154,7 +165,38 @@ async fn store_svc_holds_and_spends_a_card_over_the_edge_and_sells_without_its_g
     };
     tokio::time::timeout(Duration::from_secs(20), told).await.unwrap();
     process.store.stop(&process.ctx).await.unwrap();
-    assert_eq!(*cards.returned.lock().unwrap(), [(key, 1_000)]);
+    assert_eq!(cards.of(&key), [("whole".into(), 1_000)]);
+
+    let (process, order) = shop_with_order(&pool, address, 1_000).await;
+    let shop = &process.shop;
+    shop.put_card_on_order(anna(), order.clone(), CARD.into())
+        .await
+        .unwrap();
+    shop.pay_order_with_card(anna(), order.clone()).await.unwrap();
+    let (outcome, part): (String, String) = sqlx::query_as(
+        "SELECT outcome, refund_id FROM store.request_partial_refund($1, 'part-' || $1, '{}', '{}', 400, 0)",
+    )
+    .bind(&order)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(outcome, "asked");
+    process.store.start(&process.ctx).await.unwrap();
+    let told = async {
+        while shop
+            .get_my_order(anna(), order.clone())
+            .await
+            .unwrap()
+            .refunded_in_parts
+            != Some(400)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), told).await.unwrap();
+    process.store.stop(&process.ctx).await.unwrap();
+    let key = cards.asked.lock().unwrap().last().unwrap().key.clone();
+    assert_eq!(cards.of(&key), [(part, 400)]);
 
     let older = peer(None);
     let nobody = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();

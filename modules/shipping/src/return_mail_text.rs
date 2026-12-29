@@ -23,10 +23,11 @@ pub(crate) enum News<'a> {
         currency: &'a str,
         lower: Option<&'a str>,
     },
-    /// `amount` was told as refunded, `others` is what other refunds of the same return gave back.
+    /// `amount` was told as refunded, `on_card` is the part of it that stays on the gift card, `others` is what other refunds of the same return gave back.
     RefundFailed {
         amount: i128,
         currency: &'a str,
+        on_card: Option<i128>,
         others: Option<i128>,
     },
 }
@@ -110,6 +111,7 @@ pub(crate) fn return_mail(news: &News<'_>, shop: &Url, language: Option<&str>, o
             News::RefundFailed {
                 amount,
                 currency,
+                on_card,
                 others,
             },
             true,
@@ -117,8 +119,17 @@ pub(crate) fn return_mail(news: &News<'_>, shop: &Url, language: Option<&str>, o
             format!("Zamówienie {number}: zwrot pieniędzy się nie powiódł"),
             format!(
                 "Pisaliśmy, że zwróciliśmy {} za produkty odesłane z zamówienia {number} ze sklepu {host}. \
-                 Ten zwrot pieniędzy się nie powiódł i ta kwota nie trafi z niego na Twoje konto.\n",
-                money(amount, currency, true)
+                 {}\n",
+                money(amount, currency, true),
+                on_card.map_or_else(
+                    || "Ten zwrot pieniędzy się nie powiódł i ta kwota nie trafi z niego na Twoje konto.".to_owned(),
+                    |stays| format!(
+                        "Ten zwrot pieniędzy udał się tylko w części: {} zostaje na Twojej karcie podarunkowej, \
+                         a {} nie trafi z niego na Twoje konto.",
+                        money(stays, currency, true),
+                        money(amount - stays, currency, true)
+                    )
+                )
             ) + &others.map_or_else(String::new, |sum| {
                 format!(
                     "\nZa te same produkty zwróciliśmy też osobno {} i to się nie zmienia.\n",
@@ -131,6 +142,7 @@ pub(crate) fn return_mail(news: &News<'_>, shop: &Url, language: Option<&str>, o
             News::RefundFailed {
                 amount,
                 currency,
+                on_card,
                 others,
             },
             false,
@@ -138,8 +150,17 @@ pub(crate) fn return_mail(news: &News<'_>, shop: &Url, language: Option<&str>, o
             format!("Order {number}: refund failed"),
             format!(
                 "We wrote that we had refunded {} for the products returned from order {number} at {host}. \
-                 That refund has failed, and this amount will not reach your account from it.\n",
-                money(amount, currency, false)
+                 {}\n",
+                money(amount, currency, false),
+                on_card.map_or_else(
+                    || "That refund has failed, and this amount will not reach your account from it.".to_owned(),
+                    |stays| format!(
+                        "Only a part of that refund was made: {} stays on your gift card, and {} will not reach your \
+                         account from it.",
+                        money(stays, currency, false),
+                        money(amount - stays, currency, false)
+                    )
+                )
             ) + &others.map_or_else(String::new, |sum| {
                 format!(
                     "\nWe have also refunded {} for the same products separately, and that does not change.\n",

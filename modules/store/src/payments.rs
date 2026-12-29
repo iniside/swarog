@@ -208,7 +208,8 @@ pub trait PaymentProvider: Send + Sync {
 
     async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError>;
 
-    /// Whether an accepted `refund` is made, so that nothing is asked before it or after.
+    /// Whether an accepted refund is made and a refused one never was, so that nothing is asked before it or after; a repeat
+    /// under one key has the same answer.
     fn refunds_at_once(&self) -> bool {
         false
     }

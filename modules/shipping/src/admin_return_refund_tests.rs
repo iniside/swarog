@@ -99,6 +99,43 @@ async fn refund_rows(pool: &PgPool, id: &str) -> Vec<(i64, i64)> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_form_offers_what_a_failed_refund_did_not_leave_on_the_card() {
+    let Some(pool) = test_pool().await else { return };
+    let _guard = DB_LOCK.lock().await;
+    let k = kit(&pool).await;
+    quiet(&pool).await;
+    let a = ShippingAdmin::new(k.svc.clone());
+    let r = received(&k, &user()).await;
+    let key = press(&k, &r.id).await;
+    settle(&k, &r.order_id, &key, PartialRefundOutcome::Failed).await;
+    sqlx::query("INSERT INTO shipping.return_refund_card_shares VALUES ($1, 1, 40, 20)")
+        .bind(&r.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let form = form_for(&a, &r.id).await.unwrap();
+    let default = |key: &str| form.fields.iter().find(|f| f.key == key).map(|f| f.default.clone());
+    assert_eq!(default(FIELD_AMOUNT), Some(Some(money_of("1.10", "PLN"))));
+    assert_eq!(default(FIELD_DELIVERY), None, "all of it is on the card");
+    let page = on_page(&a, &r.id).await;
+    assert!(page[0][3].contains("0.60 PLN of it stays on the gift card"), "{page:?}");
+    let (_, changes) = state(&pool, &r.id).await;
+    let whole = money_of("1.10", "PLN");
+    let pressed = a
+        .invoke(call(&r.id, changes as u64, &[(FIELD_AMOUNT, &whole)]))
+        .await
+        .unwrap();
+    assert!(!matches!(pressed, InvokeOutcome::FieldErrors(_)), "it needs no reason");
+    assert_eq!(refund_rows(&pool, &r.id).await, [(150, 20), (110, 0)]);
+    sqlx::query("DELETE FROM shipping.return_refund_card_shares WHERE return_id = $1")
+        .bind(&r.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    cleanup(&pool, &r.order_id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_operator_refunds_a_received_return_from_the_queue() {
     let Some(pool) = test_pool().await else { return };
     let _guard = DB_LOCK.lock().await;

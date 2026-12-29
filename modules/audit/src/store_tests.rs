@@ -662,6 +662,7 @@ async fn derives_every_logged_topic() {
                 lines_amount: 4200,
                 delivery_amount: 500,
                 lines: Vec::new(),
+                card_share: None,
             }),
             [
                 SYSTEM_ACTOR.into(),

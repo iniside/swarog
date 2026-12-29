@@ -16,10 +16,12 @@ pub(crate) const FIELD_DELIVERY: &str = "delivery";
 const SUBMIT: &str = "Refund";
 
 const PRESSES_SQL: &str = "\
-SELECT state, last_answer, last_error, lines_amount, delivery_amount, \
-       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS asked, \
-       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS changed \
-  FROM shipping.return_refunds WHERE return_id = $1 ORDER BY press DESC";
+SELECT x.state, x.last_answer, x.last_error, x.lines_amount, x.delivery_amount, \
+       (SELECT s.lines_amount + s.delivery_amount FROM shipping.return_refund_card_shares s \
+         WHERE s.return_id = x.return_id AND s.press = x.press AND x.state = 'failed') AS on_card, \
+       to_char(x.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS asked, \
+       to_char(x.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS changed \
+  FROM shipping.return_refunds x WHERE x.return_id = $1 ORDER BY x.press DESC";
 
 #[derive(sqlx::FromRow)]
 struct PressRow {
@@ -28,19 +30,23 @@ struct PressRow {
     last_error: Option<String>,
     lines_amount: i64,
     delivery_amount: i64,
+    /// What a failed refund left on the gift card.
+    on_card: Option<i64>,
     asked: String,
     changed: String,
 }
 
-/// What a return is worth and how its refunds stand: the newest press, and the sum of those that were made.
+/// What a return is worth and how its refunds stand: the newest press, and what the customer has back.
 #[derive(sqlx::FromRow)]
 pub(super) struct RefundOf {
-    delivery_price: i64,
     refund_state: Option<String>,
     refund_answer: Option<String>,
     refund_error: Option<String>,
     refund_amount: Option<i64>,
     refunded: Option<i64>,
+    /// What failed refunds left on a gift card, for the products and for the delivery.
+    pub(super) card_lines: i64,
+    pub(super) card_delivery: i64,
 }
 
 pub(super) fn refund_action() -> ActionDecl {
@@ -183,13 +189,19 @@ impl ShippingAdmin {
             .into_iter()
             .map(|p| {
                 let sum = price(p.lines_amount + p.delivery_amount, &r.currency);
-                let what = press_text(
+                let mut what = press_text(
                     &p.state,
                     p.last_answer.as_deref(),
                     p.last_error.as_deref(),
                     &sum,
                     &r.order_id,
                 );
+                if let Some(on_card) = p.on_card.filter(|n| *n > 0) {
+                    what.push_str(&format!(
+                        " {} of it stays on the gift card.",
+                        price(on_card, &r.currency)
+                    ));
+                }
                 Row {
                     entity: None,
                     cells: vec![
@@ -223,24 +235,30 @@ impl ShippingAdmin {
     pub(super) async fn refund_form(&self, item: Option<&str>) -> Result<FormSpec, Error> {
         let (r, products) = self.return_for_form(item, takes_refund).await?;
         let kind = FieldKind::Money(vec![r.currency.clone()]);
-        let worth = money(i128::from(r.value), &r.currency, false);
+        let (lines_left, delivery_left) = r.left_to_refund();
+        let worth = money(i128::from(lines_left), &r.currency, false);
         let full = FieldValue::Money {
             amount: worth.split(' ').next().unwrap_or_default().to_string(),
             currency: r.currency.clone(),
+        };
+        let already = if r.refund.card_lines + r.refund.card_delivery > 0 {
+            " without what is already back on the gift card"
+        } else {
+            ""
         };
         let mut fields = vec![
             products,
             Field {
                 default: Some(encode_field(&kind, &full)),
-                help: Some(format!("At most {worth}, what the products cost.")),
+                help: Some(format!("At most {worth}, what the products cost{already}.")),
                 ..field(FIELD_AMOUNT, "For the products", kind.clone())
             },
         ];
-        if r.refund.delivery_price > 0 {
+        if delivery_left > 0 {
             fields.push(Field {
                 help: Some(format!(
-                    "The customer paid {} for the delivery. Leave it empty to give none of it back.",
-                    price(r.refund.delivery_price, &r.currency)
+                    "The customer paid {} for the delivery{already}. Leave it empty to give none of it back.",
+                    price(delivery_left, &r.currency)
                 )),
                 ..field(FIELD_DELIVERY, "For the delivery", kind)
             });
@@ -274,11 +292,12 @@ impl ShippingAdmin {
             .find_return(seen.id)
             .await?
             .ok_or_else(|| Error::not_found("shipping: no such return"))?;
-        let lines = match amount_in(req, FIELD_AMOUNT, &r.currency, r.value) {
+        let (lines_left, delivery_left) = r.left_to_refund();
+        let lines = match amount_in(req, FIELD_AMOUNT, &r.currency, lines_left) {
             Ok(lines) => lines,
             Err(why) => return Ok(field_error(FIELD_AMOUNT, why)),
         };
-        let delivery = match amount_in(req, FIELD_DELIVERY, &r.currency, r.refund.delivery_price) {
+        let delivery = match amount_in(req, FIELD_DELIVERY, &r.currency, delivery_left) {
             Ok(delivery) => delivery,
             Err(why) => return Ok(field_error(FIELD_DELIVERY, why)),
         };
@@ -289,7 +308,7 @@ impl ShippingAdmin {
             Ok(text) => text,
             Err(why) => return Ok(field_error(returns::FIELD_TEXT, why)),
         };
-        if lines < r.value && text.is_none() && !r.user_gone {
+        if lines < lines_left && text.is_none() && !r.user_gone {
             return Ok(field_error(
                 returns::FIELD_TEXT,
                 "A lower amount needs a reason, which the customer reads",

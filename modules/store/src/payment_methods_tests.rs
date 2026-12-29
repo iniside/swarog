@@ -16,8 +16,8 @@ use crate::method_change::SessionState;
 use crate::order_tests::{level, line, order, user, wired, Wired};
 use crate::payment_tests::session_id;
 use crate::payments::{
-    CheckoutOrder, PaymentProvider, PaymentStatus, ProviderError, ProviderSession, RefundRequest, SignedWebhook,
-    StatusQuery, VerifiedEvent, WebhookSink,
+    CheckoutOrder, PartRefusal, PaymentProvider, PaymentStatus, ProviderError, ProviderRefund, ProviderSession,
+    RefundQuery, RefundRequest, SignedWebhook, StatusQuery, VerifiedEvent, WebhookSink,
 };
 use crate::reconcile::queue_reconcile_on;
 use crate::tests::{decl, drop_database, id_of, own_database, unique};
@@ -111,6 +111,21 @@ impl PaymentProvider for Watched {
     async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError> {
         self.note("refund");
         self.fake.refund(request).await
+    }
+
+    async fn refund_part(&self, request: &RefundRequest) -> Result<ProviderRefund, PartRefusal> {
+        self.note("refund part");
+        self.fake.refund_part(request).await
+    }
+
+    async fn find_refund(&self, query: &RefundQuery) -> Result<Option<ProviderRefund>, ProviderError> {
+        self.note("find refund");
+        self.fake.find_refund(query).await
+    }
+
+    async fn list_refunds(&self, payment_ref: &str) -> Result<Vec<ProviderRefund>, ProviderError> {
+        self.note("list refunds");
+        self.fake.list_refunds(payment_ref).await
     }
 
     async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError> {

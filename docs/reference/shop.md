@@ -155,13 +155,14 @@ The owner of a delivered order asks for a return, withdraws it and reads it (`mo
   which holds also beside an older process that left the return open. The return of a deleted user can be finished, and no text is kept for it.
 - **The ERP** is not told about a return: its return and its credit note are made there by hand.
 - **The tables.** Every state is a row of `return_changes`; the note and the operator's texts are in `return_texts`. Each press of the refund is
-  a row of `return_refunds` with its pieces in `return_refund_lines`.
+  a row of `return_refunds` with its pieces in `return_refund_lines`, and with what of it goes to a gift card in
+  `return_refund_card_shares`. `shipping.left_on_card` sums the shares of the failed ones: the next press gives at most the rest.
 - **Mails** go out when a return is accepted, rejected and refunded (**The mails about a return**).
 
 #### The refund of a return
 
-*Refund…* on a received return names an amount for the products, at most what they cost, and one for the delivery, at most its price. An amount
-for the products below their price needs a reason, which the customer reads. The press only stores these with a key and moves the return to
+*Refund…* on a received return names an amount for the products, at most what they cost, and one for the delivery, at most its price, both
+without what a failed refund left on a gift card. An amount for the products below that needs a reason, which the customer reads. The press only stores these with a key and moves the return to
 `refund_asked` (`shipping.press_refund`); a worker then asks store (`modules/shipping/src/return_refund_worker.rs`).
 
 | What store says | The return |
@@ -850,7 +851,7 @@ ERP order and the shop page do not count extras. The page says so.
     one for what is due.
   - No provider can be registered as `giftcards`.
 - **A gift card on an order** (`modules/store/src/card_on_order.rs`, `card_worker.rs`, `card_payment.rs`). An order with a card
-  cannot be refunded yet; gift cards are switched off until then.
+  can be refunded whole and in part; what of it goes back to the card is below and in **Partial refunds**.
   - `POST /store/orders/{id}/gift-card` (`store.putCardOnOrder`, a user) with `card_id` holds what the card has for the caller's `pending`
     order, and `POST /store/orders/{id}/gift-card/remove` (`store.takeCardOffOrder`) lets it go. Both answer the order, may be repeated, and
     refuse with a word of `api/store/api/src/order_card.rs`. `Order.card` tells the card, its part and what is left to pay.
@@ -870,9 +871,9 @@ ERP order and the shop page do not count extras. The page says so.
     says that the hold is not there or was for another amount, the card is `refused`, the order stays paid and the operator sees it among
     the refund problems.
   - A payment that comes for a cancelled order that ever had a card and is not what is due is a mismatch that is refunded by itself.
-  - Until the card's part can be given back, a whole or partial refund of an order with a card is a 409 and nothing is kept, the refund of
-    an order short of stock is not offered, and the automatic one leaves it out. When the provider returned its part by itself, the
-    operator sees the card's part among the refund problems.
+  - A whole refund asks each side for its own part: the provider for what it was paid, and `giftcards` for what is left of the card's
+    part once the order is refunded (`modules/store/src/card_returns.rs`). A return that gets no answer or is refused is shown among the
+    refund problems. After a dispute the card gets nothing by itself; the operator sees its part there.
 - **After a mismatched payment** (`modules/store/src/payments.rs`). The order still has one recorded session. When the order got a mismatched
   payment at the session's provider, `begin_payment` first asks that provider how the session stands. A session that brought such a
   payment is spent, whether or not the money was asked back: the press opens a new one for the full amount, at any provider. Any other
@@ -1290,7 +1291,7 @@ A partial refund is a row of `store.partial_refunds` with its own key, beside th
 (`modules/store/src/partial_refunds.rs`). Another module asks for one through `PartialRefunds`, an operator on the Orders
 page (below). Under the
 order's lock the store keeps what was asked for and made within the paid total, the bought pieces and the delivery price;
-only a failed one gives its part back. A whole refund and a partial one exclude each other: every request for a whole
+only a failed one gives its part back, without the share of it that is back on a gift card. A whole refund and a partial one exclude each other: every request for a whole
 refund, `STORE_AUTO_REFUND_AFTER` included, goes through `store.queue_refund`, which refuses while a partial one stands.
 One case is let through: a whole refund that is parked beside a part the provider made. The provider cannot hold both, so the rest
 is refunded as an amount (`store.standing_whole_refund`).
@@ -1309,9 +1310,16 @@ The store's worker sends them (`modules/store/src/partial_refund_worker.rs`):
   finds none more than 2 minutes after its last request ended. A refused repeat alone does not say so.
 - It is `done` or `failed` by the provider's word, from an event or a lookup. A failure after `done` makes it
   `failed` and frees its part. `refund_failed` then stays until a later refund of the same lines was made.
+- On an order with a gift card the provider gives its part back first and the card the rest (`modules/store/src/card_shares.rs`).
+  The row keeps the whole amount. The card's share is fixed with the request as a row of `store.card_returns` in the state
+  `waiting`, under the id of the refund; it goes to `giftcards` once the provider's part is made. When nothing is left for the
+  provider, the refund is `done` without asking it. Refunds of an order paid wholly by the card are made at `giftcards`.
+- When the provider's part fails after that, the refund is `failed` and the share stays on the card. Limits, what is shown as left or
+  refunded and a later whole refund count it, all by `store.refunded_in_parts` and `store.card_left`. `store.refund_on_card`
+  splits the share: the lines first, then the delivery.
 - It never changes the order's state and emits no `store.order_refunded`. Each time it becomes `done` or `failed` the same
   transaction emits `store.partial_refund_settled` with `outcome` `made` or `failed`, so one made and failed later gives two
-  events, in that order. A `parked` one gives none, also when a failed refund is taken back: a consumer then sees `failed` and,
+  events, in that order. The optional `card_share` tells what of the amounts goes to the gift card; of a `failed` one it stays there. A `parked` one gives none, also when a failed refund is taken back: a consumer then sees `failed` and,
   once the provider confirms the refund, `made`. `audit` logs the event.
 
 The wire-only `PartialRefunds` (`api/store/api/src/lib.rs`) is how another module asks and reads:
@@ -1328,8 +1336,8 @@ when the limit is free again. So a first attempt that arrives after its repeat w
 under the key is `KeyUsed`. `Malformed`, `NoSuchLine` and `UnknownOrder` are not kept. One key belongs to one request over
 all orders, accepted or refused. `find_partial_refund_by_key` answers `Accepted` with the refund or `Refused` with the reason.
 
-A read tells `asked` (`pending` or `sent`), `made`, `failed` or `waiting_for_operator` (`parked`). `failed` gives the amount and the
-pieces back. It is not surely final: a refund the provider holds after all becomes `waiting_for_operator`, and `made` once the provider confirms it.
+A read tells `asked` (`pending` or `sent`), `made`, `failed` or `waiting_for_operator` (`parked`). `failed` gives the amount, without the
+card's share, and the pieces back. It is not surely final: a refund the provider holds after all becomes `waiting_for_operator`, and `made` once the provider confirms it.
 
 A report that the whole payment was returned does not refund the order by itself while the order has a partial refund that
 has not failed, or a failed one the provider had accepted (`provider_ref` is set): parts can add up to the whole, and the
@@ -1356,7 +1364,8 @@ first, and finds them by order id or number:
 - *Look up at the provider*, on a parked refund. It sends nothing.
 - *Refund problem handled…*, on an order with `refund_failed` in the queue. The form shows what is open (`store.open_refund_problems`,
   `modules/store/src/refund_problems.rs`) and takes a note of at most 500 bytes, kept in `store.refund_settlements` and shown on the order.
-  It clears the flag and nothing else: a parked refund keeps its amount taken. A problem that changes later sets the flag again.
+  It clears the flag: a parked refund keeps its amount taken. A part of a gift card that `giftcards` gave no answer about is not asked
+  for any more; a request already on its way can still land. A problem that changes later sets the flag again.
 
 A parked refund of a whole payment becomes `done` when the payment was returned another way.
 

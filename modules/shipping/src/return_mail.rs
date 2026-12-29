@@ -65,8 +65,9 @@ ON CONFLICT (return_id, kind, press) DO UPDATE \
 const FACTS_SQL: &str = "\
 SELECT r.state, r.currency, e.email, l.language, t.text, x.state AS refund, x.generation AS refund_turn, \
        x.lines_amount, x.delivery_amount, \
-       (SELECT sum(o.lines_amount + o.delivery_amount)::bigint FROM shipping.return_refunds o \
-         WHERE o.return_id = r.id AND o.state = 'made' AND o.press <> $2) AS other_refunds, \
+       s.lines_amount + s.delivery_amount AS on_card, \
+       NULLIF(shipping.given_back(r.id) - CASE x.state WHEN 'made' THEN x.lines_amount + x.delivery_amount \
+              WHEN 'failed' THEN COALESCE(s.lines_amount + s.delivery_amount, 0) ELSE 0 END, 0) AS other_refunds, \
        COALESCE(x.lines_amount::numeric + x.delivery_amount < r.delivery_price \
                 + (SELECT sum(b.quantity::numeric * b.unit_price) FROM shipping.return_lines b \
                     WHERE b.return_id = r.id), false) AS lower \
@@ -74,6 +75,7 @@ SELECT r.state, r.currency, e.email, l.language, t.text, x.state AS refund, x.ge
   LEFT JOIN shipping.order_emails e ON e.order_id = r.order_id \
   LEFT JOIN shipping.order_languages l ON l.order_id = r.order_id \
   LEFT JOIN shipping.return_refunds x ON x.return_id = r.id AND x.press = $2 \
+  LEFT JOIN shipping.return_refund_card_shares s ON s.return_id = x.return_id AND s.press = x.press \
   LEFT JOIN LATERAL ( \
        SELECT w.text FROM shipping.return_changes c \
          LEFT JOIN shipping.return_texts w ON w.return_id = c.return_id AND w.seq = c.seq \
@@ -149,7 +151,9 @@ pub(crate) struct Facts {
     pub(crate) refund_turn: Option<i32>,
     lines_amount: Option<i64>,
     delivery_amount: Option<i64>,
-    /// What stands as made by the other presses of the return.
+    /// What of this refund goes to the gift card.
+    on_card: Option<i64>,
+    /// What the customer has back by the other presses of the return.
     other_refunds: Option<i64>,
     lower: bool,
 }
@@ -171,6 +175,7 @@ impl Facts {
         News::RefundFailed {
             amount: self.amount(),
             currency: &self.currency,
+            on_card: self.on_card.filter(|n| *n > 0).map(i128::from),
             others: self.other_refunds.map(i128::from),
         }
     }

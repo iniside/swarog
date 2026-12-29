@@ -10,11 +10,11 @@ use sqlx::{PgConnection, PgExecutor};
 use storeapi::{RefundRefusal, MAX_CART_LINES, MAX_IDEMPOTENCY_KEY_BYTES};
 
 use crate::partial_refund_events::tell_settled_on;
-use crate::refunds::paid_with_card;
 use crate::service::{internal, Service};
 
 /// `id` is the refund's id at the provider. `pending` was never sent, `sent` may have reached the provider,
-/// `parked` waits for an operator with its outcome unknown. Only `failed` gives its money and pieces back.
+/// `parked` waits for an operator with its outcome unknown. Only `failed` gives its money and pieces back, but for what
+/// is on a gift card by then (`card_shares.rs`).
 pub(crate) const PARTIAL_REFUND_TABLES_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS store.partial_refunds (
 	id              text        CONSTRAINT partial_refunds_pkey PRIMARY KEY DEFAULT gen_random_uuid()::text,
@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS store.partial_refund_refusals (
 	created_at      timestamptz NOT NULL DEFAULT now()
 );
 "#;
+
+pub(crate) const ORDER_INDEX: &str = "store.partial_refunds_order_idx";
+pub(crate) const ORDER_INDEX_DDL: &str = "CREATE INDEX partial_refunds_order_idx ON store.partial_refunds (order_id)";
+
+pub(crate) const DUE_INDEX: &str = "store.partial_refunds_due_idx";
+pub(crate) const DUE_INDEX_DDL: &str =
+    "CREATE INDEX partial_refunds_due_idx ON store.partial_refunds (next_attempt_at) \
+                                        WHERE state IN ('pending', 'sent')";
 
 pub(crate) const PARTIAL_REFUND_FUNCTIONS_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION store.request_partial_refund(
@@ -102,12 +110,6 @@ BEGIN
 		RETURN;
 	END IF;
 
-	-- Not kept under the key: it is refused only until a share of the card can be given back.
-	IF v_order.state IN ('paid', 'fulfilled') AND store.card_part(p_order) IS NOT NULL THEN
-		outcome := 'gift_card';
-		RETURN;
-	END IF;
-
 	<<checks>>
 	BEGIN
 		IF v_order.state = 'chargeback' THEN
@@ -148,9 +150,7 @@ BEGIN
 			EXIT checks;
 		END IF;
 
-		SELECT COALESCE(sum(r.lines_amount::numeric + r.delivery_amount), 0), COALESCE(sum(r.delivery_amount), 0)
-		  INTO v_spent, v_delivery_spent
-		  FROM store.partial_refunds r WHERE r.order_id = p_order AND r.state <> 'failed';
+		SELECT p.taken, p.taken_delivery INTO v_spent, v_delivery_spent FROM store.refunded_in_parts(p_order) p;
 		IF p_delivery_amount > 0 AND v_delivery_spent + p_delivery_amount > COALESCE(
 		       (SELECT d.price FROM store.order_deliveries d WHERE d.order_id = p_order), 0) THEN
 			outcome := 'delivery_amount';
@@ -167,6 +167,7 @@ BEGIN
 		RETURNING r.id, r.state INTO refund_id, refund_state;
 		INSERT INTO store.partial_refund_lines (refund_id, idx, quantity)
 		SELECT request_partial_refund.refund_id, u.i, u.qty FROM unnest(p_idx, p_quantity) AS u(i, qty);
+		PERFORM store.plan_card_share(request_partial_refund.refund_id);
 		outcome := 'asked';
 		RETURN;
 	END checks;
@@ -267,8 +268,6 @@ pub(crate) enum NotAsked {
         reason: RefundRefusal,
         words: String,
     },
-    /// Nothing was taken or kept: the same request may be taken later.
-    NotYet(Error),
     /// The request may have been taken.
     Unclear(Error),
 }
@@ -289,7 +288,7 @@ impl From<NotAsked> for Error {
                 words,
             } => Error::invalid(words),
             NotAsked::Refused { words, .. } => Error::conflict(words),
-            NotAsked::NotYet(e) | NotAsked::Unclear(e) => e,
+            NotAsked::Unclear(e) => e,
         }
     }
 }
@@ -339,7 +338,6 @@ pub(crate) async fn request_partial_refund_on(
             Ok(PartialRefund { id, state })
         }
         ("no_order", ..) => Err(NotAsked::UnknownOrder),
-        ("gift_card", ..) => Err(NotAsked::NotYet(paid_with_card())),
         (other, ..) => {
             let (reason, words) = parse_refusal(other).map_err(NotAsked::Unclear)?;
             Err(refused(reason, words))

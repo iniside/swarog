@@ -14,7 +14,6 @@ use crate::card_on_order::tests::{
 };
 use crate::order_cards::BY_CARD;
 use crate::order_tests::{available, fed_product, line, own_product, paid_events, payment, reasons, user};
-use crate::partial_refunds::{PartialRefundRequest, RefundLine};
 use crate::payment_methods::tests::{Kit, Placed};
 use crate::tests::unique;
 use crate::{PaidOutcome, VerifiedPayment, FAKE};
@@ -469,34 +468,6 @@ async fn a_lost_session_nobody_can_look_for_keeps_the_hold_until_it_ended() {
         assert_eq!(attempts(&k, &p).await, [state], "{ended}");
     }
     assert_eq!((k.rows("session_takeovers").await, cards.left(CARD)), (0, PART));
-    k.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn no_partial_refund_of_an_order_with_a_card_is_begun_yet() {
-    let Some((k, _)) = with_card(PART).await else { return };
-    let (mixed, whole) = (k.placed().await, k.placed().await);
-    put(&k, &mixed, CARD).await.unwrap();
-    let rest = at_provider(&k, &mixed, DUE).await;
-    k.svc().mark_paid(rest.clone()).await.unwrap();
-    put(&k, &whole, OTHER).await.unwrap();
-    pay(&k, &whole).await.unwrap();
-    for p in [&mixed, &whole] {
-        let part = PartialRefundRequest {
-            order_id: p.id.clone(),
-            key: unique("r-"),
-            lines: vec![RefundLine { idx: 0, quantity: 1 }],
-            lines_amount: 100,
-            delivery_amount: 0,
-        };
-        for _ in 0..2 {
-            let e: Error = k.svc().request_partial_refund(&part).await.unwrap_err().into();
-            assert!(e.status == Status::Conflict && e.msg.contains("gift card"), "{}", e.msg);
-        }
-    }
-    for table in ["partial_refunds", "partial_refund_refusals"] {
-        assert_eq!(k.rows(table).await, 0, "{table}: the same request may be taken later");
-    }
     k.close().await;
 }
 

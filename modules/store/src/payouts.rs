@@ -127,7 +127,7 @@ LANGUAGE sql VOLATILE AS $fn$
 			) known ORDER BY known.pick LIMIT 1
 		  ) paid ON true
 		  LEFT JOIN LATERAL (
-			SELECT r.lines_amount + r.delivery_amount AS amount, r.currency FROM store.partial_refunds r
+			SELECT store.provider_share(r.id) AS amount, r.currency FROM store.partial_refunds r
 			 WHERE r.order_id = paid.order_id AND r.provider = a.paid_provider AND r.payment_ref = a.paid_ref
 			   AND r.provider_ref = a.refund_ref
 			 LIMIT 1

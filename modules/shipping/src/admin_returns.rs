@@ -44,12 +44,13 @@ macro_rules! return_rows {
             "SELECT r.id, r.order_id, r.user_id, r.state, r.changes, r.reason, r.currency, \
                     r.delivery_price, l.pieces, l.value, x.refund_state, x.refund_answer, x.refund_error, \
                     x.refund_amount, \
-                    (SELECT sum(m.lines_amount + m.delivery_amount)::bigint FROM shipping.return_refunds m \
-                      WHERE m.return_id = r.id AND m.state = 'made') AS refunded, \
+                    shipping.given_back(r.id) AS refunded, \
+                    k.lines_amount AS card_lines, k.delivery_amount AS card_delivery, \
                     EXISTS (SELECT 1 FROM shipping.purged_users p WHERE p.user_id = r.user_id) AS user_gone, \
                     to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS asked, \
                     to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS changed \
                FROM shipping.returns r \
+              CROSS JOIN LATERAL shipping.left_on_card(r.id) k \
               CROSS JOIN LATERAL (SELECT COALESCE(sum(x.quantity), 0)::bigint AS pieces, \
                                          COALESCE(sum(x.quantity * x.unit_price), 0)::bigint AS value \
                                     FROM shipping.return_lines x WHERE x.return_id = r.id) l \
@@ -94,6 +95,16 @@ pub(super) struct ReturnRow {
     pub(super) user_gone: bool,
     pub(super) asked: String,
     pub(super) changed: String,
+}
+
+impl ReturnRow {
+    /// For the products and for the delivery, without what failed refunds left on a gift card.
+    pub(super) fn left_to_refund(&self) -> (i64, i64) {
+        (
+            self.value - self.refund.card_lines,
+            self.delivery_price - self.refund.card_delivery,
+        )
+    }
 }
 
 pub(super) fn words(name: &str) -> String {

@@ -146,7 +146,7 @@ pub struct Order {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charged_back_at: Option<String>,
     /// What was given back so far by partial refunds the provider made, in minor units of `currency`; absent
-    /// while there is none. It shrinks when one of them fails later. `state` does not change with it.
+    /// while there is none. What went to a gift card counts and stays. It shrinks when the provider's part fails later. `state` does not change with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refunded_in_parts: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

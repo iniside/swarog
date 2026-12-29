@@ -80,6 +80,35 @@ CREATE TABLE IF NOT EXISTS shipping.return_refund_lines (
 		REFERENCES shipping.return_refunds (return_id, press)
 );
 
+-- What of a refund goes to the gift card of the order, as store last told it. Of a failed refund it stays there.
+CREATE TABLE IF NOT EXISTS shipping.return_refund_card_shares (
+	return_id       text    NOT NULL,
+	press           integer NOT NULL,
+	lines_amount    bigint  NOT NULL CHECK (lines_amount >= 0),
+	delivery_amount bigint  NOT NULL CHECK (delivery_amount >= 0),
+	CONSTRAINT return_refund_card_shares_pkey PRIMARY KEY (return_id, press),
+	CONSTRAINT return_refund_card_shares_press_fkey FOREIGN KEY (return_id, press)
+		REFERENCES shipping.return_refunds (return_id, press)
+);
+
+-- What the failed refunds of a return left on a gift card; zeros without any.
+CREATE OR REPLACE FUNCTION shipping.left_on_card(p_return text, OUT lines_amount bigint, OUT delivery_amount bigint)
+LANGUAGE sql STABLE AS $fn$
+	SELECT COALESCE(sum(s.lines_amount), 0)::bigint, COALESCE(sum(s.delivery_amount), 0)::bigint
+	  FROM shipping.return_refund_card_shares s
+	  JOIN shipping.return_refunds x ON x.return_id = s.return_id AND x.press = s.press
+	 WHERE s.return_id = p_return AND x.state = 'failed'
+$fn$;
+
+-- What the customer has back for a return; NULL while it is nothing.
+CREATE OR REPLACE FUNCTION shipping.given_back(p_return text) RETURNS bigint
+LANGUAGE sql STABLE AS $fn$
+	SELECT NULLIF(k.lines_amount + k.delivery_amount + COALESCE((
+	       SELECT sum(x.lines_amount + x.delivery_amount) FROM shipping.return_refunds x
+	        WHERE x.return_id = p_return AND x.state = 'made'), 0), 0)::bigint
+	  FROM shipping.left_on_card(p_return) k
+$fn$;
+
 -- The last day in UTC to ask for a return, counted from the first 'delivered' record; NULL without one.
 CREATE OR REPLACE FUNCTION shipping.return_last_day(p_order text, p_days integer) RETURNS date
 LANGUAGE sql STABLE AS $fn$
@@ -107,8 +136,7 @@ CREATE OR REPLACE FUNCTION shipping.return_doc(p_return text) RETURNS jsonb
 LANGUAGE sql STABLE AS $fn$
 	SELECT jsonb_build_object(
 	       'id', r.id, 'order_id', r.order_id, 'state', r.state, 'reason', r.reason,
-	       'refunded', (SELECT sum(x.lines_amount + x.delivery_amount)::bigint FROM shipping.return_refunds x
-	                     WHERE x.return_id = r.id AND x.state = 'made'),
+	       'refunded', shipping.given_back(r.id),
 	       'opened_by_shop', EXISTS (SELECT 1 FROM shipping.return_changes c
 	                                  WHERE c.return_id = r.id AND c.seq = 1 AND c.made_by = 'operator'),
 	       'lines', (SELECT jsonb_agg(jsonb_build_object('index', l.line_index, 'quantity', l.quantity) ORDER BY l.line_index)

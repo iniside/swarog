@@ -36,7 +36,7 @@ stay; signing in to an account the guest already has leaves them behind, and the
 | `store.order_paid` | `loyalty.order-paid.v1` | Earns points for the lines, without the delivery, at the rate of the person's level at that moment; the rate is kept with the order. A company, another currency than PLN and an order heard while switched off earn nothing, later either. |
 | `shipping.status_changed` | `loyalty.shipping-status-changed.v1` | A delivery fixes the day from which the points can be used. |
 | `store.order_refunded` | `loyalty.order-refunded.v1` | Takes everything back, for good. |
-| `store.partial_refund_settled` | `loyalty.partial-refund-settled.v1` | Keeps the refund with its last outcome and takes back the points of all parts that are made now; one that failed after all gives its points back. |
+| `store.partial_refund_settled` | `loyalty.partial-refund-settled.v1` | Keeps the refund with its last outcome and takes back the points of all parts that are made now; one that failed after all gives its points back, but for the share of its lines that stays on a gift card. |
 | `user.deleted` | `loyalty.user-deleted.v1` | Leaves the mark of the account. |
 | `user.deleted` | `loyalty.user-deleted-points.v1` | Leaves the mark too, deletes the person's movements and the parts given back, and closes the rows of their orders. |
 

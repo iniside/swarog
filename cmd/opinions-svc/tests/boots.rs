@@ -136,6 +136,7 @@ async fn emit_events(pool: &sqlx::PgPool, orders: &[String; 2], user: &str) {
         lines_amount: 1,
         delivery_amount: 0,
         lines: Vec::new(),
+        card_share: None,
     };
     let deleted = accountsevents::UserDeleted {
         user_id: user.into(),

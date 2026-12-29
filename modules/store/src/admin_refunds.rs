@@ -38,8 +38,7 @@ SELECT r.id, r.order_id, n.number, r.lines_amount + r.delivery_amount, r.currenc
        o.state IN ('paid', 'fulfilled') \
          AND NOT EXISTS (SELECT 1 FROM store.partial_refunds l \
                           WHERE l.order_id = r.order_id AND (l.created_at, l.id) > (r.created_at, r.id)) \
-         AND o.total > (SELECT COALESCE(sum(t.lines_amount::numeric + t.delivery_amount), 0) \
-                          FROM store.partial_refunds t WHERE t.order_id = r.order_id AND t.state <> 'failed'), \
+         AND o.total > (SELECT p.taken FROM store.refunded_in_parts(o.id) p), \
        count(*) OVER () \
   FROM store.partial_refunds r JOIN store.orders o ON o.id = r.order_id \
   LEFT JOIN store.order_numbers n ON n.order_id = o.id \
@@ -64,8 +63,7 @@ type PartialRow = (
 /// outside the store.
 const ORDER_OF_REFUND_SQL: &str = "\
 SELECT o.id, n.number, o.currency, \
-       (o.total - (SELECT COALESCE(sum(t.lines_amount::numeric + t.delivery_amount), 0) FROM store.partial_refunds t \
-                    WHERE t.order_id = o.id AND t.state <> 'failed'))::bigint, \
+       (o.total - (SELECT p.taken FROM store.refunded_in_parts(o.id) p))::bigint, \
        COALESCE((SELECT t.outside_amount FROM store.returned_payments t \
                   WHERE t.provider = o.paid_provider AND t.payment_ref = o.payment_ref), 0) \
   FROM store.partial_refunds r JOIN store.orders o ON o.id = r.order_id \
@@ -159,7 +157,8 @@ fn problem_line(p: &RefundProblem) -> String {
             format!("{amount} of the order was paid with a gift card and cannot be given back to it.")
         }
         "card_return_unclear" => format!(
-            "{amount} of the order is to go back to a gift card, and the gift cards do not confirm it. They are asked again."
+            "{amount} of the order is to go back to a gift card, and the gift cards do not confirm it. They are asked again until \
+             this is marked as handled, so check the card before paying it another way."
         ),
         "card_not_released" => {
             format!("A gift card is not on the order any more, but the gift cards say that {amount} was taken off it for good.")
@@ -196,8 +195,8 @@ fn settle_form(open: &OpenProblems) -> FormSpec {
     FormSpec {
         hidden: BTreeMap::from([(FIELD_SEEN.to_string(), open.seen.clone())]),
         note: Some(
-            "This moves no money and frees none: a parked refund keeps its amount taken. A problem that changes \
-             later is shown again."
+            "This moves no money and frees none: a parked refund keeps its amount taken. A gift card that did not answer \
+             is not asked again. A problem that changes later is shown again."
                 .to_string(),
         ),
         reason: ReasonReq::Required,
