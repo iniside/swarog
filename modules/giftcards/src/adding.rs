@@ -18,7 +18,7 @@ use crate::reading::{broken, unavailable};
 
 const ACCOUNTS_DEADLINE: Duration = Duration::from_secs(8);
 
-const ADD_SQL: &str = "SELECT outcome, card::text FROM giftcards.add_card($1, $2, $3, $4)";
+const ADD_SQL: &str = "SELECT outcome, card::text FROM giftcards.add_card_with_holds($1, $2, $3, $4)";
 
 fn no_account() -> Error {
     Error::forbidden(format!(

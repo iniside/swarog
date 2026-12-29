@@ -1,5 +1,5 @@
-//! `giftcards` — gift cards: a means of payment in the shop that belongs to an account. `store` will ask it to pay with a
-//! card; it does not know `store`.
+//! `giftcards` — gift cards: a means of payment in the shop that belongs to an account. It does not know
+//! `store`, which pays with a card through `Holds` (`holding`): a hold for an order, spent or released, and returns.
 //!
 //! `Cards` tells a person what cards they have and what came and went on each (`reading`), and adds one by its code
 //! (`adding`, `code`), after `accounts` said that the caller is no guest. All of it says "switched off" until the setting is
@@ -10,6 +10,7 @@ mod adding;
 mod code;
 #[doc(hidden)]
 pub mod conformance;
+mod holding;
 #[doc(hidden)]
 pub mod making;
 mod purge;
@@ -20,7 +21,7 @@ use std::sync::{Arc, OnceLock};
 
 use accountsapi::Contacts;
 use async_trait::async_trait;
-use giftcardsapi::{AddedCard, Cards, HistoryPage, MyCards};
+use giftcardsapi::{AddedCard, Cards, HistoryPage, Holds, MyCards};
 use lifecycle::{Context, Module};
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
@@ -101,8 +102,11 @@ impl Module for GiftcardsModule {
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
+        let svc = self.service(ctx)?;
         ctx.registry()
-            .provide::<dyn Cards>(giftcardsapi::cards_rpc::REGISTRY_KEY, self.service(ctx)?);
+            .provide::<dyn Cards>(giftcardsapi::cards_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn Holds>(giftcardsapi::holds_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -144,11 +148,17 @@ impl Module for GiftcardsModule {
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
         }
+        let holds = svc.clone();
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| giftcardsrpc::cards_rpc::register_server(server, svc)),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, giftcardsrpc::cards_rpc::describe());
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| giftcardsrpc::holds_rpc::register_server(server, holds)),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, giftcardsrpc::holds_rpc::describe());
         Ok(())
     }
 }

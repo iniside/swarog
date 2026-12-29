@@ -4,7 +4,8 @@
 //! function with a new name, and a new consequence of a deleted account into a subscription of its own.
 //!
 //! **Locks.** First the lock of the account (`giftcards.lock_user`), for a writer that gives an account something, then
-//! the rows of `cards`, several in the order of their ids. A writer that only changes what is on a card needs its row alone.
+//! the row of a hold, then the rows of `cards`, several in the order of their ids. A writer that only changes what is on a card needs
+//! no lock of the account.
 //!
 //! - `settings`: what the operator set, a JSON value per name; `giftcards.switched_on` says what a missing one means.
 //!   Every change of a row adds one to `version` and names who made it (`updated_by`), and a writer names the version
@@ -19,6 +20,11 @@
 //!   with it: the movements of a card always add up to its balance. `key` makes a movement happen once. `kind` is an
 //!   open list. `order_id` names the order it belongs to. `reason` and `made_by` are for the operators alone. The
 //!   movements of a card are added under its row, so their ids rise in the order they are committed.
+//! - `holds`: what an order holds of a card, once per `key`, which the caller names. The columns up to `least_left` are what
+//!   was asked for and are empty when the key was released before any hold; `card_id` can name a card that is not there.
+//!   `held` ends as `released` or `spent` and never changes again. A refused hold is `released` from the start, with the
+//!   answer in `refusal`. `amount` is off the balance while the hold is not released.
+//! - `returns`: what was given back of a spent hold, together never more than its `amount`; written under its row.
 //! - `wrong_codes`: how many wrong codes an account tried in the hour that began with the first of them, written under
 //!   the account's lock. It goes with the account.
 //! - `purged_users`: the tombstone of a deleted account, planted under the account's lock (`giftcards.lock_user`).
@@ -66,6 +72,30 @@ CREATE TABLE IF NOT EXISTS giftcards.movements (
 	reason   text,
 	made_by  text,
 	at       timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS giftcards.holds (
+	key        text        CONSTRAINT holds_pkey PRIMARY KEY CHECK (key <> ''),
+	card_id    text,
+	order_id   text,
+	currency   text,
+	at_most    bigint      CHECK (at_most > 0),
+	least_left bigint      CHECK (least_left >= 0),
+	state      text        NOT NULL CHECK (state IN ('held', 'released', 'spent')),
+	refusal    text        CHECK (refusal <> ''),
+	amount     bigint      NOT NULL DEFAULT 0 CHECK (amount >= 0),
+	created_at timestamptz NOT NULL DEFAULT now(),
+	ended_at   timestamptz,
+	CONSTRAINT holds_standing_check CHECK (state = 'released' OR (amount > 0 AND card_id IS NOT NULL AND refusal IS NULL)),
+	CONSTRAINT holds_end_check CHECK ((state = 'held') = (ended_at IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS giftcards.returns (
+	hold_key text        NOT NULL REFERENCES giftcards.holds (key),
+	key      text        NOT NULL CHECK (key <> ''),
+	amount   bigint      NOT NULL CHECK (amount > 0),
+	at       timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT returns_pkey PRIMARY KEY (hold_key, key)
 );
 
 CREATE TABLE IF NOT EXISTS giftcards.wrong_codes (
@@ -243,6 +273,7 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
     Ddl::new(pool)
         .sql(SCHEMA_DDL)
         .sql(FUNCTIONS_DDL)
+        .sql(crate::holding::FUNCTIONS_DDL)
         .index(
             "giftcards.cards_user_id",
             "CREATE INDEX cards_user_id ON giftcards.cards (user_id)",
@@ -250,5 +281,9 @@ pub(crate) fn ddl(pool: &PgPool) -> Ddl {
         .index(
             "giftcards.movements_card_id",
             "CREATE INDEX movements_card_id ON giftcards.movements (card_id, id)",
+        )
+        .index(
+            "giftcards.holds_standing",
+            "CREATE INDEX holds_standing ON giftcards.holds (card_id) WHERE state = 'held'",
         )
 }

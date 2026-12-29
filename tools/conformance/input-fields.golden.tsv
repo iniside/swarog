@@ -202,6 +202,15 @@ friends.request	target_handle	external
 giftcards.addCard	code	external
 giftcards.cardHistory	card_id	external
 giftcards.cardHistory	cursor	external
+giftcards.giveBack	key	wire
+giftcards.giveBack	return_key	wire
+giftcards.hold	hold.card_id	wire
+giftcards.hold	hold.currency	wire
+giftcards.hold	hold.key	wire
+giftcards.hold	hold.order_id	wire
+giftcards.hold	hold.user_id	wire
+giftcards.release	key	wire
+giftcards.spend	key	wire
 groups.create	join_policy	external
 groups.create	name	external
 groups.decide	decision	external

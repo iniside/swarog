@@ -11,7 +11,9 @@ use accountsapi::{Contacts, UserContact};
 use async_trait::async_trait;
 use bus::AnyTx;
 use giftcards::making::{make_card, Making, NewCard, Origin};
-use giftcardsapi::{Cards, HistoryPage, MyCards, GUEST_ACCOUNT};
+use giftcardsapi::{
+    Cards, GiveBackAnswer, HistoryPage, HoldAnswer, Holds, MyCards, NewHold, ReleaseAnswer, GUEST_ACCOUNT,
+};
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
 
@@ -166,6 +168,10 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
             .registry()
             .try_require::<dyn Cards>(giftcardsapi::cards_rpc::REGISTRY_KEY)
             .expect("remote_factories provides the cards");
+        let holds = ctx
+            .registry()
+            .try_require::<dyn Holds>(giftcardsapi::holds_rpc::REGISTRY_KEY)
+            .expect("remote_factories provides the holds");
         let mine = cards.my_cards(Identity::user(BOB)).await;
         let mine = mine.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
         assert_eq!(mine, MyCards { cards: None });
@@ -185,7 +191,24 @@ async fn giftcards_svc_boots_with_and_without_its_accounts_adds_a_card_and_close
             let card = added.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text())).card;
             let mine = cards.my_cards(Identity::user(BOB)).await.unwrap();
             assert_eq!(mine.cards, Some(vec![card.clone()]));
+            for key in ["paid", "unpaid"] {
+                let new = NewHold {
+                    key: key.into(),
+                    card_id: card.id.clone(),
+                    user_id: BOB.into(),
+                    order_id: Some("an-order".into()),
+                    currency: "PLN".into(),
+                    at_most: 1_000,
+                    least_left: 0,
+                };
+                assert_eq!(holds.hold(new).await.unwrap(), HoldAnswer::Held { amount: 1_000 });
+            }
+            let give_back = async |key: &str| holds.give_back("paid".into(), key.into(), 500).await.unwrap();
+            assert_eq!(give_back("1").await, GiveBackAnswer::Returned);
             delete_account(&pool, BOB).await;
+            wait_closed(&pool, &card.id, &svc).await;
+            assert_eq!(give_back("2").await, GiveBackAnswer::CardClosed);
+            assert_eq!(holds.release("unpaid".into()).await.unwrap(), ReleaseAnswer::Released);
             wait_closed(&pool, &card.id, &svc).await;
         } else {
             assert_eq!(add(BOB, "a code").await.unwrap_err().status, Status::Unavailable);
@@ -275,9 +298,11 @@ async fn a_peer_that_does_not_know_the_call_gives_an_error() {
         .listen("127.0.0.1:0".parse().unwrap(), &ca)
         .expect("listen");
     let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(peer.local_addr(), &ca).await.expect("dial"));
-    let answer = giftcardsrpc::cards_rpc::Client::new(caller)
+    let answer = giftcardsrpc::cards_rpc::Client::new(caller.clone())
         .my_cards(Identity::user(BOB))
         .await;
+    assert_eq!(answer.unwrap_err().status, Status::NotFound);
+    let answer = giftcardsrpc::holds_rpc::Client::new(caller).release("a".into()).await;
     assert_eq!(answer.unwrap_err().status, Status::NotFound);
 }
 

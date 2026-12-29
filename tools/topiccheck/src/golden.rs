@@ -570,6 +570,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             giftcardsapi::cards_rpc::describe().ops,
         ),
         (
+            "giftcardsapi::holds_rpc",
+            giftcardsapi::holds_rpc::route_bindings(),
+            giftcardsapi::holds_rpc::wire_ops(),
+            giftcardsapi::holds_rpc::body_shapes(),
+            giftcardsapi::holds_rpc::describe().ops,
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::wire_ops(),

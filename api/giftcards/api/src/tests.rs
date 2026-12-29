@@ -75,3 +75,32 @@ fn a_card_and_a_movement_of_a_newer_process_are_still_read() {
     let read = serde_json::from_value::<Movement>(newer).unwrap();
     assert_eq!((read.kind, read.order_id), (MovementKind::Other, None));
 }
+
+/// No route leads to a hold, and every call may be repeated: the key makes it safe.
+#[test]
+fn a_hold_has_no_route_and_can_be_asked_for_again() {
+    assert!(holds_rpc::route_bindings().is_empty());
+    let mut modes: Vec<_> = holds_rpc::wire_ops()
+        .iter()
+        .map(|op| (op.method, op.retry_mode))
+        .collect();
+    modes.sort_by_key(|(method, _)| *method);
+    let again = RetryMode::OnceAfterReconnect;
+    let methods = [
+        "giftcards.giveBack",
+        "giftcards.hold",
+        "giftcards.release",
+        "giftcards.spend",
+    ];
+    assert_eq!(modes, methods.map(|method| (method, again)));
+}
+
+#[test]
+fn the_answers_about_a_hold_have_these_words() {
+    let held = serde_json::to_value(HoldAnswer::Held { amount: 5 }).unwrap();
+    assert_eq!(held, json!({"held": {"amount": 5}}));
+    let refused = serde_json::to_value(HoldAnswer::NoSuchCard).unwrap();
+    assert_eq!(refused, json!("no_such_card"));
+    let left = serde_json::to_value(GiveBackAnswer::TooMuch { left: 0 }).unwrap();
+    assert_eq!(left, json!({"too_much": {"left": 0}}));
+}

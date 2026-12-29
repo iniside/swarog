@@ -1,10 +1,13 @@
-//! `giftcardsapi` — the gift cards module's pure, transport-free capability contract: the cards a person has, and what is
-//! left on them. A card is a means of payment, not a discount. The edge glue lives in `giftcardsrpc`.
+//! `giftcardsapi` — the gift cards module's pure, transport-free capability contract: the cards a person has, what is
+//! left on them, and paying with one ([`Holds`]). A card is a means of payment, not a discount. The edge glue lives in `giftcardsrpc`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
+
+mod holds;
+pub use holds::*;
 
 /// Byte cap on the opaque paging cursor; a longer one is `Status::Invalid`.
 pub const MAX_CURSOR_BYTES: usize = 256;

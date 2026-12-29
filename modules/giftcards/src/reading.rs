@@ -10,7 +10,7 @@ const CARD_ID_BYTES: usize = 36;
 
 const MINE_SQL: &str = "\
 SELECT giftcards.switched_on(), \
-       (SELECT COALESCE(json_agg(giftcards.card_shown(c) ORDER BY c.owned_since DESC, c.number)::text, '[]') \
+       (SELECT COALESCE(json_agg(giftcards.card_with_holds(c) ORDER BY c.owned_since DESC, c.number)::text, '[]') \
           FROM giftcards.cards c WHERE c.user_id = $1)";
 
 /// The movements of a card of the person before one of them, the newest first.
@@ -70,7 +70,7 @@ pub(crate) async fn card_history(
 }
 
 /// Whether `id` can be the id of a card at all; those are uuids.
-fn can_be_a_card(id: &str) -> bool {
+pub(crate) fn can_be_a_card(id: &str) -> bool {
     id.len() == CARD_ID_BYTES && id.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit())
 }
 
