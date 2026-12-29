@@ -11,6 +11,10 @@ const PRODUCT: &str = "opaque uuids, at most storeapi::MAX_CART_LINES per call: 
 
 const METHOD: &str = "store::quote runs store::delivery::check_key (1..=MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens) on a named method before any statement. The \"store quote cart delivery method\" CapCase drives Service::quote_cart ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
+const EXTRA: &str = "a fixed shape, not free text: store::quote binds a key only when store::delivery::check_key admits it (1..=MAX_DELIVERY_KEY_BYTES lowercase letters, digits and hyphens), and then only as a lookup parameter (= ANY); at most storeapi::MAX_LINE_EXTRAS per line, a longer list is Invalid before any statement. A key that matched no offer goes back only to the caller that sent it";
+
+const EXTRA_TEXT: &str = "never bound, stored, logged or echoed: store::extra_offers::extras_for only judges it against the offer's length and characters, and the answer of a wrong one is a fixed word";
+
 fn key(field: &str) -> InputKey {
     InputKey {
         wire_method: "store.quoteCart".to_owned(),
@@ -24,6 +28,8 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     vec![
         (key("code"), InputPolicy::Opaque { rationale: CODE }),
         (key("delivery_method"), InputPolicy::Validated { cap, basis: METHOD }),
+        (key("lines.extras.key"), InputPolicy::Opaque { rationale: EXTRA }),
+        (key("lines.extras.text"), InputPolicy::Opaque { rationale: EXTRA_TEXT }),
         (key("lines.product_id"), InputPolicy::Opaque { rationale: PRODUCT }),
     ]
 }

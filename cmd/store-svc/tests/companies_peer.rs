@@ -190,6 +190,7 @@ async fn store_svc_judges_the_limit_its_companies_peer_answers() {
         let line = CartLine {
             product_id: product_id.clone(),
             quantity: 1,
+            extras: Vec::new(),
         };
         let (who, company) = (Identity::user(user), COMPANY.into());
         store.ask_company_approval(who, company, vec![line], "k".into(), None, shown_total, None, None)
@@ -198,6 +199,7 @@ async fn store_svc_judges_the_limit_its_companies_peer_answers() {
         let line = CartLine {
             product_id: product_id.clone(),
             quantity: 1,
+            extras: Vec::new(),
         };
         store.quote_company_cart(Identity::user(user), COMPANY.into(), vec![line], None, None, None)
     };

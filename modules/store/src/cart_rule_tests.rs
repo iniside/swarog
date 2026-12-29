@@ -30,7 +30,7 @@ fn cart<'a>(lines: &'a [ListLine<'a>], sets: &'a [ProductSet]) -> Cart<'a> {
     Cart {
         lines,
         sets,
-        delivery: Some(0),
+        beside: Some(0),
         smallest_payable: 200,
         most_lines: MAX_CART_LINES,
     }
@@ -318,9 +318,9 @@ fn a_code_has_one_line_in_reserve_only_where_it_lowers_one_piece() {
 fn the_smallest_payable_amount_is_judged_first_for_the_sets_then_for_the_code() {
     let sets = [set("s", 10, &[&["a"], &["b"]])];
     let lines = [line("a", 1, 100), line("b", 1, 100)];
-    let ask = |with_code, percent, delivery, smallest_payable| {
+    let ask = |with_code, percent, beside, smallest_payable| {
         let cart = Cart {
-            delivery,
+            beside,
             smallest_payable,
             ..cart(&lines, &sets)
         };

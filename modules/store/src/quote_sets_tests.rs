@@ -36,6 +36,8 @@ fn quoted(product: &str, unit_price: i64, pieces: Vec<QuotedPieces>) -> QuoteLin
         list_total: pieces[0].list_price * quantity,
         total: pieces.iter().map(|p| p.unit_price * p.quantity).sum(),
         pieces,
+        extras: Vec::new(),
+        refused_extras: Vec::new(),
     }
 }
 
@@ -76,6 +78,7 @@ async fn a_line_partly_in_a_set_tells_its_pieces_and_each_setting_its_code() {
         list_total: 130_000,
         taken_off: 0,
         products_total: 125_000,
+        extras_total: 0,
         delivery: Some(0),
         total: 125_000,
         code: None,

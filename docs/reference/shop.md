@@ -710,7 +710,7 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
 
 An extra is something done to a piece of a product for a price, such as an engraving or a gift wrap. It belongs to a line of the cart and is no
 product. An operator keeps the extras on Shop → Extras (role operator or admin; `modules/store/src/admin_extras.rs`), in the table
-`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): quotes, orders, refunds, mails, the
+`store.extra_offers` (`modules/store/src/extra_offers.rs`). **No extra can be switched on yet** (`SWITCH_IS_OPEN`): orders, refunds, mails, the
 ERP order and the shop page do not count extras. The page says so.
 
 | Setting | Rule |
@@ -724,8 +724,12 @@ ERP order and the shop page do not count extras. The page says so.
 | Takes away the right to return | the piece then comes back only when it is damaged, wrong or not as described |
 | Applies to | every product, 1 to 50 categories (`store.extra_offer_categories`; a product that joins one later is covered) or 1 to 500 products (`store.extra_offer_products`) |
 
-- `Service::extras_for` (`modules/store/src/extras_for.rs`) answers the extras that are on for given products. The rule of what an extra applies
-  to is `extra_applies!` there. An extra saved without an ERP product is not for a product of the source `erp`.
+- `GET /store/families/{id}` answers in `extras` those that are on, each once with the `product_ids` of the variants it is for, by price and
+  key. The rule of what an extra applies to is `extra_applies!` in `modules/store/src/extras_for.rs`. An extra saved without an ERP product is
+  not for a product of the source `erp`.
+- A cart line asks for up to 10 in its optional `extras` (`key`, `text`). Only `POST /store/cart/quote` takes them, the checkout,
+  `POST /store/company/quote` and a request for approval answer any of them with a 400 and `extras_not_taken`.
+- A save that makes an ERP product on sale that of an extra or a delivery method names in its message the product it hides.
 - The save names the revision its form was opened at, so the second of two operators is refused. An extra is switched off, never deleted, and
   the store holds at most 50.
 
@@ -752,6 +756,17 @@ ERP order and the shop page do not count extras. The page says so.
     | `one_of_them` | The sets alone or the code alone, whichever makes the products cheaper; the sets when equal. |
     | `dearest_piece` | The code lowers one covered piece, that of the highest list price, from its list price; the other pieces keep their price. |
     | `cheapest_piece` | The same for the covered piece of the lowest list price. |
+  - The extras of a line are in its `extras` (`key`, `names`, `price` of a piece, `total`, `no_return`) and their sum in `extras_total`, all absent
+    without them. No other price of the line or the products counts them, nor do sets, codes and the free delivery; `total`, `vat` (each at its
+    own rate) and the smallest payable total do. One that cannot be had is in the line's `refused_extras` with a `reason` and is not counted:
+
+    | `reason` | Meaning |
+    |---|---|
+    | `extra_not_offered` | There is none with this key, or it is off. |
+    | `extra_not_for_product` | It does not apply to the product. |
+    | `extra_other_currency` | It is in another currency than the product. |
+    | `extra_twice` | The line names it already; the first one counts. |
+    | `extra_text_wrong` | The text is too long, has a character that is no letter, digit, space or simple punctuation, or the extra takes none. A missing text is not refused. |
   - A line that is not on sale is not counted; `left_out` has its position. No line on sale, or two currencies, is a 400.
   - `delivery` is measured on the sum at list prices, before the discount. It is absent while a method is still to be chosen. A method
     that is unknown, off or in another currency is a 409.

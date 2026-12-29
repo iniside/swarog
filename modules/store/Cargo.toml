@@ -54,6 +54,8 @@ returnorigins = { workspace = true }
 ring = { workspace = true }
 # The words of a listing's query and of the texts it is matched with, without their accents.
 unicode-normalization = { workspace = true }
+# The characters a customer's text must not hide.
+invisiblechars = { workspace = true }
 # The fake provider's webhook secret is stored sealed under STORE_SECRETS_KEK.
 sealing = { workspace = true }
 # An uploaded media file arrives as standard base64.

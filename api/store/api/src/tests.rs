@@ -104,6 +104,7 @@ fn a_quote_on_the_wire_leaves_out_what_was_not_asked() {
         list_total: 500,
         taken_off: 0,
         products_total: 500,
+        extras_total: 0,
         delivery: None,
         total: 500,
         code: None,
@@ -444,6 +445,7 @@ fn wire_types_round_trip() {
     round_trip(&CartLine {
         product_id: "p1".into(),
         quantity: 2,
+        extras: Vec::new(),
     });
     round_trip(&Order {
         id: "o1".into(),

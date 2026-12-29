@@ -49,6 +49,8 @@ const STATE_FILTER: &str = "a closed vocabulary, not free text: storeapi::Approv
 
 const COMMENT: &str = "store::company_approvals::written trims the comment and refuses one over MAX_APPROVAL_TEXT_BYTES or with a control character other than newline and tab before the company is asked for. The \"store decide company approval comment\" CapCase drives Service::decide_company_approval ITSELF without a `companies`, so at the cap it answers Unavailable and over it Invalid";
 
+const NO_EXTRAS: &str = "never read: store::orders::check_lines refuses a line with any extra as Invalid with one word, before any call and any statement, and neither the key nor the text is stored, logged or echoed";
+
 const PRICES_CALL: &str = "store.companyPrices";
 const CODES_CALL: &str = "store.productsByCode";
 const QUOTE_CALL: &str = "store.quoteCompanyCart";
@@ -92,6 +94,8 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
                 key(call, "idempotency_key"),
                 validated(storeapi::MAX_IDEMPOTENCY_KEY_BYTES, ASK_KEY),
             ),
+            (key(call, "lines.extras.key"), opaque(NO_EXTRAS)),
+            (key(call, "lines.extras.text"), opaque(NO_EXTRAS)),
             (key(call, "lines.product_id"), opaque(ASK_LINES)),
             (
                 key(call, "note"),
@@ -135,7 +139,11 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key(QUOTE_CALL, "code"), opaque(CODE)),
         (key(QUOTE_CALL, "company_id"), opaque(COMPANY)),
         (key(QUOTE_CALL, "delivery_method"), method),
+        (key(QUOTE_CALL, "lines.extras.key"), opaque(NO_EXTRAS)),
+        (key(QUOTE_CALL, "lines.extras.text"), opaque(NO_EXTRAS)),
         (key(QUOTE_CALL, "lines.product_id"), opaque(LINES)),
+        (key(CHECKOUT_CALL, "lines.extras.key"), opaque(NO_EXTRAS)),
+        (key(CHECKOUT_CALL, "lines.extras.text"), opaque(NO_EXTRAS)),
     ];
     rows.extend([ASK_CALL, REVISE_CALL].into_iter().flat_map(contents));
     rows

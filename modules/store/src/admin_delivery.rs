@@ -363,12 +363,13 @@ impl StoreAdmin {
                 return Ok(InvokeOutcome::FieldErrors(errors));
             }
         };
+        let hides = self.hides_goods(settings.erp_ref.as_deref()).await?;
         match self
             .svc
             .add_delivery_method(key, kind, &settings, &req.operator)
             .await?
         {
-            MethodSaved::Saved => Ok(done(saved_message(key, &settings))),
+            MethodSaved::Saved => Ok(done(saved_message(key, &settings) + &hides)),
             _ => Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
                 FIELD_KEY.to_string(),
                 "a delivery method with this key exists".to_string(),
@@ -385,13 +386,14 @@ impl StoreAdmin {
             Ok(settings) => settings,
             Err(errors) => return Ok(InvokeOutcome::FieldErrors(errors)),
         };
+        let hides = self.hides_goods(settings.erp_ref.as_deref()).await?;
         let saved = self
             .svc
             .save_delivery_method(key, Some(expected), &settings, &req.operator)
             .await?;
         match saved {
             MethodSaved::Stale(current_revision) => Ok(InvokeOutcome::Conflict { current_revision }),
-            _ => Ok(done(saved_message(key, &settings))),
+            _ => Ok(done(saved_message(key, &settings) + &hides)),
         }
     }
 }

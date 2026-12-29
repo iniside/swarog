@@ -312,15 +312,8 @@ impl Service {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "no caller outside the tests until a quote and a product answer extras"
-    )
-)]
 #[path = "extras_for.rs"]
-mod extras_for;
+pub(crate) mod extras_for;
 
 #[cfg(test)]
 #[path = "extra_offers_tests.rs"]

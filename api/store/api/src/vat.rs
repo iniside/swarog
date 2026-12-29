@@ -14,7 +14,7 @@ pub struct VatOfRate {
 
 /// The net amount and the VAT of a whole document, in minor units of its currency. `rates` has each rate
 /// once, the highest first; `net`, `vat` and `gross` are their sums, and `gross` is the total of the
-/// document. A delivery that costs nothing is in no rate.
+/// document. A delivery or an extra that costs nothing is in no rate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VatBreakdown {
     pub net: i64,

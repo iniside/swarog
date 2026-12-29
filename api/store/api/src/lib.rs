@@ -17,6 +17,7 @@ mod company;
 mod company_approvals;
 mod company_orders;
 mod delivery;
+mod extras;
 mod families;
 mod listing;
 mod media;
@@ -36,6 +37,7 @@ pub use company::*;
 pub use company_approvals::*;
 pub use company_orders::*;
 pub use delivery::*;
+pub use extras::*;
 pub use families::*;
 pub use listing::*;
 pub use media::*;
@@ -48,13 +50,6 @@ pub use product::*;
 pub use quote::*;
 pub use recurring::*;
 pub use vat::*;
-
-/// One requested cart line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CartLine {
-    pub product_id: String,
-    pub quantity: i64,
-}
 
 /// A provider's hosted checkout for one order: the customer is sent to `redirect_url`, which
 /// stops working at `expires_at` (RFC 3339). `method` is the one payment method the session takes; absent
@@ -231,7 +226,10 @@ pub trait Storefront: Send + Sync {
     /// choose again. Without one the smallest payable total is not judged, unless the store delivers by no
     /// method in the currency.
     ///
-    /// The limits are those of a cart: 1 to `MAX_CART_LINES` lines of 1 to `MAX_LINE_QUANTITY` pieces.
+    /// The extras of a line count beside its goods and need no text. Of one that cannot be had the line says why.
+    ///
+    /// The limits are those of a cart: 1 to `MAX_CART_LINES` lines of 1 to `MAX_LINE_QUANTITY` pieces, each with at
+    /// most `MAX_LINE_EXTRAS` extras.
     /// Outside them, when no line is on sale, and when those on sale have two currencies it is
     /// `Status::Invalid`. It is never `Status::NotFound`: that is a process that does not know the call yet.
     #[http(verb = "POST", path = "/store/cart/quote", auth = "none", success = 200)]

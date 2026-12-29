@@ -2,6 +2,19 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::LineExtra;
+
+/// One requested cart line. Only `Storefront::quote_cart` takes `extras`; every other call with cart lines answers any
+/// of them with `Status::Invalid` and `EXTRAS_NOT_TAKEN`. An older store does not see them, so its quote has neither
+/// `QuoteLine::extras` nor `QuoteLine::refused_extras` for a line that asked for some.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CartLine {
+    pub product_id: String,
+    pub quantity: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<LineExtra>,
+}
+
 /// The fixed words that start the message of a checkout refused for a reason a page must tell apart, as
 /// the `CODE_*` words do for a promo code that does not apply: the word, a colon and a text for people.
 /// A page reads the word only. Any other refusal has a message without a word.

@@ -52,7 +52,7 @@ fn price<'a>(
     let priced = price_in_sets(&Cart {
         lines,
         sets,
-        delivery,
+        beside: delivery,
         smallest_payable,
         most_lines: MAX_CART_LINES,
     });

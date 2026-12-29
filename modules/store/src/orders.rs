@@ -6,8 +6,8 @@ use opsapi::{Error, Identity};
 use sqlx::types::Json;
 use sqlx::PgConnection;
 use storeapi::{
-    AttentionReason, CartLine, Order, StockLevel, CHECKOUT_KEY_USED, CHECKOUT_SHOWN_TOTAL_MISSING, MAX_CART_LINES,
-    MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_QUANTITY, SOURCE_OWN,
+    AttentionReason, CartLine, Order, StockLevel, CHECKOUT_KEY_USED, CHECKOUT_SHOWN_TOTAL_MISSING, EXTRAS_NOT_TAKEN,
+    MAX_CART_LINES, MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_EXTRAS, MAX_LINE_QUANTITY, SOURCE_OWN,
 };
 use storeevents::RefundReason;
 
@@ -310,7 +310,19 @@ fn answers(order: &Order, request: &CheckoutRequest) -> bool {
         && folded(made) == folded(asked)
 }
 
+/// What a call with cart lines refuses that takes no extras.
 pub(crate) fn check_lines(lines: &[CartLine]) -> Result<(), Error> {
+    check_lines_with_extras(lines)?;
+    if lines.iter().any(|l| !l.extras.is_empty()) {
+        return Err(Error::invalid(format!(
+            "{EXTRAS_NOT_TAKEN}: no line can have an extra here"
+        )));
+    }
+    Ok(())
+}
+
+/// The limits of a cart whose extras the caller judges.
+pub(crate) fn check_lines_with_extras(lines: &[CartLine]) -> Result<(), Error> {
     if lines.is_empty() || lines.len() > MAX_CART_LINES {
         return Err(Error::invalid(format!("a cart holds 1..={MAX_CART_LINES} lines")));
     }
@@ -319,6 +331,9 @@ pub(crate) fn check_lines(lines: &[CartLine]) -> Result<(), Error> {
             "quantity {} is outside 1..={MAX_LINE_QUANTITY}",
             l.quantity
         )));
+    }
+    if lines.iter().any(|l| l.extras.len() > MAX_LINE_EXTRAS) {
+        return Err(Error::invalid(format!("a line has at most {MAX_LINE_EXTRAS} extras")));
     }
     Ok(())
 }

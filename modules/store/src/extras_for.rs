@@ -1,9 +1,11 @@
-//! Which extras a customer can add to a product.
+//! Which extras a customer can add to a product, and why one asked for with a cart line cannot be had.
 
-use opsapi::Error;
-use storeapi::LocalText;
-
-use crate::service::{internal, Service};
+use serde::Deserialize;
+use storeapi::{
+    ExtraRefusal, LineExtra, LocalText, EXTRA_NOT_FOR_PRODUCT, EXTRA_NOT_OFFERED, EXTRA_OTHER_CURRENCY,
+    EXTRA_TEXT_WRONG, EXTRA_TWICE,
+};
+use unicode_normalization::UnicodeNormalization;
 
 /// Whether `store.extra_offers e` is for `store.products p` with `store.product_details d`, on or off and in any
 /// currency. An offer without an ERP product is not for goods of the ERP: its order could not name the extra.
@@ -19,74 +21,93 @@ macro_rules! extra_applies {
     };
 }
 
-const FOR_PRODUCTS_SQL: &str = concat!(
-    "SELECT p.id AS product_id, e.key, e.name_pl, e.name_en, e.text_pl, e.text_en, e.price, e.currency, \
-            e.vat_rate_bp, e.text_max, e.no_return \
-       FROM store.products p JOIN store.offers o ON o.product_id = p.id \
-       LEFT JOIN store.product_details d ON d.product_id = p.id \
-       JOIN store.extra_offers e ON e.active AND e.currency = o.currency \
-      WHERE p.id = ANY ($1) AND ",
-    extra_applies!(),
-    " ORDER BY p.id, e.price, e.key"
-);
+/// The offers `e` that `$which` picks, as [`ExtraOffer`]s by price and key, for `store.products p` with
+/// `store.product_details d`.
+macro_rules! extra_offers_json {
+    ($($which:expr),+) => {
+        concat!(
+            "(SELECT COALESCE(json_agg(json_build_object( \
+                'key', e.key, 'names', json_build_object('pl', e.name_pl, 'en', e.name_en), \
+                'description', json_build_object('pl', e.text_pl, 'en', e.text_en), 'price', e.price, \
+                'currency', e.currency, 'vat_rate_bp', e.vat_rate_bp, 'text_max', e.text_max, \
+                'no_return', e.no_return, 'active', e.active, 'applies', ",
+            $crate::extra_offers::extras_for::extra_applies!(),
+            ") ORDER BY e.price, e.key), '[]') FROM store.extra_offers e WHERE ",
+            $($which),+,
+            ")"
+        )
+    };
+}
 
-/// An extra that is on, for one product it can be added to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ExtraFor {
-    pub(crate) product_id: String,
+pub(crate) use {extra_applies, extra_offers_json};
+
+/// An offer beside one product.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct ExtraOffer {
     pub(crate) key: String,
     pub(crate) names: LocalText,
-    pub(crate) texts: LocalText,
+    pub(crate) description: LocalText,
     /// For one piece, in `currency`.
     pub(crate) price: i64,
     pub(crate) currency: String,
     pub(crate) vat_rate_bp: i32,
     /// The most characters of the customer's text; `None` takes no text.
-    pub(crate) text_max: Option<i32>,
+    pub(crate) text_max: Option<u32>,
     pub(crate) no_return: bool,
+    active: bool,
+    /// Whether it is for the product.
+    applies: bool,
 }
 
-#[derive(sqlx::FromRow)]
-struct ExtraRow {
-    product_id: String,
-    key: String,
-    name_pl: String,
-    name_en: String,
-    text_pl: String,
-    text_en: String,
-    price: i64,
-    currency: String,
-    vat_rate_bp: i32,
-    text_max: Option<i32>,
-    no_return: bool,
+/// The extras asked for with one line: those it can have and those it cannot, each in the order asked.
+#[derive(Debug, Default)]
+pub(crate) struct JudgedExtras<'a> {
+    pub(crate) had: Vec<&'a ExtraOffer>,
+    pub(crate) refused: Vec<ExtraRefusal>,
 }
 
-fn both(pl: String, en: String) -> LocalText {
-    LocalText {
-        pl: Some(pl),
-        en: Some(en),
-    }
-}
-
-impl Service {
-    /// The extras that are on, apply to one of the products and are in its currency: by product, price and key.
-    pub(crate) async fn extras_for(&self, product_ids: &[String]) -> Result<Vec<ExtraFor>, Error> {
-        let rows: Vec<ExtraRow> = sqlx::query_as(FOR_PRODUCTS_SQL)
-            .bind(product_ids)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(internal)?;
-        let extra = |r: ExtraRow| ExtraFor {
-            product_id: r.product_id,
-            key: r.key,
-            names: both(r.name_pl, r.name_en),
-            texts: both(r.text_pl, r.text_en),
-            price: r.price,
-            currency: r.currency,
-            vat_rate_bp: r.vat_rate_bp,
-            text_max: r.text_max,
-            no_return: r.no_return,
+/// Judges the `asked` extras of a line. `offers` has every offer they name, and `currency` is that of the product. A
+/// missing text is not judged.
+pub(crate) fn judge<'a>(asked: &[LineExtra], offers: &'a [ExtraOffer], currency: &str) -> JudgedExtras<'a> {
+    let mut judged = JudgedExtras::default();
+    for (at, extra) in asked.iter().enumerate() {
+        let offer = offers.iter().find(|o| o.active && o.key == extra.key);
+        let reason = match offer {
+            _ if asked[..at].iter().any(|before| before.key == extra.key) => EXTRA_TWICE,
+            None => EXTRA_NOT_OFFERED,
+            Some(o) if !o.applies => EXTRA_NOT_FOR_PRODUCT,
+            Some(o) if o.currency != currency => EXTRA_OTHER_CURRENCY,
+            Some(o) if !text_fits(extra.text.as_deref(), o.text_max) => EXTRA_TEXT_WRONG,
+            Some(o) => {
+                judged.had.push(o);
+                continue;
+            }
         };
-        Ok(rows.into_iter().map(extra).collect())
+        judged.refused.push(ExtraRefusal {
+            key: extra.key.clone(),
+            reason: reason.into(),
+        });
     }
+    judged
 }
+
+/// Whether an extra that takes `text_max` characters takes the text. A blank one is no text. An accent typed as a
+/// character of its own counts with its letter.
+fn text_fits(text: Option<&str>, text_max: Option<u32>) -> bool {
+    let text: String = text.unwrap_or_default().trim().nfc().collect();
+    let within = |most: u32| text.chars().count() <= most as usize && text.chars().all(is_simple);
+    text.is_empty() || text_max.is_some_and(within)
+}
+
+fn is_simple(c: char) -> bool {
+    // Unicode also calls letters some fillers that show nothing and some symbols drawn as emoji or in circles.
+    let no_letter = matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
+        | '\u{2100}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}');
+    (c.is_alphabetic() && !no_letter && !invisiblechars::is_invisible(c))
+        || c.is_ascii_digit()
+        || " .,:;!?'\"()-/&+–—’‘”“„…".contains(c)
+}
+
+#[cfg(test)]
+#[path = "extras_for_tests.rs"]
+mod tests;

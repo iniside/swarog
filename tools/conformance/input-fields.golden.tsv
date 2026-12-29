@@ -652,6 +652,8 @@ store.askCompanyApproval	code	external
 store.askCompanyApproval	company_id	external
 store.askCompanyApproval	delivery_method	external
 store.askCompanyApproval	idempotency_key	external
+store.askCompanyApproval	lines.extras.key	external
+store.askCompanyApproval	lines.extras.text	external
 store.askCompanyApproval	lines.product_id	external
 store.askCompanyApproval	note	external
 store.askPartialRefund	key	wire
@@ -722,11 +724,15 @@ store.putPriceLists	lists.rows.external_ref	wire
 store.putPriceLists	source	wire
 store.quoteCart	code	external
 store.quoteCart	delivery_method	external
+store.quoteCart	lines.extras.key	external
+store.quoteCart	lines.extras.text	external
 store.quoteCart	lines.product_id	external
 store.quoteCompanyCart	approval_id	external
 store.quoteCompanyCart	code	external
 store.quoteCompanyCart	company_id	external
 store.quoteCompanyCart	delivery_method	external
+store.quoteCompanyCart	lines.extras.key	external
+store.quoteCompanyCart	lines.extras.text	external
 store.quoteCompanyCart	lines.product_id	external
 store.receivedProducts	product_ids	wire
 store.receivedProducts	user_id	wire
@@ -747,6 +753,8 @@ store.reviseCompanyApproval	code	external
 store.reviseCompanyApproval	company_id	external
 store.reviseCompanyApproval	delivery_method	external
 store.reviseCompanyApproval	idempotency_key	external
+store.reviseCompanyApproval	lines.extras.key	external
+store.reviseCompanyApproval	lines.extras.text	external
 store.reviseCompanyApproval	lines.product_id	external
 store.reviseCompanyApproval	note	external
 store.reviseCompanyApproval	seen_state	external
@@ -758,6 +766,8 @@ store.startCheckout	code	external
 store.startCheckout	company_id	external
 store.startCheckout	delivery_method	external
 store.startCheckout	idempotency_key	external
+store.startCheckout	lines.extras.key	external
+store.startCheckout	lines.extras.text	external
 store.startCheckout	lines.product_id	external
 store.takeCardOffOrder	order_id	external
 store.uploadMedia	data	wire

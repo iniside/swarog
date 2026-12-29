@@ -33,7 +33,7 @@ fn price(
     let cart = Cart {
         lines,
         sets: &[],
-        delivery,
+        beside: delivery,
         smallest_payable,
         most_lines: MAX_CART_LINES,
     };

@@ -1,9 +1,9 @@
 use opsapi::Status;
-use storeapi::{Category, LocalText, ProductDecl, SOURCE_OWN};
+use storeapi::{Category, FamilyExtra, LocalText, ProductDecl, SOURCE_OWN};
 use testdb::test_pool;
 
-use super::extras_for::ExtraFor;
 use super::*;
+use crate::families_tests::in_group;
 use crate::listing_tests::{in_category, in_euro};
 use crate::tests::{decl, drop_database, id_of, own_database, service};
 
@@ -42,9 +42,13 @@ pub(crate) async fn put(svc: &Service, key: &str, expected: Option<u64>, setting
     assert_eq!(saved, ExtraSaved::Saved);
 }
 
+/// What the page of the product offers.
+pub(crate) async fn offered(svc: &Service, product: &str) -> Vec<FamilyExtra> {
+    svc.get_family(product.to_string()).await.unwrap().extras
+}
+
 async fn keys_for(svc: &Service, product: &str) -> Vec<String> {
-    let found = svc.extras_for(&[product.to_string()]).await.unwrap();
-    found.into_iter().map(|e| e.key).collect()
+    offered(svc, product).await.into_iter().map(|e| e.key).collect()
 }
 
 async fn fed(svc: &Service, source: &str, product: ProductDecl) -> String {
@@ -113,7 +117,6 @@ async fn an_offer_is_for_its_category_or_its_products_in_its_currency_while_it_i
     let pan = fed(&svc, ERP, in_category(decl("pan", 100), "pans")).await;
     let loose = fed(&svc, ERP, decl("loose", 100)).await;
     let euro = fed(&svc, ERP, in_category(in_euro(decl("euro", 100)), "knives")).await;
-    let all = [&knife, &pan, &loose, &euro].map(Clone::clone);
     let knives = category_id(&svc, "knives").await;
 
     put(
@@ -123,15 +126,13 @@ async fn an_offer_is_for_its_category_or_its_products_in_its_currency_while_it_i
         &on(AppliesTo::Categories(vec![knives.clone()])),
     )
     .await;
-    let found = svc.extras_for(&all).await.unwrap();
-    let engraving = ExtraFor {
-        product_id: knife.clone(),
+    let engraving = FamilyExtra {
         key: "engraving".into(),
         names: LocalText {
             pl: Some("Grawer".into()),
             en: Some("Engraving".into()),
         },
-        texts: LocalText {
+        description: LocalText {
             pl: Some("Do 40 znaków na ostrzu".into()),
             en: Some("Up to 40 characters on the blade".into()),
         },
@@ -140,8 +141,12 @@ async fn an_offer_is_for_its_category_or_its_products_in_its_currency_while_it_i
         vat_rate_bp: 2_300,
         text_max: Some(40),
         no_return: true,
+        product_ids: vec![knife.clone()],
     };
-    assert_eq!(found, [engraving]);
+    assert_eq!(offered(&svc, &knife).await, [engraving]);
+    for other in [&pan, &loose, &euro] {
+        assert_eq!(offered(&svc, other).await, []);
+    }
     let later = fed(&svc, ERP, in_category(decl("later", 100), "knives")).await;
     assert_eq!(
         keys_for(&svc, &later).await,
@@ -203,6 +208,40 @@ async fn an_offer_is_for_its_category_or_its_products_in_its_currency_while_it_i
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_family_tells_each_extra_once_with_the_variants_on_sale_it_is_for() {
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
+    let svc = service(&pool).await;
+    let mut off_sale = in_group("large", "g", "l");
+    off_sale.offer.active = false;
+    let family = vec![in_group("small", "g", "s"), in_group("medium", "g", "m"), off_sale];
+    let currency = family[0].offer.currency.clone();
+    svc.upsert_products(ERP.into(), family).await.unwrap();
+    let small = id_of(&pool, ERP, "small").await;
+    let mut both = vec![small.clone(), id_of(&pool, ERP, "medium").await];
+    both.sort();
+    let in_currency = |e: ExtraSettings| ExtraSettings {
+        currency: currency.clone(),
+        ..e
+    };
+    let named = on(AppliesTo::Products(vec![small.clone()]));
+    put(&svc, "engraving", None, &in_currency(named)).await;
+    let wrap = ExtraSettings {
+        price: 0,
+        text_max: None,
+        ..on(AppliesTo::All)
+    };
+    put(&svc, "wrap", None, &in_currency(wrap)).await;
+    let found = offered(&svc, &small).await;
+    let told: Vec<_> = found
+        .iter()
+        .map(|e| (e.key.as_str(), e.text_max, &e.product_ids))
+        .collect();
+    assert_eq!(told, [("wrap", None, &both), ("engraving", Some(40), &vec![small])]);
+    drop_database(&shared, &database, pool).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_offer_is_added_once_and_of_two_edits_of_one_state_the_second_is_refused() {
     let Some(shared) = test_pool().await else { return };
     let (database, pool) = own_database(&shared).await;
@@ -225,9 +264,13 @@ async fn an_offer_is_added_once_and_of_two_edits_of_one_state_the_second_is_refu
         };
         let want = expected.map_or(ExtraSaved::Taken, |at| ExtraSaved::Stale(at + 1));
         assert_eq!(refused, want);
-        let found = svc.extras_for(&[one.clone(), two.clone()]).await.unwrap();
-        let products: Vec<&String> = found.iter().map(|e| &e.product_id).collect();
-        assert_eq!(products, [kept], "the products are those of the save that won");
+        let other = if kept == &one { &two } else { &one };
+        assert_eq!(keys_for(&svc, kept).await, ["engraving"]);
+        assert_eq!(
+            keys_for(&svc, other).await.len(),
+            0,
+            "the products are those of the save that won"
+        );
     }
     let e = svc.write_extra_offer("nobody", Some(1), &first, BY).await.unwrap_err();
     assert_eq!(e.status, Status::NotFound);

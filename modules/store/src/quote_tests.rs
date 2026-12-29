@@ -142,6 +142,8 @@ async fn a_quote_prices_the_lines_on_sale_and_tells_which_it_left_out() {
         list_total: quantity * list_price,
         total: quantity * unit_price,
         pieces: Vec::new(),
+        extras: Vec::new(),
+        refused_extras: Vec::new(),
     };
     let plain = CartQuote {
         currency: "PLN".into(),
@@ -154,6 +156,7 @@ async fn a_quote_prices_the_lines_on_sale_and_tells_which_it_left_out() {
         list_total: 5_997,
         taken_off: 0,
         products_total: 5_997,
+        extras_total: 0,
         delivery: Some(1_900),
         total: 7_897,
         code: None,

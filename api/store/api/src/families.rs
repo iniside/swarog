@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CardImage, FamilyFacets, PriceReduction, ProductMedia, ProductView};
+use crate::{CardImage, FamilyExtra, FamilyFacets, PriceReduction, ProductMedia, ProductView};
 
 /// Byte cap on a group reference.
 pub const MAX_GROUP_REF_BYTES: usize = 128;
@@ -156,6 +156,10 @@ pub struct FamilyView {
     /// when there is none, as from an older store.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<FamilySet>,
+    /// The extras a customer can add to a variant, by price and then by key. Absent when there is none, as from an older
+    /// store.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<FamilyExtra>,
 }
 
 /// Products that cost `percent` less bought together, one piece of each of `parts`. One order can hold any

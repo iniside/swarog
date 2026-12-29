@@ -326,6 +326,7 @@ fn checkout_rejected(key: String, delivery_method: Option<String>) -> bool {
         lines: vec![CartLine {
             product_id: PROBE_ID.into(),
             quantity: 1,
+            extras: Vec::new(),
         }],
         key,
         delivery_method,
@@ -342,6 +343,7 @@ pub fn conformance_quote_delivery_method_rejected(len: usize) -> bool {
     let line = CartLine {
         product_id: PROBE_ID.into(),
         quantity: 1,
+        extras: Vec::new(),
     };
     rejected(|svc| async move { svc.quote_cart(vec![line], None, Some(text(len))).await })
 }
@@ -351,6 +353,7 @@ pub fn conformance_company_quote_delivery_method_rejected(len: usize) -> bool {
     let line = CartLine {
         product_id: PROBE_ID.into(),
         quantity: 1,
+        extras: Vec::new(),
     };
     rejected(|svc| async move {
         let who = Identity::user(PROBE_USER);
@@ -387,6 +390,7 @@ fn approval_request() -> ApprovalRequest {
         lines: vec![CartLine {
             product_id: PROBE_ID.into(),
             quantity: 1,
+            extras: Vec::new(),
         }],
         key: "k".into(),
         delivery_method: None,

@@ -3,11 +3,12 @@
 use std::collections::BTreeSet;
 
 use controlplane::{encode_field, FieldValue};
-use storeapi::{MAX_DELIVERY_KEY_BYTES, MAX_VAT_RATE_BP};
+use storeapi::{MAX_CATEGORY_REF_BYTES, MAX_DELIVERY_KEY_BYTES, MAX_VAT_RATE_BP};
 
 use super::delivery::vat_label;
 use super::promo::{each_names_one, list_limit, named_list, words, ProductLists};
 use super::*;
+use crate::catalog::on_sale;
 use crate::delivery::check_key;
 use crate::extra_offers::{
     AppliesTo, ExtraSaved, ExtraSettings, MAX_ENGRAVED_CHARS, MAX_EXTRA_CATEGORIES, MAX_EXTRA_NAME_BYTES,
@@ -35,6 +36,15 @@ const EXTRAS_NOTE: &str = "An extra is something done to a piece of a product fo
                            gift wrap. A customer adds it to the product in the cart.";
 const EDIT_NOTE: &str = "An edit changes no order already made. An extra is never deleted: switch it off.";
 const ERP_NEEDED: &str = "the shop sells products of an ERP, so every extra needs an ERP product, a free one too";
+
+/// The form shows every category by its reference or id, and what it shows can be saved again.
+const _: () = assert!(MAX_EXTRA_CATEGORIES * (MAX_CATEGORY_REF_BYTES + 2) <= controlplane::MAX_INPUT_VALUE_BYTES);
+
+const ON_SALE_SQL: &str = concat!(
+    "SELECT p.title FROM store.products p JOIN store.offers o ON o.product_id = p.id \
+      WHERE p.source = 'erp' AND p.external_ref = $1 AND ",
+    on_sale!()
+);
 
 const OFFERS_SQL: &str = "\
 SELECT e.key, e.name_pl, e.name_en, e.text_pl, e.text_en, e.price, e.currency, e.vat_rate_bp, e.erp_ref, e.text_max, \
@@ -426,6 +436,22 @@ fn field_error(field: &str, problem: &str) -> InvokeOutcome {
 }
 
 impl StoreAdmin {
+    /// What to add to the message of a save that makes `erp_ref` the ERP product of an extra or a delivery method: that
+    /// it hides goods the shop sells until then. It is asked before the save.
+    pub(super) async fn hides_goods(&self, erp_ref: Option<&str>) -> Result<String, Error> {
+        let Some(erp_ref) = erp_ref else {
+            return Ok(String::new());
+        };
+        let title: Option<String> = sqlx::query_scalar(ON_SALE_SQL)
+            .bind(erp_ref)
+            .fetch_optional(&self.svc.pool)
+            .await
+            .map_err(internal)?;
+        Ok(title.map_or_else(String::new, |title| {
+            format!(". The shop sold {title} ({erp_ref}) as goods until now: it is hidden from customers while this names it")
+        }))
+    }
+
     async fn offers(&self, key: Option<&str>) -> Result<Vec<OfferRow>, Error> {
         sqlx::query_as(OFFERS_SQL)
             .bind(key)
@@ -580,12 +606,13 @@ impl StoreAdmin {
         if !errors.is_empty() {
             return Ok(InvokeOutcome::FieldErrors(errors));
         }
+        let hides = self.hides_goods(settings.erp_ref.as_deref()).await?;
         let saved = self
             .svc
             .save_extra_offer(key, expected, &settings, &req.operator)
             .await?;
         Ok(match saved {
-            ExtraSaved::Saved => done(saved_message(key, &settings)),
+            ExtraSaved::Saved => done(saved_message(key, &settings) + &hides),
             ExtraSaved::Stale(current_revision) => InvokeOutcome::Conflict { current_revision },
             ExtraSaved::Taken => field_error(FIELD_KEY, "an extra with this key exists"),
             ExtraSaved::NoErpProduct => field_error(FIELD_ERP, ERP_NEEDED),

@@ -7335,6 +7335,7 @@ dependencies = [
  "edge",
  "futures",
  "giftcardsapi",
+ "invisiblechars",
  "lifecycle",
  "opinionsevents",
  "opsapi",

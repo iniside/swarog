@@ -174,7 +174,7 @@ fn lower_pieces<'a>(
         &before,
         code.percent,
         |at| lowered(at, &before[at]),
-        cart.delivery,
+        cart.beside,
         cart.smallest_payable,
     )?;
     let mut unit_prices = priced.unit_prices.into_iter();
@@ -236,7 +236,7 @@ pub(crate) struct CompanyCart {
 }
 
 /// Prices the cart, given at the public prices, for a company. `listed` has the rows of each product in its price
-/// list, and `delivery` tells what delivery costs for a sum of the products, as [`Cart::delivery`].
+/// list, and `delivery` tells what delivery costs for a sum of the products; no line has extras.
 pub(crate) fn price_company_cart(
     lines: &[ListLine<'_>],
     currency: &str,
@@ -265,7 +265,7 @@ pub(crate) fn price_company_cart(
     let cart = Cart {
         lines: &at_prices,
         sets: &[],
-        delivery,
+        beside: delivery,
         smallest_payable,
         most_lines: MAX_CART_LINES,
     };
@@ -291,19 +291,20 @@ impl Service {
         price_company_cart(lines, currency, listed, delivery, self.smallest_payable, has_code)
     }
 
-    /// [`price_cart`] with the limits of this store and what [`crate::product_sets`] read for the cart.
+    /// [`price_cart`] with the limits of this store and what [`crate::product_sets`] read for the cart. `beside` is
+    /// [`Cart::beside`].
     pub(crate) fn price_cart<'a>(
         &self,
         lines: &'a [ListLine<'a>],
         currency: &str,
         in_force: &'a InForce,
         code: Option<&PromoCode>,
-        delivery: Option<i64>,
+        beside: Option<i64>,
     ) -> PricedCart<'a> {
         let cart = Cart {
             lines,
             sets: &in_force.sets,
-            delivery,
+            beside,
             smallest_payable: self.smallest_payable,
             most_lines: MAX_CART_LINES,
         };

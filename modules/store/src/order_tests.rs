@@ -31,6 +31,7 @@ pub(crate) fn line(product_id: &str, quantity: i64) -> CartLine {
     CartLine {
         product_id: product_id.into(),
         quantity,
+        extras: Vec::new(),
     }
 }
 

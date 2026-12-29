@@ -81,6 +81,7 @@ fn family(id: &str, names: LocalText, axes: &[(&str, LocalText)]) -> FamilyView 
         category: None,
         variants: vec![variant],
         sets: Vec::new(),
+        extras: Vec::new(),
     }
 }
 

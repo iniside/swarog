@@ -2,7 +2,7 @@ use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::*;
-use crate::extra_offers::tests::{category_id, in_named_category, put, settings};
+use crate::extra_offers::tests::{category_id, in_named_category, offered, put, settings};
 use crate::tests::{decl, drop_database, id_of, own_database, service};
 
 fn admin(svc: &Arc<Service>, pool: &PgPool) -> StoreAdmin {
@@ -156,6 +156,60 @@ async fn the_page_shows_the_closed_switch_and_why_and_no_form_opens_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_save_says_which_product_on_sale_it_hides() {
+    let Some(shared) = test_pool().await else { return };
+    let (database, pool) = own_database(&shared).await;
+    let svc = service(&pool).await;
+    let a = admin(&svc, &pool);
+    let mut sold = vec![decl("WRAP", 100), decl("COURIER", 100), decl("OLD", 100)];
+    sold[2].offer.active = false;
+    svc.upsert_products("erp".into(), sold).await.unwrap();
+    let said = |outcome| match outcome {
+        InvokeOutcome::Ok { message, .. } => message,
+        other => panic!("expected a save, got {other:?}"),
+    };
+    let first = said(send(&a, None, None, &wrap()).await);
+    assert!(first.contains("(WRAP) as goods until now"), "{first}");
+    let again = said(send(&a, Some("wrap"), Some(1), &wrap()).await);
+    assert!(!again.contains("goods"), "it was hidden before: {again}");
+    let off_sale = said(send(&a, Some("wrap"), Some(2), &with(&wrap(), &[("erp_ref", "OLD")])).await);
+    assert!(!off_sale.contains("goods"), "{off_sale}");
+
+    let courier = with(
+        &wrap(),
+        &[
+            ("key", "courier"),
+            ("kind", "courier"),
+            ("estimated_days", "1"),
+            ("erp_ref", "COURIER"),
+        ],
+    );
+    let call = |item: Option<&str>, revision, input| InvokeCall {
+        module: MODULE.into(),
+        action: if item.is_some() {
+            "edit-delivery-method"
+        } else {
+            "new-delivery-method"
+        }
+        .into(),
+        entity: None,
+        input,
+        expected_revision: revision,
+        reason: None,
+        operator: "mira".into(),
+        item: item.map(Into::into),
+        items: Vec::new(),
+        request_id: None,
+    };
+    let method = said(a.invoke(call(None, None, courier.clone())).await.unwrap());
+    assert!(method.contains("(COURIER) as goods until now"), "{method}");
+    let wraps = with(&courier, &[("erp_ref", "WRAP")]);
+    let method = said(a.invoke(call(Some("courier"), Some(1), wraps)).await.unwrap());
+    assert!(method.contains("(WRAP) as goods until now"), "{method}");
+    drop_database(&shared, &database, pool).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_form_names_categories_and_products_and_of_two_operators_the_second_is_told() {
     let Some(shared) = test_pool().await else { return };
     let (database, pool) = own_database(&shared).await;
@@ -218,7 +272,7 @@ async fn a_form_names_categories_and_products_and_of_two_operators_the_second_is
     on.active = true;
     put(&svc, "wrap", Some(4), &on).await;
     let knife = id_of(&pool, "erp", "knife").await;
-    assert_eq!(svc.extras_for(&[knife]).await.unwrap().len(), 1);
+    assert_eq!(offered(&svc, &knife).await.len(), 1);
     assert_eq!(row(&a).await[1], "on");
     drop_database(&shared, &database, pool).await;
 }

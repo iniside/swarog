@@ -7,7 +7,7 @@ use storeapi::{
     CODE_OTHER_CURRENCY, CODE_SETS_CHEAPER, CODE_SUM_TOO_SMALL, CODE_TAKES_NOTHING, CODE_TOTAL_TOO_SMALL, MAX_PRICE,
 };
 
-/// The smallest total, delivery included, that an order with a code or a product set may have, in minor units of any
+/// The smallest total, delivery and extras included, that an order with a code or a product set may have, in minor units of any
 /// currency; unset or empty is [`DEFAULT_SMALLEST_PAYABLE`].
 pub(crate) const SMALLEST_PAYABLE_ENV: &str = "STORE_SMALLEST_PAYABLE";
 
@@ -133,7 +133,7 @@ pub(crate) struct ListLine<'a> {
 pub(crate) struct Priced {
     /// For each line, in the order they were given.
     pub(crate) unit_prices: Vec<i64>,
-    /// The sum of the lines with the code, without the delivery.
+    /// The sum of the lines with the code, without the delivery and the extras.
     pub(crate) products_total: i64,
     pub(crate) taken_off: i64,
 }
@@ -166,12 +166,12 @@ pub(crate) fn check(lines: &[ListLine<'_>], currency: &str, code: &PromoCode) ->
 }
 
 /// Takes the percentage off the lines at the positions `lowered` picks. Their `list_price` is the price
-/// before the code; `delivery` is that of [`crate::set_rule::Cart`].
+/// before the code; `beside` is that of [`crate::set_rule::Cart`].
 pub(crate) fn lower(
     lines: &[ListLine<'_>],
     percent: i32,
     lowered: impl Fn(usize) -> bool,
-    delivery: Option<i64>,
+    beside: Option<i64>,
     smallest_payable: i64,
 ) -> Result<Priced, Refusal> {
     let mut priced = Priced {
@@ -192,7 +192,7 @@ pub(crate) fn lower(
     if priced.taken_off == 0 {
         return Err(Refusal::TakesNothing);
     }
-    if delivery.is_some_and(|d| priced.products_total + d < smallest_payable) {
+    if beside.is_some_and(|b| priced.products_total + b < smallest_payable) {
         return Err(Refusal::TotalTooSmall(smallest_payable));
     }
     Ok(priced)

@@ -1,13 +1,17 @@
+use std::collections::BTreeMap;
+
 use opsapi::Error;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use sqlx::Row;
 use storeapi::{
-    AxisValue, Category, FamilySet, FamilyVariant, FamilyView, LocalText, MediaKind, ProductMedia, ProductTexts,
-    ProductView, MAX_FAMILY_SETS,
+    AxisValue, Category, FamilyExtra, FamilySet, FamilyVariant, FamilyView, LocalText, MediaKind, ProductMedia,
+    ProductTexts, ProductView, MAX_FAMILY_SETS,
 };
 
 use crate::catalog::{is_uuid_text, on_sale, product_columns, view};
 use crate::delivery::is_goods;
+use crate::extra_offers::extras_for::{extra_applies, extra_offers_json, ExtraOffer};
 use crate::family_sets::{family_sets, family_sets_json, family_sets_parts};
 use crate::media_route::path_of;
 use crate::prices::current_claim_join;
@@ -40,6 +44,8 @@ const GET_SQL: &str = concat!(
     ", false) AS on_sale, CASE WHEN row_number() OVER (ORDER BY p.id) = 1 THEN ",
     family_sets_json!(),
     " END::text AS sets, ",
+    extra_offers_json!("e.active AND e.currency = o.currency AND ", extra_applies!()),
+    " AS extras, ",
     product_columns!("p.description"),
     "FROM page k \
      LEFT JOIN store.families f ON f.id = k.id ",
@@ -83,6 +89,8 @@ struct Family {
     texts: ProductTexts,
     variants: Vec<Variant>,
     sets: Vec<FamilySet>,
+    /// By price and key.
+    extras: BTreeMap<(i64, String), FamilyExtra>,
 }
 
 /// What a family shows beside its variants.
@@ -131,6 +139,7 @@ impl Family {
                 })
                 .collect(),
             sets: self.sets,
+            extras: self.extras.into_values().collect(),
         }
     }
 }
@@ -211,6 +220,28 @@ fn variant(row: &PgRow) -> Result<Variant, Error> {
     })
 }
 
+/// Offers the extra with the product too.
+fn add_extra(
+    extras: &mut BTreeMap<(i64, String), FamilyExtra>,
+    offer: ExtraOffer,
+    product_id: &str,
+) -> Result<(), Error> {
+    let vat_rate_bp = u32::try_from(offer.vat_rate_bp).map_err(internal)?;
+    let extra = extras.entry((offer.price, offer.key.clone())).or_insert(FamilyExtra {
+        key: offer.key,
+        names: offer.names,
+        description: offer.description,
+        price: offer.price,
+        currency: offer.currency,
+        vat_rate_bp,
+        text_max: offer.text_max,
+        no_return: offer.no_return,
+        product_ids: Vec::new(),
+    });
+    extra.product_ids.push(product_id.to_owned());
+    Ok(())
+}
+
 /// `rows` hold each family's members one after another.
 fn families(rows: &[PgRow]) -> Result<Vec<Family>, Error> {
     let mut out: Vec<Family> = Vec::new();
@@ -231,11 +262,17 @@ fn families(rows: &[PgRow]) -> Result<Vec<Family>, Error> {
                 },
                 variants: Vec::new(),
                 sets: sets.as_deref().map_or(Ok(Vec::new()), family_sets)?,
+                extras: BTreeMap::new(),
             });
         }
         let on_sale: bool = row.try_get("on_sale").map_err(internal)?;
         if let (Some(family), true) = (out.last_mut(), on_sale) {
-            family.variants.push(variant(row)?);
+            let variant = variant(row)?;
+            let offers: Json<Vec<ExtraOffer>> = row.try_get("extras").map_err(internal)?;
+            for offer in offers.0 {
+                add_extra(&mut family.extras, offer, &variant.product.product.id)?;
+            }
+            family.variants.push(variant);
         }
     }
     Ok(out)

@@ -5,29 +5,34 @@ use std::collections::HashMap;
 use opsapi::Error;
 use sqlx::types::Json;
 use storeapi::{
-    CartLine, CartQuote, CodeRefusal, DeliveryMethod, LocalText, QuoteLine, QuotedCode, QuotedPieces, QuotedSet,
+    CartLine, CartQuote, CodeRefusal, DeliveryMethod, LocalText, QuoteLine, QuotedCode, QuotedExtra, QuotedPieces,
+    QuotedSet,
 };
 
 use crate::cart_rule::{PaidPieces, QuantityPrice};
 use crate::catalog::{is_uuid_text, on_sale};
 use crate::company_prices::{company_rows_join, quantity_prices};
 use crate::delivery::check_key;
-use crate::orders::check_lines;
+use crate::extra_offers::extras_for::{extra_offers_json, judge, ExtraOffer, JudgedExtras};
+use crate::orders::{check_lines, check_lines_with_extras};
 use crate::product_sets::{in_force, InForce, InForceJson};
 use crate::promo_rule::{list_total, ListLine};
 use crate::service::{internal, Service};
 use crate::set_rule::AppliedSet;
-use crate::vat;
+use crate::vat::{self, Taxed};
 
 /// The products on sale; each row carries the asked method when it is on in the product's currency, the
-/// sets in force, the same in every row, and the rows of the asked company's price list for it.
+/// sets in force, the same in every row, the rows of the asked company's price list for it, and the offers
+/// of the extras `$4` as they stand for it.
 const QUOTE_SQL: &str = concat!(
     "SELECT p.id, o.price, o.currency, \
             EXISTS (SELECT 1 FROM store.delivery_methods a WHERE a.active AND a.currency = o.currency) AS delivered, \
             m.price AS method_price, m.free_from, d.vat_rate_bp, v.rate_bp AS method_vat_rate_bp, \
             c.least_quantities, c.prices, (SELECT ",
     in_force!(),
-    ") AS in_force \
+    ") AS in_force, ",
+    extra_offers_json!("e.key = ANY ($4)"),
+    " AS extras \
        FROM store.products p JOIN store.offers o ON o.product_id = p.id \
        LEFT JOIN store.product_details d ON d.product_id = p.id \
        LEFT JOIN store.delivery_methods m ON m.key = $2 AND m.active AND m.currency = o.currency \
@@ -50,6 +55,7 @@ pub(crate) struct QuoteRow {
     least_quantities: Option<Vec<i64>>,
     prices: Option<Vec<i64>>,
     in_force: Json<InForceJson>,
+    extras: Json<Vec<ExtraOffer>>,
 }
 
 impl QuoteRow {
@@ -125,14 +131,15 @@ impl<'a> OnSale<'a> {
     }
 }
 
-/// What a quote refuses before it reads anything.
+/// What a quote for a company and a request for approval refuse before they read anything.
 pub(crate) fn check_asked(lines: &[CartLine], method: Option<&str>) -> Result<(), Error> {
     check_lines(lines)?;
     method.map_or(Ok(()), check_key)
 }
 
 impl Service {
-    /// The products of the lines that are on sale, with the rows of the price list of `company` when it is named.
+    /// The products of the lines that are on sale, with the offers of their extras and the rows of the price list of
+    /// `company` when it is named.
     pub(crate) async fn read_cart(
         &self,
         asked: &[CartLine],
@@ -141,10 +148,13 @@ impl Service {
     ) -> Result<Vec<QuoteRow>, Error> {
         let ids = asked.iter().map(|l| l.product_id.as_str());
         let ids: Vec<&str> = ids.filter(|id| is_uuid_text(id)).collect();
+        let extras = asked.iter().flat_map(|l| &l.extras).map(|e| e.key.as_str());
+        let extras: Vec<&str> = extras.filter(|key| check_key(key).is_ok()).collect();
         sqlx::query_as(QUOTE_SQL)
             .bind(&ids)
             .bind(method)
             .bind(company)
+            .bind(&extras)
             .fetch_all(&self.pool)
             .await
             .map_err(internal)
@@ -157,17 +167,33 @@ impl Service {
         delivery_method: Option<String>,
     ) -> Result<CartQuote, Error> {
         let method = delivery_method.as_deref();
-        check_asked(&asked, method)?;
+        check_lines_with_extras(&asked)?;
+        method.map_or(Ok(()), check_key)?;
         let rows = self.read_cart(&asked, method, None).await?;
         let OnSale {
             first,
             rows: products,
             lines,
+            positions,
             left_out,
-            ..
         } = OnSale::of(&asked, &rows)?;
         let list_total = list_total(&lines);
         let delivery = first.delivery(method)?(list_total);
+        let of_lines = positions.iter().zip(&products);
+        let extras: Vec<JudgedExtras<'_>> = of_lines
+            .map(|(at, row)| judge(&asked[*at as usize].extras, &row.extras.0, &first.currency))
+            .collect();
+        let pieces_of = lines.iter().zip(&extras);
+        let taxed_extras: Vec<Taxed> = pieces_of
+            .flat_map(|(line, extras)| {
+                extras
+                    .had
+                    .iter()
+                    .map(|e| (Some(e.vat_rate_bp), e.price * line.quantity))
+            })
+            .collect();
+        let extras_total: i64 = taxed_extras.iter().map(|(_, total)| total).sum();
+        let beside = delivery.map(|price| price + extras_total);
         let in_force = InForce::try_from(first.in_force.0.clone())?;
         let (code, not_usable) = match &code {
             Some(typed) => {
@@ -179,13 +205,13 @@ impl Service {
             }
             None => (None, None),
         };
-        let priced = self.price_cart(&lines, &first.currency, &in_force, code.as_ref(), delivery);
+        let priced = self.price_cart(&lines, &first.currency, &in_force, code.as_ref(), beside);
         let refusal = not_usable.or(priced.refusal);
         let code = code.filter(|_| refusal.is_none()).map(|code| QuotedCode {
             code: code.code,
             percent: i64::from(code.percent),
         });
-        let quoted = |(line, pieces): (&ListLine<'_>, &Vec<PaidPieces>)| QuoteLine {
+        let quoted = |((line, pieces), extras): ((&ListLine<'_>, &Vec<PaidPieces>), JudgedExtras<'_>)| QuoteLine {
             product_id: line.product_id.to_owned(),
             quantity: line.quantity,
             list_price: line.list_price,
@@ -197,9 +223,12 @@ impl Service {
             } else {
                 pieces.iter().map(|p| quoted_pieces(p, &priced.sets)).collect()
             },
+            extras: extras.had.into_iter().map(|e| quoted_extra(e, line.quantity)).collect(),
+            refused_extras: extras.refused,
         };
-        let quoted: Vec<QuoteLine> = lines.iter().zip(&priced.lines).map(quoted).collect();
+        let quoted: Vec<QuoteLine> = lines.iter().zip(&priced.lines).zip(extras).map(quoted).collect();
         let taxed = products.iter().zip(&quoted).map(|(row, l)| (row.vat_rate_bp, l.total));
+        let taxed = taxed.chain(taxed_extras.into_iter().filter(|(_, total)| *total > 0));
         let vat = vat::breakdown(taxed, delivery.map(|price| (first.method_vat_rate_bp, price)));
         Ok(CartQuote {
             lines: quoted,
@@ -208,8 +237,9 @@ impl Service {
             list_total,
             taken_off: priced.taken_off,
             products_total: priced.products_total,
+            extras_total,
             delivery,
-            total: priced.products_total + delivery.unwrap_or(0),
+            total: priced.products_total + extras_total + delivery.unwrap_or(0),
             code,
             refusal: refusal.map(|refusal| CodeRefusal {
                 reason: refusal.word().into(),
@@ -218,6 +248,16 @@ impl Service {
             sets: priced.sets.iter().map(quoted_set).collect(),
             vat,
         })
+    }
+}
+
+fn quoted_extra(offer: &ExtraOffer, quantity: i64) -> QuotedExtra {
+    QuotedExtra {
+        key: offer.key.clone(),
+        names: offer.names.clone(),
+        price: offer.price,
+        total: offer.price * quantity,
+        no_return: offer.no_return,
     }
 }
 
@@ -247,6 +287,10 @@ fn quoted_set(applied: &AppliedSet<'_>) -> QuotedSet {
 #[cfg(test)]
 #[path = "quote_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "quote_extras_tests.rs"]
+mod extras_tests;
 
 #[cfg(test)]
 #[path = "quote_sets_tests.rs"]

@@ -105,6 +105,7 @@ fn check_cart(cart: &RecurringCart) -> Result<[CartLine; 1], Error> {
     let lines = [CartLine {
         product_id: cart.product_id.clone(),
         quantity: cart.quantity,
+        extras: Vec::new(),
     }];
     check_lines(&lines)?;
     check_key(&cart.delivery_method)?;

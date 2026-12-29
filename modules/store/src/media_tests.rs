@@ -343,6 +343,7 @@ async fn a_failing_media_sweep_leaves_the_reservation_cleanup_committed() {
     let line = CartLine {
         product_id: id_of(&pool, storeapi::SOURCE_OWN, &r).await,
         quantity: 1,
+        extras: Vec::new(),
     };
     let hold = unique("hold-");
     let mut conn = pool.acquire().await.unwrap();

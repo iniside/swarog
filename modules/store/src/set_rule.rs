@@ -23,9 +23,9 @@ pub(crate) struct Cart<'a> {
     pub(crate) lines: &'a [ListLine<'a>],
     /// In any order.
     pub(crate) sets: &'a [ProductSet],
-    /// What the order pays for delivery, 0 when it is free or there is none to choose, and `None` while no
-    /// method is chosen: the smallest payable amount is then not judged.
-    pub(crate) delivery: Option<i64>,
+    /// What the order pays beside its products: the delivery, 0 when it is free or there is none to choose, and the
+    /// extras. `None` while no method is chosen: the smallest payable amount is then not judged.
+    pub(crate) beside: Option<i64>,
     pub(crate) smallest_payable: i64,
     /// The most lines the order may have once the pieces of a line are split by price.
     pub(crate) most_lines: usize,
@@ -56,7 +56,7 @@ pub(crate) struct CartInSets<'a> {
     pub(crate) lines: Vec<Vec<Pieces>>,
     /// In the order they were applied.
     pub(crate) sets: Vec<AppliedSet<'a>>,
-    /// Without the delivery.
+    /// Without the delivery and the extras.
     pub(crate) products_total: i64,
     pub(crate) taken_off: i64,
 }
@@ -85,8 +85,8 @@ pub(crate) fn price_in_sets<'a>(cart: &Cart<'a>) -> CartInSets<'a> {
     let listed = list_total(cart.lines);
     let mut taken_off: i64 = applied.iter().map(|a| a.taken_off).sum();
     if cart
-        .delivery
-        .is_some_and(|d| listed - taken_off + d < cart.smallest_payable)
+        .beside
+        .is_some_and(|b| listed - taken_off + b < cart.smallest_payable)
     {
         for of_product in held.values_mut() {
             of_product.in_sets.clear();
