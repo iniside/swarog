@@ -34,7 +34,7 @@ fn free_udp_port() -> u16 {
     probe.local_addr().expect("udp local addr").port()
 }
 
-fn spawn_server(dir: &Path, port: u16, dsn: &str) -> ServerProcess {
+fn spawn_server(dir: &Path, port: u16, dsn: &str, extra: &[(&str, &str)]) -> ServerProcess {
     let log = dir.join("server.log");
     let out = std::fs::File::create(&log).expect("create server log");
     let err = out.try_clone().expect("clone server log handle");
@@ -56,6 +56,7 @@ fn spawn_server(dir: &Path, port: u16, dsn: &str) -> ServerProcess {
             "SHOP_",
             "WISHES_",
             "COMPANIES_",
+            "PAYMENTS_",
         ];
         if ambient.iter().any(|prefix| key.starts_with(prefix)) {
             cmd.env_remove(&key);
@@ -77,6 +78,7 @@ fn spawn_server(dir: &Path, port: u16, dsn: &str) -> ServerProcess {
         .env("MAIL_FROM", "dev@localhost")
         .env("ERP_PROVIDER", "fake")
         .env("WISHES_SHOP_BASE_URL", "https://shop.example/kovan/")
+        .envs(extra.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
@@ -124,6 +126,11 @@ pub struct Monolith {
 impl Monolith {
     /// Boots it on a new database named after `tag`; `None` without a local Postgres.
     pub async fn boot(tag: &str) -> Option<Monolith> {
+        Monolith::boot_with(tag, &[]).await
+    }
+
+    /// [`Monolith::boot`] with these variables on top.
+    pub async fn boot_with(tag: &str, extra: &[(&str, &str)]) -> Option<Monolith> {
         let shared = testdb::test_pool().await?;
         let database: String =
             sqlx::query_scalar("SELECT 'server_' || $1 || '_' || replace(gen_random_uuid()::text, '-', '')")
@@ -143,7 +150,7 @@ impl Monolith {
         std::fs::create_dir_all(&dir).expect("mk temp dir");
         let port = free_tcp_port();
         let origin = format!("http://127.0.0.1:{port}");
-        let mut server = spawn_server(&dir, port, &dsn);
+        let mut server = spawn_server(&dir, port, &dsn, extra);
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .build()

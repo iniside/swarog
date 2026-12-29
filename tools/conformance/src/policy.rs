@@ -15,6 +15,8 @@ mod policy_lorehub_merges;
 mod policy_lorehub_suggestions;
 #[path = "policy_opinions.rs"]
 mod policy_opinions;
+#[path = "policy_payments.rs"]
+mod policy_payments;
 #[path = "policy_review_drafts.rs"]
 mod policy_review_drafts;
 #[path = "policy_review_merging.rs"]
@@ -106,6 +108,7 @@ pub fn entries() -> Vec<Entry> {
         authz(),
         characters(),
         policy_companies::entry(),
+        policy_payments::entry(),
         config(),
         erp(),
         friends(),

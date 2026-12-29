@@ -82,6 +82,7 @@ shippingapi = { workspace = true }
 opinionsapi = { workspace = true }
 wishesapi = { workspace = true }
 companiesapi = { workspace = true }
+paymentsapi = { workspace = true }
 webhooksapi = { workspace = true }
 
 # The SUBSCRIBE sites — the full monolith module set, single-sourced (Step 3,

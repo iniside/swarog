@@ -106,6 +106,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "party.leave", verb: "POST", path: "/party/leave", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "party.promote", verb: "POST", path: "/party/promote", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "party.setReady", verb: "POST", path: "/party/set_ready", auth: "user", success: 200, path_args: &[] },
+    OpInfo { method: "payments.providerStatus", verb: "GET", path: "/payments/provider", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "review.activity", verb: "POST", path: "/review/activity", auth: "user", success: 200, path_args: &[] },
     OpInfo { method: "review.applySuggestion", verb: "POST", path: "/review/merge-requests/{id}/apply-suggestion", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },
     OpInfo { method: "review.askOwners", verb: "POST", path: "/review/merge-requests/{id}/ask-owners", auth: "user", success: 200, path_args: &[("merge_request_id", "id")] },

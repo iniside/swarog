@@ -1,0 +1,32 @@
+[package]
+name = "payments-svc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "payments-svc"
+path = "src/main.rs"
+
+[dependencies]
+app = { workspace = true }
+edge = { workspace = true }
+lifecycle = { workspace = true }
+metrics = { workspace = true }
+payments = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+accountsevents = { workspace = true }
+asyncevents = { workspace = true }
+bus = { workspace = true }
+opsapi = { workspace = true }
+paymentsapi = { workspace = true }
+paymentsrpc = { workspace = true }
+reqwest = { workspace = true }
+sqlx = { workspace = true }
+testdb = { workspace = true }

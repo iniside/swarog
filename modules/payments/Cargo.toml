@@ -1,0 +1,35 @@
+[package]
+name = "payments"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "economy"
+
+# The payments impl module: owns schema `payments` (provider secrets, settings, purge tombstones). It knows no
+# order, product or subscription. An impl crate — no OTHER module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+edge = { workspace = true }
+bus = { workspace = true }
+opsapi = { workspace = true }
+paymentsapi = { workspace = true }
+# The edge register_server face of the payments contract (its own glue).
+paymentsrpc = { workspace = true }
+# The purge tombstone on `user.deleted`.
+accountsevents = { workspace = true }
+# The provider secrets are stored sealed under PAYMENTS_SECRETS_KEK.
+sealing = { workspace = true }
+sqlx = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# The module subscribes to durable events, so a test context needs `bus::Transport`.
+asyncevents = { workspace = true }
+testdb = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

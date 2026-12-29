@@ -4,9 +4,10 @@ use accountsapi::DEV_GAME_CLIENT_ID;
 
 use crate::fleet_env::{
     COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV, COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV,
-    SHIPPING_CARRIER_PROVIDER_ENV, SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, SHIPPING_RETURN_DAYS_ENV,
-    SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV, WISHES_ALERT_DAYS_ENV,
-    WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
+    PAYMENTS_SECRETS_KEK_ENV, PROOF_PAYMENTS_SECRETS_KEK, SHIPPING_CARRIER_PROVIDER_ENV,
+    SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV,
+    SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV, WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV,
+    WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     DEV_ALERTS_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV, POINTS_PROVIDER_ENV,
@@ -189,6 +190,30 @@ fn the_invitation_settings_reach_only_the_process_that_hosts_companies() {
             } else {
                 [None, None, None]
             };
+            assert_eq!(of(&svc.env), want, "{flavor:?} {}", svc.name);
+        }
+    }
+}
+
+/// The key of the provider secrets comes from the shell in the development fleets and is fixed in the `Proof` ones, and
+/// only the process that hosts payments has it.
+#[test]
+fn the_payments_key_reaches_only_the_process_that_hosts_payments() {
+    let shell = ambient(&[PAYMENTS_SECRETS_KEK_ENV]);
+    let value = shell.value(PAYMENTS_SECRETS_KEK_ENV);
+    let none = EnvironmentSnapshot::from_values([]);
+    for (flavor, environment, want) in [
+        (FleetFlavor::Development, &none, None),
+        (FleetFlavor::Development, &shell, value),
+        (FleetFlavor::Proof, &none, Some(PROOF_PAYMENTS_SECRETS_KEK)),
+        (FleetFlavor::Proof, &shell, Some(PROOF_PAYMENTS_SECRETS_KEK)),
+    ] {
+        let of = |env: &BTreeMap<String, String>| env.get(PAYMENTS_SECRETS_KEK_ENV).cloned();
+        let want = want.map(str::to_owned);
+        let monolith = game_backend_monolith(&inputs(), flavor, environment);
+        assert_eq!(of(&monolith.env), want, "{flavor:?} monolith");
+        for svc in game_backend_fleet_with_environment(&inputs(), flavor, environment).services() {
+            let want = want.clone().filter(|_| svc.name == "payments-svc");
             assert_eq!(of(&svc.env), want, "{flavor:?} {}", svc.name);
         }
     }

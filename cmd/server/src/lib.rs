@@ -103,6 +103,8 @@ pub fn modules(
         Box::new(wishes::WishesModule::new()), // the products a shop customer keeps on a list: schema "wishes", consumes store's Orders and Storefront and accounts' Contacts
         #[cfg(feature = "companies")]
         Box::new(companies::CompaniesModule::new()), // companies that buy in the shop and who may buy for them: schema "companies", consumes accounts' Directory and Contacts, clears old invitations on scheduler.fired
+        #[cfg(feature = "payments")]
+        Box::new(payments::PaymentsModule::new()), // whether real money can be charged, for any product: schema "payments"
         #[cfg(feature = "erp")]
         Box::new(erp::ErpModule::new()), // ERP integration: schema "erp", sends paid orders out and syncs products, stock and pickings in
         #[cfg(feature = "webhooks")]

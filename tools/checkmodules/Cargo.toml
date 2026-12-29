@@ -63,6 +63,7 @@ shipping-svc = { workspace = true }
 opinions-svc = { workspace = true }
 wishes-svc = { workspace = true }
 companies-svc = { workspace = true }
+payments-svc = { workspace = true }
 erp-svc = { workspace = true }
 
 [dev-dependencies]

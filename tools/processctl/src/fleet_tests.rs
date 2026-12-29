@@ -483,6 +483,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
             None,
             vec!["accounts-svc"],
         ),
+        ("payments-svc", "payments-svc", 8112, Some(9029), None, vec![]),
         (
             "erp-svc",
             "erp-svc",
@@ -526,6 +527,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 "opinions-svc",
                 "wishes-svc",
                 "companies-svc",
+                "payments-svc",
                 "webhooks-svc",
             ],
         ),

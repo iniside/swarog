@@ -251,6 +251,10 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[
     ("companies.withdrawInvitation", STOREFRONT_ONLY),
     ("companies.lookAtInvitation", STOREFRONT_ONLY),
     ("companies.acceptInvitation", STOREFRONT_ONLY),
+    (
+        "payments.providerStatus",
+        "no page of the shop asks it yet; dev-key-server reaches it",
+    ),
 ];
 
 const STOREFRONT_ONLY: &str = "the dev role's policy is at its size cap; dev-key-storefront reaches it";

@@ -1215,6 +1215,7 @@ dependencies = [
  "notifications-svc",
  "opinions-svc",
  "party-svc",
+ "payments-svc",
  "pgpipe",
  "rating-svc",
  "review-svc",
@@ -4805,6 +4806,7 @@ dependencies = [
  "opinionsapi",
  "opsapi",
  "partyapi",
+ "paymentsapi",
  "ratingapi",
  "reviewapi",
  "rpc-contract-model",
@@ -4951,6 +4953,77 @@ version = "0.1.0"
 dependencies = [
  "globset",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "payments"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "async-trait",
+ "asyncevents",
+ "bus",
+ "edge",
+ "lifecycle",
+ "opsapi",
+ "paymentsapi",
+ "paymentsrpc",
+ "sealing",
+ "serde_json",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "payments-svc"
+version = "0.1.0"
+dependencies = [
+ "accountsevents",
+ "anyhow",
+ "app",
+ "asyncevents",
+ "bus",
+ "edge",
+ "lifecycle",
+ "metrics",
+ "opsapi",
+ "payments",
+ "paymentsapi",
+ "paymentsrpc",
+ "reqwest",
+ "sqlx",
+ "testdb",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "paymentsapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paymentsrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "opsapi",
+ "paymentsapi",
+ "registry",
+ "remote",
+ "rpc-macro",
+ "serde_json",
 ]
 
 [[package]]
@@ -6433,6 +6506,7 @@ dependencies = [
  "notifications",
  "opinions",
  "party",
+ "payments",
  "rating",
  "rcgen 0.13.2",
  "reqwest",
@@ -7643,6 +7717,7 @@ dependencies = [
  "opinionsevents",
  "opsapi",
  "partyapi",
+ "paymentsapi",
  "pgpipe",
  "ratingapi",
  "reviewapi",

@@ -51,6 +51,7 @@ DROP_SERVER_DEPS = {
     "opinions",
     "wishes",
     "companies",
+    "payments",
     "erp",
 }
 

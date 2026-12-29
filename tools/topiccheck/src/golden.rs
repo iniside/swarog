@@ -484,6 +484,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             companiesapi::company_directory_rpc::describe().ops,
         ),
         (
+            "paymentsapi::providers_rpc",
+            paymentsapi::providers_rpc::route_bindings(),
+            paymentsapi::providers_rpc::wire_ops(),
+            paymentsapi::providers_rpc::body_shapes(),
+            paymentsapi::providers_rpc::describe().ops,
+        ),
+        (
             "webhooksapi::user_rpc",
             webhooksapi::user_rpc::route_bindings(),
             webhooksapi::user_rpc::wire_ops(),

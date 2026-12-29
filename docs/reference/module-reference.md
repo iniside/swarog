@@ -182,6 +182,11 @@ Copy `PaymentProvider` (`modules/store/src/payments.rs:162`) to add a payment pr
 (`modules/erp/src/adapter.rs:113`) to add an ERP; the order states are `OrderState` (`api/store/api/src/lib.rs`). Another module asks for a partial
 refund and reads its state through `PartialRefunds` (`api/store/api/src/lib.rs`); what each answer means is in [shop](shop.md).
 
+## Payments
+
+`payments` (`PaymentsModule` `modules/payments/src/lib.rs`) will charge real money for any product; today it only answers whether a provider
+is armed. See [payments](payments.md).
+
 ## Reading order
 
 Post-split, numbered, maps to files:

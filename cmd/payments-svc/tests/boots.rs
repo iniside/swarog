@@ -1,0 +1,230 @@
+//! The real payments-svc binary against an empty database of its own, with and without the key of the provider
+//! secrets: it migrates, gets ready, answers over its own edge, as gateway-svc and another module's process call it,
+//! and takes the deletion of an account from the log, one from before its first start too. A malformed key stops it.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bus::AnyTx;
+use lifecycle::Context;
+use opsapi::{Caller, Status};
+use paymentsapi::{ProviderStatus, Providers};
+
+const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
+const ANN: &str = "00000000-0000-4000-8000-00000000000a";
+const BOB: &str = "00000000-0000-4000-8000-00000000000b";
+const NO_KEY: &str = "PAYMENTS_SECRETS_KEK is not set";
+const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
+
+struct SvcProcess {
+    child: Child,
+    log: PathBuf,
+}
+
+impl SvcProcess {
+    fn log_text(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_else(|e| format!("<unreadable log: {e}>"))
+    }
+}
+
+impl Drop for SvcProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_tcp_port() -> u16 {
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("probe tcp port");
+    probe.local_addr().expect("tcp local addr").port()
+}
+
+fn free_udp_port() -> u16 {
+    let probe = std::net::UdpSocket::bind("127.0.0.1:0").expect("probe udp port");
+    probe.local_addr().expect("udp local addr").port()
+}
+
+fn spawn_svc(dir: &Path, http_port: u16, edge_port: u16, dsn: &str, key: Option<&str>) -> SvcProcess {
+    let log = dir.join("payments.log");
+    let out = std::fs::File::create(&log).expect("create log");
+    let err = out.try_clone().expect("clone log handle");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_payments-svc"));
+    cmd.env_remove("ORCHESTRATOR_URL")
+        .env_remove("PAYMENTS_SECRETS_KEK")
+        .env("PORT", format!("127.0.0.1:{http_port}"))
+        .env("EDGE_ADDR", format!("127.0.0.1:{edge_port}"))
+        .env("EDGE_CA_CERT", dir.join("ca.pem"))
+        .env("EDGE_CA_KEY", dir.join("ca.key"))
+        .env("DATABASE_URL", dsn)
+        .env("DATABASE_POOL_MAX_CONNECTIONS", "2")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err));
+    if let Some(key) = key {
+        cmd.env("PAYMENTS_SECRETS_KEK", key);
+    }
+    let child = cmd.spawn().expect("spawn payments-svc binary");
+    SvcProcess { child, log }
+}
+
+async fn wait_ready(svc: &mut SvcProcess, http_port: u16) {
+    let http = reqwest::Client::new();
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    loop {
+        if let Some(exit) = svc.child.try_wait().expect("poll child") {
+            panic!(
+                "payments-svc exited before it was ready ({exit}); log:\n{}",
+                svc.log_text()
+            );
+        }
+        let last = match http.get(format!("http://127.0.0.1:{http_port}/readyz")).send().await {
+            Ok(resp) if resp.status().is_success() => return,
+            Ok(resp) => format!("{} {}", resp.status(), resp.text().await.unwrap_or_default()),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            Instant::now() < deadline,
+            "not ready within {BOOT_HANG_GUARD:?} (last: {last}); log:\n{}",
+            svc.log_text()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_account() {
+    let Some(shared) = testdb::test_pool().await else {
+        return;
+    };
+    let database: String =
+        sqlx::query_scalar("SELECT 'payments_svc_test_' || replace(gen_random_uuid()::text, '-', '')")
+            .fetch_one(&shared)
+            .await
+            .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {database}")))
+        .execute(&shared)
+        .await
+        .unwrap();
+    let shared_dsn = testdb::dsn();
+    let (server, _) = shared_dsn.rsplit_once('/').expect("a DSN names a database");
+    let dsn = format!("{server}/{database}?sslmode=disable");
+
+    let dir = std::env::temp_dir().join(format!("payments-svc-boots-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mk temp dir");
+    let ca = edge::DevCA::generate().expect("dev ca");
+    ca.write_pem(
+        dir.join("ca.pem").to_str().unwrap(),
+        dir.join("ca.key").to_str().unwrap(),
+    )
+    .expect("write dev ca");
+
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&dsn)
+        .await
+        .unwrap();
+    let plane = asyncevents::Plane::new(pool.clone(), dsn.clone()).unwrap();
+    plane.migrate().await.unwrap();
+    delete_account(&pool, ANN).await;
+
+    for key in [None, Some(KEY)] {
+        let (http_port, edge_port) = (free_tcp_port(), free_udp_port());
+        let mut svc = spawn_svc(&dir, http_port, edge_port, &dsn, key);
+        wait_ready(&mut svc, http_port).await;
+        let addr = format!("127.0.0.1:{edge_port}").parse().unwrap();
+        let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(addr, &ca).await.expect("dial the edge"));
+        let ctx = Context::new();
+        for factory in paymentsrpc::remote_factories() {
+            factory(&ctx, caller.clone());
+        }
+        let providers = ctx
+            .registry()
+            .try_require::<dyn Providers>(paymentsapi::providers_rpc::REGISTRY_KEY)
+            .expect("remote_factories provides the providers");
+        let status = providers.provider_status().await;
+        let status = status.unwrap_or_else(|e| panic!("{e:?}; log:\n{}", svc.log_text()));
+        assert_eq!(status, ProviderStatus { armed: false });
+        let log = svc.log_text();
+        assert_eq!(log.contains(NO_KEY), key.is_none(), "{log}");
+        assert!(!log.contains(KEY));
+        wait_marked(&pool, &[ANN], &svc).await;
+        if key.is_some() {
+            delete_account(&pool, BOB).await;
+            wait_marked(&pool, &[ANN, BOB], &svc).await;
+        }
+    }
+
+    let mut refused = spawn_svc(&dir, free_tcp_port(), free_udp_port(), &dsn, Some("hunter2"));
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    let exit = loop {
+        if let Some(exit) = refused.child.try_wait().expect("poll child") {
+            break exit;
+        }
+        assert!(Instant::now() < deadline, "it runs; log:\n{}", refused.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let log = refused.log_text();
+    assert!(
+        !exit.success() && log.contains("invalid PAYMENTS_SECRETS_KEK") && !log.contains("hunter2"),
+        "{exit}; {log}"
+    );
+
+    pool.close().await;
+    drop_database(&shared, &database).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Logs the deletion of an account, as accounts does.
+async fn delete_account(pool: &sqlx::PgPool, user: &str) {
+    let transport = asyncevents::testing::transport(pool.clone());
+    let bus = bus::Bus::with_transport(transport.handle());
+    let deleted = accountsevents::UserDeleted {
+        user_id: user.into(),
+        handle: "Gone#0000".into(),
+    };
+    let mut tx = pool.begin().await.unwrap();
+    bus.emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_DELETED, &deleted)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn wait_marked(pool: &sqlx::PgPool, users: &[&str], svc: &SvcProcess) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    let marked = async || -> Vec<String> {
+        sqlx::query_scalar("SELECT user_id FROM payments.purged_users ORDER BY user_id")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    };
+    while marked().await != users {
+        assert!(Instant::now() < deadline, "not marked; log:\n{}", svc.log_text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A process that serves no payments: the question fails and is never answered with "not armed".
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_does_not_know_the_call_gives_an_error() {
+    let ca = edge::DevCA::generate().expect("dev ca");
+    let peer = edge::Server::new()
+        .listen("127.0.0.1:0".parse().unwrap(), &ca)
+        .expect("listen");
+    let caller: Arc<dyn Caller> = Arc::new(edge::Client::dial(peer.local_addr(), &ca).await.expect("dial"));
+    let answer = paymentsrpc::providers_rpc::Client::new(caller).provider_status().await;
+    assert_eq!(answer.unwrap_err().status, Status::NotFound);
+}
+
+/// The sessions of the killed process end a moment after it.
+async fn drop_database(shared: &sqlx::PgPool, database: &str) {
+    let deadline = Instant::now() + BOOT_HANG_GUARD;
+    while let Err(e) = sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
+        .execute(shared)
+        .await
+    {
+        assert!(Instant::now() < deadline, "{database} was not dropped: {e}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}

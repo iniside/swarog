@@ -9,10 +9,10 @@ use thiserror::Error;
 use crate::fleet_env::{
     ACCOUNTS_OVERRIDEABLE_ENV, BUILD_ENV_ALLOWLIST, COMPANIES_APPROVAL_MAILS_PER_HOUR_ENV,
     COMPANIES_INVITATION_MAILS_PER_HOUR_ENV, COMPANIES_SHOP_BASE_URL_ENV, MAIL_OVERRIDEABLE_ENV,
-    MONOLITH_OVERRIDEABLE_ENV, SERVICE_ENV_ALLOWLIST, SHIPPING_CARRIER_PROVIDER_ENV,
-    SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, SHIPPING_RETURN_DAYS_ENV, SHIPPING_SHOP_BASE_URL_ENV,
-    SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV, WISHES_ALERT_DAYS_ENV, WISHES_ALERT_MAILS_ENV,
-    WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
+    MONOLITH_OVERRIDEABLE_ENV, PAYMENTS_SECRETS_KEK_ENV, PROOF_PAYMENTS_SECRETS_KEK, SERVICE_ENV_ALLOWLIST,
+    SHIPPING_CARRIER_PROVIDER_ENV, SHIPPING_FAKE_CARRIER_STEP_SECONDS_ENV, SHIPPING_RETURN_DAYS_ENV,
+    SHIPPING_SHOP_BASE_URL_ENV, SHIPPING_SHOP_MAILS_PER_HOUR_ENV, STORE_SMALLEST_PAYABLE_ENV, WISHES_ALERT_DAYS_ENV,
+    WISHES_ALERT_MAILS_ENV, WISHES_ALERT_MAILS_PER_HOUR_ENV, WISHES_ALERT_READ_SECONDS_ENV, WISHES_SHOP_BASE_URL_ENV,
 };
 use crate::fleet_shop::{
     clear_shop_env, DEV_ALERTS_ENV, DEV_CARRIER_ENV, DEV_INVITATIONS_ENV, DEV_ORDER_MAIL_ENV, DEV_SHOP_SESSION_ENV,
@@ -975,6 +975,7 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut wishes.env, "ACCOUNTS", 9003);
     let mut companies = service("companies-svc", 8111, Some(9028), vec!["accounts-svc"]);
     peer(&mut companies.env, "ACCOUNTS", 9003);
+    let mut payments = service("payments-svc", 8112, Some(9029), vec![]);
     let mut erp = service("erp-svc", 8108, Some(9025), vec!["store-svc", "shipping-svc"]);
     peer(&mut erp.env, "STORE", 9022);
     peer(&mut erp.env, "SHIPPING", 9023);
@@ -1019,6 +1020,7 @@ pub fn game_backend_fleet_with_environment(
         ("OPINIONS", 9026),
         ("WISHES", 9027),
         ("COMPANIES", 9028),
+        ("PAYMENTS", 9029),
         ("WEBHOOKS", 9024),
     ] {
         peer(&mut gateway_env, name, port);
@@ -1055,6 +1057,7 @@ pub fn game_backend_fleet_with_environment(
             "opinions-svc",
             "wishes-svc",
             "companies-svc",
+            "payments-svc",
             "webhooks-svc",
         ],
         env: gateway_env,
@@ -1134,6 +1137,7 @@ pub fn game_backend_fleet_with_environment(
     notifications.overrideable_env = &["NOTIFICATIONS_RETENTION_DAYS"];
     mail.overrideable_env = MAIL_OVERRIDEABLE_ENV;
     store.overrideable_env = &["STORE_SECRETS_KEK", STORE_SMALLEST_PAYABLE_ENV];
+    payments.overrideable_env = &[PAYMENTS_SECRETS_KEK_ENV];
     shipping.overrideable_env = &[
         SHIPPING_SHOP_BASE_URL_ENV,
         SHIPPING_SHOP_MAILS_PER_HOUR_ENV,
@@ -1191,6 +1195,7 @@ pub fn game_backend_fleet_with_environment(
         &mut shipping,
         &mut wishes,
         &mut companies,
+        &mut payments,
     ] {
         for key in service.overrideable_env {
             if let Some(value) = environment.value(key) {
@@ -1211,6 +1216,9 @@ pub fn game_backend_fleet_with_environment(
         store
             .env
             .insert("STORE_SECRETS_KEK".into(), PROOF_STORE_SECRETS_KEK.into());
+        payments
+            .env
+            .insert(PAYMENTS_SECRETS_KEK_ENV.into(), PROOF_PAYMENTS_SECRETS_KEK.into());
         webhooks.env.insert(
             "WEBHOOKS_OUTBOUND_ALLOWLIST".into(),
             PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST.into(),
@@ -1328,6 +1336,7 @@ pub fn game_backend_fleet_with_environment(
         opinions,
         wishes,
         companies,
+        payments,
         erp,
         webhooks,
         gateway,
@@ -1408,6 +1417,7 @@ pub fn game_backend_monolith(
             env.remove(*key);
         }
         env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
+        env.insert(PAYMENTS_SECRETS_KEK_ENV.into(), PROOF_PAYMENTS_SECRETS_KEK.into());
         env.insert(
             "WEBHOOKS_OUTBOUND_ALLOWLIST".into(),
             PROOF_WEBHOOKS_OUTBOUND_ALLOWLIST.into(),
