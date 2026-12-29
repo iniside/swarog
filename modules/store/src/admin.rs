@@ -1,5 +1,5 @@
 //! The store control-plane provider: the Shop section's Products & offers, Orders, Delivery methods,
-//! Promo codes, Product sets, Price lists and Payment providers pages, with refunds by order or payment ref the card or BLIK switch and the fake provider's sealed secret.
+//! Payouts, Promo codes, Product sets, Price lists and Payment providers pages, with refunds by order or payment ref the card or BLIK switch and the fake provider's sealed secret.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -34,6 +34,8 @@ mod families;
 mod methods;
 #[path = "admin_orders.rs"]
 mod orders;
+#[path = "admin_payouts.rs"]
+mod payouts;
 #[path = "admin_price_lists.rs"]
 mod price_lists;
 #[path = "admin_products.rs"]
@@ -49,6 +51,10 @@ use families::edit_texts_action;
 pub(crate) use families::EDIT_TEXTS;
 use methods::{method_actions, method_label, CHANGE_METHOD_CHOICE, METHOD_CHOICES};
 use orders::{order_item, payment_item, refund_by_ref_form, refund_confirm};
+use payouts::{
+    payout_actions, payout_contributions, payout_kind, payouts_nav, payouts_page, CHECK_PAYOUTS, MISSING, NAV_PAYOUTS,
+    PAYOUTS, PAYOUT_FACTS, PAYOUT_HEADER, PAYOUT_LINES, PRETENDED, PRETEND_PAYOUT,
+};
 use price_lists::{price_list_actions, ASSIGNED, CHANGE_LIST, GIVE_LIST, LISTS, PRICE_LISTS_PAGE};
 use promo::{promo_actions, EDIT_PROMO, NEW_PROMO, PROMO, PROMO_PAGE};
 use refunds::{refund_actions, LOOK_UP_REFUND, PARTIALS, REFUND_AMOUNT, SETTLE_PROBLEMS};
@@ -335,6 +341,7 @@ pub(crate) fn manifest() -> Manifest {
         entries: vec![
             entry(PRODUCTS_PAGE, "Products & offers", "box", 10),
             entry(ORDERS_PAGE, "Orders", "coins", 20),
+            payouts_nav(),
             entry(DELIVERY_PAGE, "Delivery methods", "box", 25),
             entry(PROMO_PAGE, "Promo codes", "coins", 27),
             entry(SETS_PAGE, "Product sets", "box", 28),
@@ -358,6 +365,7 @@ pub(crate) fn manifest() -> Manifest {
                 &[ORDERS, PARTIALS, MISMATCHES, REFUNDS],
                 &[FILTER_CUSTOMER],
             ),
+            payouts_page(),
             page(
                 DELIVERY_PAGE,
                 "Delivery methods",
@@ -399,7 +407,7 @@ pub(crate) fn manifest() -> Manifest {
                 &[],
             ),
         ],
-        entity_kinds: Vec::new(),
+        entity_kinds: vec![payout_kind()],
         contributions: vec![
             contribution(TILES, Point::Page(PRODUCTS_PAGE.to_string()), 0, "Products"),
             contribution(
@@ -493,7 +501,10 @@ pub(crate) fn manifest() -> Manifest {
                     "Card or BLIK",
                 )
             },
-        ],
+        ]
+        .into_iter()
+        .chain(payout_contributions())
+        .collect(),
         actions: vec![
             ActionDecl {
                 implemented: false,
@@ -580,6 +591,7 @@ pub(crate) fn manifest() -> Manifest {
         .chain(method_actions())
         .chain(price_list_actions())
         .chain(refund_actions())
+        .chain(payout_actions())
         .collect(),
         search: Vec::new(),
         writes: true,
@@ -811,6 +823,13 @@ impl Provider for StoreAdmin {
             METHOD_CHOICES => self.method_choices().await,
             ASSIGNED => self.assigned_lists(&req).await,
             LISTS => self.price_lists().await,
+            NAV_PAYOUTS => self.payouts_open().await,
+            PAYOUTS => self.payouts(&req).await,
+            MISSING => self.missing_payouts(&req).await,
+            PRETENDED => self.pretended_payout().await,
+            PAYOUT_HEADER => self.payout_header(&req).await,
+            PAYOUT_FACTS => self.payout_facts(&req).await,
+            PAYOUT_LINES => self.payout_lines(&req).await,
             other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
@@ -851,6 +870,8 @@ impl Provider for StoreAdmin {
             CHANGE_METHOD_CHOICE => self.change_method_choice(&req).await,
             GIVE_LIST => self.give_list(&req).await,
             CHANGE_LIST => self.change_list(&req).await,
+            CHECK_PAYOUTS => self.check_payouts().await,
+            PRETEND_PAYOUT => self.make_pretended_payout(&req).await,
             SET_SECRET => self.set_secret(&req).await,
             SET_STRIPE_SECRETS => self.set_stripe_secrets(&req).await,
             NEW_PRODUCT | EDIT_OFFER | SET_STOCK | RETIRE => Err(Error::forbidden("not implemented yet")),

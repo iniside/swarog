@@ -7,11 +7,14 @@ use accountsapi::{Contacts, UserContact};
 use async_trait::async_trait;
 use controlplane::{InvokeCall, Provider};
 use opsapi::{Error, Identity, Status};
-use paymentsapi::{Charges, Interval, IntervalUnit, Methods, NewCharge, NewSchedule, Schedules};
+use paymentsapi::{
+    Charges, Handed, HandedKind, Interval, IntervalUnit, Methods, NewCharge, NewSchedule, Payouts, Schedules,
+};
 
 use crate::admin::{set_secrets, PaymentsAdmin};
 use crate::charges::Charging;
 use crate::fake::{FAKE, WEBHOOK_SECRET};
+use crate::payout_lookup::PayoutLookup;
 use crate::registry::Registry;
 use crate::savings::Savings;
 use crate::schedules::Scheduling;
@@ -123,6 +126,39 @@ pub fn conformance_refund_key_rejected(len: usize) -> bool {
             .await
     });
     matches!(answer, Err(e) if e.status == Status::Invalid)
+}
+
+/// Whether a refund handed over to a pretended payout is refused as invalid once `change` has put a text of `len` bytes into it.
+fn handed_rejected(len: usize, change: fn(&mut Handed, String)) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let mut handed = Handed {
+        kind: HandedKind::Refund,
+        payment_ref: "payment".into(),
+        refund_ref: Some("refund".into()),
+        amount: 100,
+        currency: "PLN".into(),
+    };
+    change(&mut handed, "a".repeat(len));
+    let answer = rt.block_on(async {
+        let payouts = PayoutLookup {
+            registry: dead_registry(),
+        };
+        payouts.pretend(vec![handed], false).await
+    });
+    matches!(answer, Err(e) if e.status == Status::Invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_handed_payment_rejected(len: usize) -> bool {
+    handed_rejected(len, |handed, text| handed.payment_ref = text)
+}
+
+#[doc(hidden)]
+pub fn conformance_handed_refund_rejected(len: usize) -> bool {
+    handed_rejected(len, |handed, text| handed.refund_ref = Some(text))
 }
 
 /// Whether a schedule is refused as invalid once `change` has put a text of `len` bytes into it.

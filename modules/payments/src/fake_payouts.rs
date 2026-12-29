@@ -8,54 +8,30 @@
 
 use lifecycle::Ddl;
 use opsapi::Error;
-use serde::{Deserialize, Serialize};
+use paymentsapi::{Handed, HandedKind, MAX_HANDED, MAX_HANDED_REF_BYTES};
+use serde::Deserialize;
 
 use crate::border::{HeldPayout, PayoutLine, PayoutLineKind, PayoutList, PayoutPage, ProviderError};
 use crate::fake::FAKE;
 use crate::pretended::Pretended;
 use crate::registry::{internal, Registry};
 
-/// The payments and refunds one request can hand over. As many of the provider's own are taken with them.
-pub(crate) const MAX_HANDED: usize = 200;
-const MAX_REF_BYTES: usize = 255;
 /// Far under what would overflow the sum of a payout.
 const MAX_AMOUNT: i64 = 1_000_000_000_000;
 
 /// Payouts or lines on one page.
 pub(crate) const PAGE: usize = 50;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(not(test), expect(dead_code, reason = "no call hands anything over yet"))]
-pub(crate) enum HandedKind {
-    Payment,
-    Refund,
-}
-
-/// A payment or refund made at a pretended provider outside this module.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Handed {
-    pub kind: HandedKind,
-    pub payment_ref: String,
-    /// Names the refund; needed for one.
-    pub refund_ref: Option<String>,
-    /// Above 0, also for a refund.
-    pub amount: i64,
-    pub currency: String,
-}
-
-impl Handed {
-    fn check(&self) -> Result<(), Error> {
-        let is_ref = |r: &str| !r.is_empty() && r.len() <= MAX_REF_BYTES && !r.contains('\0');
-        let named = match self.kind {
-            HandedKind::Payment => true,
-            HandedKind::Refund => self.refund_ref.as_deref().is_some_and(is_ref),
-        };
-        let currency = self.currency.len() == 3 && self.currency.bytes().all(|b| b.is_ascii_uppercase());
-        match named && is_ref(&self.payment_ref) && currency && (1..=MAX_AMOUNT).contains(&self.amount) {
-            true => Ok(()),
-            false => Err(Error::invalid("payments: not a payment or refund that can be paid out")),
-        }
+fn check(handed: &Handed) -> Result<(), Error> {
+    let is_ref = |r: &str| !r.is_empty() && r.len() <= MAX_HANDED_REF_BYTES && !r.contains('\0');
+    let named = match handed.kind {
+        HandedKind::Payment => handed.refund_ref.is_none(),
+        HandedKind::Refund => handed.refund_ref.as_deref().is_some_and(is_ref),
+    };
+    let currency = handed.currency.len() == 3 && handed.currency.bytes().all(|b| b.is_ascii_uppercase());
+    match named && is_ref(&handed.payment_ref) && currency && (1..=MAX_AMOUNT).contains(&handed.amount) {
+        true => Ok(()),
+        false => Err(Error::invalid("payments: not a payment or refund that can be paid out")),
     }
 }
 
@@ -68,7 +44,7 @@ pub(crate) async fn pretend(registry: &Registry, handed: &[Handed], stray: bool)
             "payments: more than {MAX_HANDED} payments and refunds at once"
         )));
     }
-    handed.iter().try_for_each(Handed::check)?;
+    handed.iter().try_for_each(check)?;
     if registry.armed(FAKE).await?.is_none() {
         return Err(Error::unavailable(format!(
             "{}: the pretended provider is not armed",

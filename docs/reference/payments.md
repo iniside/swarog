@@ -19,7 +19,7 @@ known, the pretended one and Stripe. A charge can be cancelled and, once it is p
 | `GET /payments/methods`, signed in | `methods`: the caller's, the newest first, each with `id`, `brand`, `last_four`, expiry, `state` (`active`, `expired`) and `schedules`, how many schedules that have not ended use it. An older process leaves `schedules` out, which never means none | `payments.myMethods` |
 | `DELETE /payments/methods/{id}`, signed in | 204: the method is out of use at once. Again is no error; one of somebody else is a 404 | `payments.removeMethod` |
 | No route, for another module: `paymentsapi::SavedMethods` | the method of an id with owner, provider, `state` (`active`, `expired`, `removed`), brand and last four digits; `None` when there never was one | `payments.savedMethod` |
-| No route, for another module: `paymentsapi::Payouts` | a payout by its id, and its lines page by page, see **Payouts** | `payments.payout`, `payments.payoutLines` |
+| No route, for another module: `paymentsapi::Payouts` | a payout by its id, and its lines page by page, see **Payouts**; and a pretended payout made on request | `payments.payout`, `payments.payoutLines`, `payments.pretend` |
 
 Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route. Charges and schedules have no route:
 see **Charging** and **Schedules**. `store` makes charges for the orders of subscriptions ([shop.md](shop.md)).
@@ -79,7 +79,9 @@ lost for the module too and only a lookup finds it.
   provider is armed): the paid charges and made refunds that are in no payout yet, the oldest 200, in one payout per
   currency, with a pretended fee of 15 in 1000 on a payment. Each is paid out once, by its reference. A choice adds a line
   of a payment nobody made. With nothing left, no payout is made. It is told by the ordinary webhook. The function behind it
-  (`fake_payouts::pretend`) also takes payments and refunds made outside the module, at most 200; no call hands any over yet.
+  (`fake_payouts::pretend`) also takes payments and refunds made outside the module, at most 200: `paymentsapi::Payouts::pretend` (`payments.pretend`),
+  which `store` calls for its pretended checkout. It answers the ids of the payouts made, none when nothing was new, and `Unavailable` with
+  `NO_PROVIDER` while the provider is not armed. It is never repeated by itself.
 
 Disputes, refunds made at the provider and payments paid later are moves of the tests (`pretended_outside.rs`).
 
@@ -394,7 +396,7 @@ the job of the thing it speaks of.
 
 What a provider paid out to the bank account, read line by line (`modules/payments/src/payouts.rs`) so that another module can find
 the payments behind a transfer. Only the pretended provider has payouts so far, made on request (see **Providers** above); Stripe lists none
-yet. No page shows them; `paymentsapi::Payouts` gives them out.
+yet. `paymentsapi::Payouts` gives them out, and the page Payouts of `store` shows them ([shop.md](shop.md)).
 
 - **A payout** gets its row from a webhook that says its contents are final, or from a sweep of the last 30 days, which also finds one that failed. The
   sweep runs at the start of the process, once a day, and within a minute after a key of another account is entered; a long list goes on where it was. One made by hand is left out, as the provider never tells what is in it.

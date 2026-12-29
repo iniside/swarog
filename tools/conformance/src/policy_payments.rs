@@ -38,6 +38,12 @@ const METHOD_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid ad
 
 const PAYOUT_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid admits only the 36-byte shape of hex digits and hyphens and the call answers as for a payout that does not exist for anything else before any statement; a bound lookup parameter that is never stored";
 
+const HANDED_BASIS: &str = "payments::fake_payouts::check caps it as a part of the first statements of Payouts::pretend, before the database is asked. Its CapCase drives Payouts::pretend ITSELF against a pool that cannot connect, so at the cap it does not answer Invalid and over it it does";
+
+const HANDED_CURRENCY_RATIONALE: &str = "a fixed shape, not free text: payments::fake_payouts::check admits exactly three ASCII capital letters and the call answers Invalid for anything else before any statement";
+
+const HANDED_KIND_RATIONALE: &str = "a closed vocabulary: paymentsapi::HandedKind, whose variants carry nothing, so any other word is refused when the request is read";
+
 /// The input policy of the payments operations that take text.
 pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let row = |method: &str, field: &str, exposure, policy| {
@@ -57,6 +63,10 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let schedule = |cap| InputPolicy::Validated {
         cap,
         basis: SCHEDULE_BASIS,
+    };
+    let handed_ref = InputPolicy::Validated {
+        cap: paymentsapi::MAX_HANDED_REF_BYTES,
+        basis: HANDED_BASIS,
     };
     let opaque = |rationale| InputPolicy::Opaque { rationale };
     let return_url = InputPolicy::Validated {
@@ -91,6 +101,10 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         wire("payments.moveSchedule", "reference", opaque(SCHEDULE_LOOKUP_RATIONALE)),
         wire("payments.payout", "payout_id", opaque(PAYOUT_ID_RATIONALE)),
         wire("payments.payoutLines", "payout_id", opaque(PAYOUT_ID_RATIONALE)),
+        wire("payments.pretend", "handed.currency", opaque(HANDED_CURRENCY_RATIONALE)),
+        wire("payments.pretend", "handed.kind", opaque(HANDED_KIND_RATIONALE)),
+        wire("payments.pretend", "handed.payment_ref", handed_ref.clone()),
+        wire("payments.pretend", "handed.refund_ref", handed_ref),
         wire("payments.refundCharge", "caller", opaque(CHARGE_LOOKUP_RATIONALE)),
         wire("payments.refundCharge", "key", opaque(CHARGE_LOOKUP_RATIONALE)),
         wire(
@@ -256,6 +270,24 @@ pub(crate) fn entry() -> Entry {
                         credential: None,
                         proves: &[("payments.refundCharge", "refund_key")],
                         probe: Arc::new(payments::conformance::conformance_refund_key_rejected),
+                    },
+                    CapCase {
+                        name: "payments handed payment",
+                        cap: paymentsapi::MAX_HANDED_REF_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.pretend", "handed.payment_ref")],
+                        probe: Arc::new(payments::conformance::conformance_handed_payment_rejected),
+                    },
+                    CapCase {
+                        name: "payments handed refund",
+                        cap: paymentsapi::MAX_HANDED_REF_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.pretend", "handed.refund_ref")],
+                        probe: Arc::new(payments::conformance::conformance_handed_refund_rejected),
                     },
                     CapCase {
                         name: "payments schedule caller",

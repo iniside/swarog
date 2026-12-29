@@ -1154,7 +1154,7 @@ or raises an attention row when the picking is already done. A refund that fails
 #### Payouts beside the orders
 
 `store` copies what the providers paid out from `payments` (**Payouts** in [payments.md](payments.md)) and puts each line beside its order
-(`modules/store/src/payouts.rs`, tables `store.payouts` and `store.payout_lines`). No page shows them yet. Nothing here moves money or changes an order.
+(`modules/store/src/payouts.rs`, tables `store.payouts` and `store.payout_lines`). Nothing here moves money or changes an order.
 
 - **Copying.** The event `payments.payout_changed` only makes a payout due. A worker asks how it stands and takes one page of lines per transaction,
   with the place to go on. It has a pass of its own, so a `payments` that does not answer delays no refund and no charge. Any error, a `NotFound` of an
@@ -1181,6 +1181,16 @@ or raises an attention row when the picking is already done. A refund that fails
   come to them yet. The orders of a provider count from the day (UTC) its first payout known here arrived, so a provider without payouts has none
   missing; an order paid before that day is shown only when the payout with it fails. For an order paid by a charge `payments` is asked for the
   provider of the charge, and until it answers the row has no `provider` and is no finding yet.
+- **The page Payouts** (section Shop, `modules/store/src/admin_payouts.rs`; a viewer reads, an operator presses) lists the payouts with net, fees,
+  differences and the state in plain words. One payout has its sums and its lines, each with a link to its order and with what does not fit and what to do
+  about it; both can show only differences. Sums of two currencies are never added. The number in the menu is the differences of the last 60 days
+  and the orders in no payout. "Check again" makes the walks due now.
+- **A provider that pays out once a month** makes most orders look missing between two payouts, as 14 days are fewer than its month. That is no fault, and
+  the page says so; nothing is to be done unless an order stays after the next payout.
+- **A pretended payout** (`modules/store/src/pretended_payout.rs`). Where the store's own pretended provider is registered, the page has a button that hands the payments and
+  refunds of its pretended checkout that are in no copied line to `Payouts::pretend`, the oldest 200 first. A chargeback is not handed over, only
+  the payment it took back. `payments` pays each out once, so a press after a lost answer, or before the copy is here, pays nothing twice.
+  A full 200 that bring nothing new, as a payout with them stays unread, are followed by the next 200 in the same press.
 
 #### What the customer chooses
 

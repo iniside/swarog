@@ -50,6 +50,22 @@ DATA.shop = (() => {
   secretNote: "Stripe test-mode keys, stored sealed and never shown back. The provider is registered once both are set; leave a field empty to keep its stored value",
   fields: ["Secret key (sk_test_…)", "Webhook signing secret (whsec_…)"] },
   ];
+  // store.payouts with store.payout_lines: what a provider paid out, and the order behind each line. Fees are what the provider kept.
+  const payouts = [
+{ id: "ppo-31", provider: "fake", ref: "po_fk_0031", arrives: "2026-12-21", currency: CUR, state: "complete", lines: [
+  { what: "Payment", order: "o-7c08", amount: 31900, fee: -479, ref: "pay_fk_9a1e", at: "2026-12-20 17:41" },
+  { what: "Payment", order: "o-79a0", amount: 38900, fee: -584, ref: "pay_fk_c409", at: "2026-12-19 16:09", diff: "did not pay the order", why: "A wrong amount, or a second payment of the same order. If the money is still here, give it back under Payment mismatches on the Orders page." },
+  { what: "Refund", order: "o-7b52", amount: -12900, fee: 0, ref: "pay_fk_8d20", at: "2026-12-20 10:10" },
+  { what: "Payment", order: "", amount: 4200, fee: -63, ref: "pay_fk_stray", at: "2026-12-20 12:00", diff: "no order", err: true, why: "Nobody here knows this payment. Look it up at the provider by its reference: it may be of another shop on the same account." },
+  { what: "Provider's fee", order: "", amount: -500, fee: 0, ref: "", at: "2026-12-20 23:59" },
+] },
+{ id: "ppo-30", provider: "fake", ref: "po_fk_0030", arrives: "2026-12-14", currency: CUR, state: "does not add up", tone: "warn", why: "The provider's lines do not add up to the transfer yet. They are read again by themselves; if it stays so for days, ask the provider.", net: 61070, lines: [] },
+{ id: "ppo-29", provider: "fake", ref: "po_fk_0029", arrives: "2026-12-07", currency: CUR, state: "failed", tone: "err", why: "The money did not arrive: the bank refused the transfer or the provider cancelled it. The provider normally sends this money again in another payout. Its orders are among its lines. One that is still in no payout more than 14 days after it was paid appears under \"Paid, but in no payout\".", lines: [
+  { what: "Payment", order: "o-7610", amount: 62000, fee: -930, ref: "pay_fk_1a07", at: "2026-12-05 22:48" },
+] },
+  ];
+  // store.payout_missing: paid more than 14 days ago and in no payout.
+  const missingPayouts = [{ order: "o-7610", provider: "fake", total: 62000, currency: CUR, paid: "2026-12-05 22:48", days: 15, why: "its payout failed" }];
   const shipments = [
 { order: "o-7c08", user: "MiraVoss", status: "awaiting", tracking: "", recipient: "Mira Voss", city: "Wroclaw", country: "PL", paid: true, at: "2026-12-20 17:41" },
 { order: "o-7b52", user: "kestrel", status: "shipped", tracking: "DPD-0049913320", recipient: "K. Estrel", city: "Gdansk", country: "PL", paid: true, at: "2026-12-19 15:20" },
@@ -91,5 +107,5 @@ fakeOrders: [
 ],
   };
   const money = (n, c) => (n / 100).toFixed(2) + " " + c;
-  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, shipments, fulfilJobs, erp, money };
+  return { currency: CUR, products, families, orders, mismatches, refunds, mismatchRefund, providers, payouts, missingPayouts, shipments, fulfilJobs, erp, money };
 })();

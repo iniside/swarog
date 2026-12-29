@@ -8,7 +8,7 @@ use std::time::Duration;
 use lifecycle::{Context, Module, ProcessWiring};
 use opsapi::Error;
 use paymentsapi::{
-    CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, NewCharge, Payout, PayoutCharge, PayoutLine,
+    CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, Handed, NewCharge, Payout, PayoutCharge, PayoutLine,
     PayoutLineKind, PayoutLinePage, PayoutLinesAnswer, PayoutState, Payouts, RefundAnswer,
 };
 use storeapi::{RecurringCharge, RecurringOrders};
@@ -100,6 +100,10 @@ impl Payouts for Till {
             lines: vec![line],
             next: None,
         }))
+    }
+
+    async fn pretend(&self, _: Vec<Handed>, _: bool) -> Result<Vec<String>, Error> {
+        unreachable!("nobody presses the button here")
     }
 }
 

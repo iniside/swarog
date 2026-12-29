@@ -15,9 +15,9 @@ use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
 use paymentsapi::{
-    CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, HeldMethodState, Interval, IntervalUnit, Methods,
-    NewCharge, NewSchedule, PayoutLinesAnswer, PayoutState, Payouts, ProviderStatus, Providers, SavedMethods,
-    SavingState, ScheduleAnswer, Schedules, GUEST_ACCOUNT,
+    CancelAnswer, Charge, ChargeAnswer, ChargeState, Charges, Handed, HandedKind, HeldMethodState, Interval,
+    IntervalUnit, Methods, NewCharge, NewSchedule, PayoutLinesAnswer, PayoutState, Payouts, ProviderStatus, Providers,
+    SavedMethods, SavingState, ScheduleAnswer, Schedules, GUEST_ACCOUNT,
 };
 
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
@@ -496,6 +496,19 @@ async fn a_payout_is_given_out(caller: Arc<dyn Caller>, pool: &sqlx::PgPool) {
     };
     assert_eq!((page.lines.len(), page.lines[0].net, page.next), (1, 5, None));
     assert_eq!(payouts.payout(CAT.to_owned()).await.unwrap(), None);
+    // The store hands over a payment of its pretended checkout, and again as the answer was lost.
+    let sale = Handed {
+        kind: HandedKind::Payment,
+        payment_ref: "fp_sale".into(),
+        refund_ref: None,
+        amount: 1_000,
+        currency: "PLN".into(),
+    };
+    let made = payouts.pretend(vec![sale.clone()], false).await.unwrap();
+    assert_eq!(made.len(), 1);
+    payouts.pretend(vec![sale], false).await.unwrap();
+    let held = "SELECT count(*) = 1 FROM payments.fake_payout_lines WHERE payment_ref = 'fp_sale'";
+    assert!(sqlx::query_scalar::<_, bool>(held).fetch_one(pool).await.unwrap());
 }
 
 /// Its owner sees and removes it, another module asks for it, and the job has the provider remove it.

@@ -139,7 +139,7 @@ impl PaymentsModule {
 
     fn payout_lookup(&self) -> Arc<PayoutLookup> {
         Arc::new(PayoutLookup {
-            pool: self.registry().pool.clone(),
+            registry: self.registry(),
         })
     }
 

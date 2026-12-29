@@ -394,6 +394,7 @@ async fn an_unarmed_provider_and_what_cannot_be_paid_out_make_nothing() {
     assert_eq!(refused.status, Status::Unavailable);
     let bad = [
         handed(HandedKind::Refund, &sale, None, 100),
+        handed(HandedKind::Payment, &sale, Some("of a refund"), 100),
         handed(HandedKind::Payment, &sale, None, 0),
         handed(HandedKind::Payment, "", None, 100),
         Handed {

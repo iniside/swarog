@@ -68,6 +68,7 @@ mod payment_methods;
 mod payments;
 mod payout_checks;
 mod payouts;
+mod pretended_payout;
 mod price_lists;
 mod prices;
 mod product_check;
@@ -551,6 +552,10 @@ impl Module for StoreModule {
                 "store.payout_missing_due_idx",
                 "CREATE INDEX payout_missing_due_idx ON store.payout_missing (next_attempt_at) \
                  WHERE next_attempt_at IS NOT NULL",
+            )
+            .index(
+                "store.payout_missing_paid_idx",
+                "CREATE INDEX payout_missing_paid_idx ON store.payout_missing (paid_at, order_id) WHERE provider IS NOT NULL",
             )
             .index(
                 "store.orders_paid_walk_idx",

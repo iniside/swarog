@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use opsapi::Status;
 use paymentsapi::{
-    ChargeState, PayoutCharge, PayoutLine, PayoutLineKind as Kind, PayoutReason, PayoutState, RefundState,
+    ChargeState, Handed, PayoutCharge, PayoutLine, PayoutLineKind as Kind, PayoutReason, PayoutState, RefundState,
 };
 use storeapi::{Order, OrderState};
 use storeevents::RefundReason;
@@ -31,6 +31,8 @@ pub(crate) struct Till {
     pub(crate) fails: Mutex<Option<Error>>,
     /// No call ever returns.
     hangs: AtomicBool,
+    /// What each press handed over, and whether it wanted the line that fits nothing.
+    pub(crate) pressed: Mutex<Vec<(Vec<Handed>, bool)>>,
 }
 
 impl Till {
@@ -92,6 +94,20 @@ impl Payouts for Till {
             lines: lines[from..to].to_vec(),
             next: (to < lines.len()).then_some(to as i64),
         }))
+    }
+
+    /// Pays each payment and refund out once, as `payments` does.
+    async fn pretend(&self, handed: Vec<Handed>, stray: bool) -> Result<Vec<String>, Error> {
+        self.here().await?;
+        let mut pressed = self.pressed.lock().unwrap();
+        let known: Vec<Handed> = pressed.iter().flat_map(|(handed, _)| handed.clone()).collect();
+        let fresh = handed.iter().any(|h| !known.contains(h));
+        pressed.push((handed, stray));
+        Ok(if fresh {
+            vec![format!("ppo-{}", pressed.len())]
+        } else {
+            Vec::new()
+        })
     }
 }
 

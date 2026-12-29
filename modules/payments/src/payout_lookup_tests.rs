@@ -1,5 +1,6 @@
 //! What is given out of payouts, over the test database.
 
+use sqlx::PgPool;
 use testdb::test_pool;
 
 use super::*;
@@ -37,6 +38,12 @@ async fn payout(pool: &PgPool, state: &str, lines: i32) -> String {
     id
 }
 
+fn lookup(pool: &PgPool) -> PayoutLookup {
+    PayoutLookup {
+        registry: Arc::new(Registry::built_in(pool.clone(), None)),
+    }
+}
+
 async fn page(lookup: &PayoutLookup, id: &str, after: Option<i64>, limit: u32) -> PayoutLinePage {
     match lookup.payout_lines(id.to_owned(), after, limit).await.unwrap() {
         PayoutLinesAnswer::Lines(page) => page,
@@ -48,7 +55,7 @@ async fn page(lookup: &PayoutLookup, id: &str, after: Option<i64>, limit: u32) -
 async fn a_payout_is_shown_with_its_state_and_reason_and_an_unknown_one_is_none() {
     let Some(pool) = test_pool().await else { return };
     migrated(&pool).await;
-    let lookup = PayoutLookup { pool: pool.clone() };
+    let lookup = lookup(&pool);
     let id = payout(&pool, "reading", 0).await;
     let expected = Payout {
         id: id.clone(),
@@ -82,7 +89,7 @@ async fn a_payout_is_shown_with_its_state_and_reason_and_an_unknown_one_is_none(
 async fn lines_are_given_only_of_a_payout_that_has_closed() {
     let Some(pool) = test_pool().await else { return };
     migrated(&pool).await;
-    let lookup = PayoutLookup { pool: pool.clone() };
+    let lookup = lookup(&pool);
     for state in ["reading", "failed"] {
         let id = payout(&pool, state, 2).await;
         let lines = lookup.payout_lines(id, None, 10).await.unwrap();
@@ -104,7 +111,7 @@ async fn lines_are_given_only_of_a_payout_that_has_closed() {
 async fn lines_come_in_pages_without_a_gap_and_a_line_names_its_charge() {
     let Some(pool) = test_pool().await else { return };
     migrated(&pool).await;
-    let lookup = PayoutLookup { pool: pool.clone() };
+    let lookup = lookup(&pool);
     let other = payout(&pool, "closed", 3).await;
     let id = payout(&pool, "closed", MAX_PAYOUT_LINES as i32 + 1).await;
     let all: Vec<String> = (1..=MAX_PAYOUT_LINES + 1).map(|n| format!("l{n}")).collect();

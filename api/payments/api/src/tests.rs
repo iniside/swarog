@@ -114,7 +114,8 @@ fn a_schedule_has_no_route_and_can_be_asked_for_again() {
     assert!(wire.iter().all(|op| op.retry_mode == RetryMode::OnceAfterReconnect));
 }
 
-/// No route leads to a payout; both calls only read.
+/// No route leads to a payout. The two that only read can be asked again; making a pretended one is never repeated by itself, as the
+/// repeat would say that nothing was made.
 #[test]
 fn a_payout_has_no_route_and_can_be_asked_for_again() {
     assert!(payouts_rpc::route_bindings().is_empty());
@@ -124,7 +125,14 @@ fn a_payout_has_no_route_and_can_be_asked_for_again() {
         .collect();
     modes.sort_by_key(|(method, _)| *method);
     let again = RetryMode::OnceAfterReconnect;
-    assert_eq!(modes, [("payments.payout", again), ("payments.payoutLines", again)]);
+    assert_eq!(
+        modes,
+        [
+            ("payments.payout", again),
+            ("payments.payoutLines", again),
+            ("payments.pretend", RetryMode::Never)
+        ]
+    );
 }
 
 /// Words of a later process, and a line with nothing but what every line has.

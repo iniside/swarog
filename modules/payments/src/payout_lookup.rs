@@ -1,14 +1,16 @@
 //! What another module is told of a payout when it asks. The lines are given out only when `closed_at` is set, as
 //! `payouts_schema` wants it.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use opsapi::Error;
-use paymentsapi::{Payout, PayoutLine, PayoutLinePage, PayoutLinesAnswer, Payouts, MAX_PAYOUT_LINES};
+use paymentsapi::{Handed, Payout, PayoutLine, PayoutLinePage, PayoutLinesAnswer, Payouts, MAX_PAYOUT_LINES};
 use serde::Deserialize;
-use sqlx::PgPool;
 
+use crate::fake_payouts;
 use crate::methods::is_uuid;
-use crate::registry::internal;
+use crate::registry::{internal, Registry};
 
 macro_rules! utc {
     ($column:literal) => {
@@ -61,7 +63,7 @@ struct Row {
 }
 
 pub(crate) struct PayoutLookup {
-    pub(crate) pool: PgPool,
+    pub(crate) registry: Arc<Registry>,
 }
 
 #[async_trait]
@@ -72,7 +74,7 @@ impl Payouts for PayoutLookup {
         }
         let row: Option<String> = sqlx::query_scalar(PAYOUT_SQL)
             .bind(payout_id)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.registry.pool)
             .await
             .map_err(internal)?;
         row.map(|row| serde_json::from_str(&row)).transpose().map_err(internal)
@@ -93,7 +95,7 @@ impl Payouts for PayoutLookup {
             .bind(payout_id)
             .bind(after.unwrap_or(0))
             .bind(limit as i64 + 1)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&self.registry.pool)
             .await
             .map_err(internal)?;
         let lines = match row {
@@ -108,6 +110,10 @@ impl Payouts for PayoutLookup {
             next: rows.last().filter(|_| more).map(|row| row.seq),
             lines: rows.into_iter().map(|row| row.line).collect(),
         }))
+    }
+
+    async fn pretend(&self, handed: Vec<Handed>, stray: bool) -> Result<Vec<String>, Error> {
+        fake_payouts::pretend(&self.registry, &handed, stray).await
     }
 }
 

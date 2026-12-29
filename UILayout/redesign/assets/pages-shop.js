@@ -161,6 +161,53 @@ render: () => {
 },
   };
 
+  // ---------- store: payouts ----------
+  const payoutSum = (p, of) => p.lines.reduce((n, l) => n + of(l), 0);
+  const payoutFees = p => payoutSum(p, l => l.what === "Provider's fee" ? l.amount : l.fee);
+  const payoutNet = p => p.net ?? payoutSum(p, l => l.amount + l.fee);
+  const payoutDiffs = p => p.lines.filter(l => l.diff).length;
+  const sumCell = (n, c) => `<span class="mono">${m(n, c)}</span>`;
+  const lineSum = (p, n) => p.lines.length ? sumCell(n, p.currency) : dash;
+  const orderLink = id => id ? `<a class="mono" href="store-orders.html">${esc(id)}</a>` : dash;
+  const payoutState = p => badge(p.state, p.tone || "ok") + (p.why ? sub(esc(p.why)) : "");
+  const onlyDiffs = () => P.pick("payShow", "Show", ["only differences"], P.payShow);
+  const payoutDetail = p => {
+const lines = p.lines.filter(l => !P.payShow || l.diff);
+const facts = panel({ c: { module: "store", point: "entity.payout.tab", prim: "PropertyList" }, title: "What the transfer is made of",
+  body: `<div style="padding:12px 14px">${p.why ? `<div class="banner ${p.tone}">${icon("alert")} ${esc(p.why)}</div>` : ""}${props([
+    ["Payments", lineSum(p, payoutSum(p, l => l.what === "Payment" ? l.amount : 0))], ["Refunds", lineSum(p, payoutSum(p, l => l.what === "Refund" ? l.amount : 0))],
+    ["Fees of the provider", lineSum(p, payoutFees(p))], ["To the bank", sumCell(payoutNet(p), p.currency)], ["Lines", String(p.lines.length)], ["Differences", String(payoutDiffs(p))], ["Reference at the provider", mono(p.ref)]])}</div>` });
+const t = panel({ c: { module: "store", point: "entity.payout.tab", prim: "DataTable" }, flush: true, title: "Lines",
+  body: table({ filters: [onlyDiffs()],
+    cols: [{ label: "What" }, { label: "Order" }, { label: "Amount", num: true }, { label: "Fee", num: true }, { label: "To the bank", num: true }, { label: "Does it fit", wrap: true }, { label: "Payment at the provider" }, { label: "Made" }],
+    rows: lines.map(l => [l.what, orderLink(l.order), sumCell(l.amount, p.currency), sumCell(l.fee, p.currency), sumCell(l.amount + l.fee, p.currency),
+      l.diff ? badge(l.diff, l.err ? "err" : "warn") + sub(esc(l.why)) : l.order ? badge("fits", "ok") : none("needs no order"), l.ref ? `<span class="tag">${esc(l.ref)}</span>` : dash, dim(l.at)]),
+    total: `${lines.length} lines`, page: "1 / 1" }) });
+return P.head(`Payout of ${m(payoutNet(p), p.currency)}`, `${p.provider} · arrives ${p.arrives}`, badge(p.state, p.tone || "ok")) + `<div class="stack">${facts}${t}</div>`;
+  };
+  P.storePayouts = {
+meta: { nav: "store.payouts", crumbs: [shop, ["Payouts"]] },
+render: () => {
+  const one = S.payouts.find(p => p.id === qs().get("p"));
+  if (one) return payoutDetail(one);
+  const list = S.payouts.filter(p => !P.payShow || payoutDiffs(p));
+  const t = panel({ c: pg("store", "DataTable"), flush: true, title: "Payouts", meta: "last checked again 2026-12-20 03:10 UTC",
+    tools: `<button class="btn sm" onclick="UI.toast('The differences of the last 60 days and the paid orders are checked again')">${icon("refresh")} Check again</button>`,
+    body: table({ filters: [onlyDiffs()],
+      cols: [{ label: "Arrives" }, { label: "Provider" }, { label: "To the bank", num: true }, { label: "Fees", num: true }, { label: "Differences", num: true }, { label: "State", wrap: true }],
+      rows: list.map(p => [`<a href="store-payouts.html?p=${p.id}">${p.arrives}</a>`, mono(p.provider), sumCell(payoutNet(p), p.currency), lineSum(p, payoutFees(p)),
+        payoutDiffs(p) ? badge(String(payoutDiffs(p)), "err") : "0", payoutState(p)]), page: "1 / 1" })
+      + `<div class="muted" style="font-size:12px;padding:8px 14px">A payout is one transfer to the bank account, for many orders at once and less the provider's fees. It is complete when all its lines are here and add up to the transfer. Open one to see its orders.</div>` });
+  const miss = panel({ c: pg("store", "DataTable"), flush: true, title: "Paid, but in no payout",
+    body: table({ cols: [{ label: "Order" }, { label: "Provider" }, { label: "Paid", num: true }, { label: "Paid at" }, { label: "Days ago", num: true }, { label: "Why" }],
+      rows: S.missingPayouts.map(x => [orderLink(x.order), mono(x.provider), sumCell(x.total, x.currency), dim(x.paid), String(x.days), badge(x.why, "err")]), total: `${S.missingPayouts.length} order`, page: "1 / 1" })
+      + `<div class="muted" style="font-size:12px;padding:8px 14px">Orders paid more than 14 days ago whose money no payout brought. With a provider that pays out once a month most orders are here until its next payout, and that is no fault. If one stays longer, look its payment up at the provider.</div>` });
+  const pretend = panel({ c: pg("store", "Form"), title: "Pretended payout",
+    body: `<div style="padding:12px 14px"><div class="muted" style="font-size:12px;margin-bottom:8px">Puts the payments and refunds of the pretended checkout that are in no payout yet, the oldest first and at most 200 at once, into one payout per currency, together with the pretended charges. No money moves, and nothing is paid out twice. Shown only while the pretended provider is on.</div>${UI.form({ actions: false, fields: [{ label: "Add a line that fits no order", type: "select", typeName: "enum", value: "no", options: ["no", "yes"] }] })}<button class="btn primary" onclick="UI.toast('Made 1 pretended payout')">Make a pretended payout</button></div>` });
+  return P.head("Payouts", "What the payment providers sent to the bank account, and the orders it was for.", "") + `<div class="stack">${t}${miss}${pretend}</div>`;
+},
+  };
+
   // ---------- shipping ----------
   P.markShipped = id => UI.modal(`${frag({ module: "shipping", point: "page", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("send")}</div><div><h2>Mark ${esc(id)} shipped</h2><div class="muted" style="font-size:12px">The buyer sees the tracking number in My orders.</div></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
 { label: "Tracking number", required: true, mono: true, value: "", help: "At most 128 bytes. Replaying the same request (same idempotency key) is a no-op; a new request with the same tracking is a conflict (already shipped with this tracking); a new tracking number replaces the old one." },

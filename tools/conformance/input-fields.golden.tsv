@@ -409,6 +409,10 @@ payments.moveSchedule	first_day	wire
 payments.moveSchedule	reference	wire
 payments.payout	payout_id	wire
 payments.payoutLines	payout_id	wire
+payments.pretend	handed.currency	wire
+payments.pretend	handed.kind	wire
+payments.pretend	handed.payment_ref	wire
+payments.pretend	handed.refund_ref	wire
 payments.refundCharge	caller	wire
 payments.refundCharge	key	wire
 payments.refundCharge	refund_key	wire

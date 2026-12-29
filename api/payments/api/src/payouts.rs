@@ -137,6 +137,32 @@ pub enum PayoutLinesAnswer {
     NoSuchPayout,
 }
 
+/// The most payments and refunds one call of [`Payouts::pretend`] takes.
+pub const MAX_HANDED: usize = 200;
+/// The most bytes of a reference in [`Handed`].
+pub const MAX_HANDED_REF_BYTES: usize = 255;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandedKind {
+    Payment,
+    Refund,
+}
+
+/// A payment or refund another module made at a pretended provider of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handed {
+    pub kind: HandedKind,
+    /// The payment, also for a refund. What a payout holds is told apart by the references, so they never repeat.
+    pub payment_ref: String,
+    /// Names the refund; needed for one, and none for a payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_ref: Option<String>,
+    /// In minor units and above 0, also for a refund.
+    pub amount: i64,
+    pub currency: String,
+}
+
 /// The payouts of the providers, for another module, by calls without a route. The event `payments.payout_changed` tells
 /// when to ask.
 ///
@@ -154,4 +180,10 @@ pub trait Payouts: Send + Sync {
     #[retry_safe]
     async fn payout_lines(&self, payout_id: String, after: Option<i64>, limit: u32)
         -> Result<PayoutLinesAnswer, Error>;
+
+    /// Makes pretended payouts, one per currency, of what is handed over and of the pretended payments of `payments` itself,
+    /// and gives their references: none when nothing is left to pay out. What an earlier payout has is left out, so a repeat
+    /// pays nothing twice. `stray` adds a line of a payment nobody made. At most [`MAX_HANDED`] at once.
+    /// `Status::Unavailable` with [`crate::NO_PROVIDER`] when the pretended provider is not armed.
+    async fn pretend(&self, handed: Vec<Handed>, stray: bool) -> Result<Vec<String>, Error>;
 }
