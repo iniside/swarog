@@ -16,6 +16,8 @@ mod admin;
 mod admin_tests;
 pub mod conformance;
 mod projection;
+#[cfg(test)]
+mod projection_tests;
 mod review;
 #[cfg(test)]
 mod review_tests;

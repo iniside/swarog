@@ -149,7 +149,7 @@ async fn over_cap_credential_is_400_before_any_store_work() {
 // Live-DB: mint -> login round trip, the no-oracle 401, and digest preservation.
 // ============================================================================
 
-async fn wired_with_guest(pool: &PgPool) -> (Context, Arc<Service>) {
+pub(super) async fn wired_with_guest(pool: &PgPool) -> (Context, Arc<Service>) {
     let (ctx, svc) = wired(pool).await;
     let mut registry = Providers::default();
     registry.insert(GUEST, crate::guest::guest_credentials(Store { pool: pool.clone() }));

@@ -52,7 +52,10 @@ fn origin_matches_prefix_and_subtree_not_sibling() {
 #[test]
 fn the_session_prefix_does_not_capture_the_session_operations() {
     let t = table(&[("/accounts/session", "127.0.0.1:8084")]);
-    assert_eq!(origin(&t, "/accounts/session/refresh"), Some("http://127.0.0.1:8084"));
+    for route in ["refresh", "guest/register"] {
+        let path = format!("/accounts/session/{route}");
+        assert_eq!(origin(&t, &path), Some("http://127.0.0.1:8084"), "{route}");
+    }
     assert_eq!(origin(&t, "/accounts/sessions"), None);
     assert_eq!(origin(&t, "/accounts/sessions/revoke"), None);
 }

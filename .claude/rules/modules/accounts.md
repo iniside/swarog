@@ -59,7 +59,8 @@ paths:
   verifiers refuse as an access token. Endpoints, errors and the Lore relying-party advice:
   `docs/reference/accounts-oidc.md`. The shop page signs in through `/accounts/session` (`web/shop.rs`), which exists only with
   `ACCOUNTS_SHOP_CLIENT_ID`, `_ORIGINS` and `_BASE_URL` set: the refresh token is an HttpOnly cookie no answer or log
-  repeats, and a new route there goes into its `router`, above the `.layer` calls, behind `guard`. Its password reset mails a one-time link through `mail.send_requested` (`service_reset.rs`,
+  repeats, and a new route there goes into its `router`, above the `.layer` calls, behind `guard`. A guest registers on
+  `guest/register` and stays the same user (`service_identities.rs`, which also links identities): `user.promoted` with `password`. Its password reset mails a one-time link through `mail.send_requested` (`service_reset.rs`,
   `account_mail.rs`, `store/one_time.rs`); every write of a password hash ends the user's one-time tokens. `wallet` grants starter
   currency on `user.promoted` (and non-guest `user.registered`) when configured.
   Self-delete: `begin` mints/upserts a confirmation ticket (a repeat returns the same

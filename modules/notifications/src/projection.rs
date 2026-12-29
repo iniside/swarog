@@ -178,6 +178,10 @@ pub(crate) fn wallet_credit_body(e: &walletevents::Changed) -> String {
 }
 
 pub(crate) fn promoted_body(e: &accountsevents::UserPromoted) -> String {
+    if e.to_provider == accountsevents::providers::PASSWORD {
+        return "You can now sign in with your email and password. Everything from your visit as a guest is kept."
+            .to_string();
+    }
     format!(
         "Your guest account is now a permanent {} account. Your progress is saved.",
         e.to_provider

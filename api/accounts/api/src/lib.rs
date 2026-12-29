@@ -587,7 +587,8 @@ pub trait Auth: Send + Sync {
 
     /// Federated (external identity provider) login: verifies `credential` with the
     /// named `provider` and logs the user in, provisioning on first sight (implicit
-    /// registration, emitting `user.registered` then). An over-long provider name
+    /// registration, emitting `user.registered` then), but never for `guest`: a guest who
+    /// registered holds no device secret any more and is `Unauthorized`. An over-long provider name
     /// (checked first, before the name is ever used as a lookup key), a provider name
     /// this build cannot verify, an empty or over-long credential → `Invalid` (400); a
     /// provider this build can verify but this deployment did not configure, or an

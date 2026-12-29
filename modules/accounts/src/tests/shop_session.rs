@@ -14,10 +14,11 @@ use crate::web::shop::{self, ShopConfig, DEFAULT_VERIFICATION_MAILS, MARKER_HEAD
 
 const ORIGIN: &str = "https://shop.test";
 const AGENT: &str = "KovanBrowser/1.0";
-const ROUTES: [&str; 10] = [
+const ROUTES: [&str; 11] = [
     "register",
     "login",
     "guest",
+    "guest/register",
     "refresh",
     "logout",
     "password",
@@ -649,6 +650,7 @@ async fn the_routes_share_the_sign_in_bucket() {
         ("login", None, json!({ "email": "a@b.c", "password": "no" })),
         ("register", None, json!({ "email": "a@b.c", "password": "no" })),
         ("guest", None, json!({})),
+        ("guest/register", None, json!({})),
         ("refresh", Some(&cookie), json!({})),
         ("logout", Some(&cookie), json!({})),
         ("password", None, json!({})),

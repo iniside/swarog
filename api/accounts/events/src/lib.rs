@@ -41,13 +41,15 @@ pub static USER_REGISTERED: LazyLock<EventType<UserRegistered>> =
     LazyLock::new(|| define("user.registered", 1, HistoryPolicy::MinRetention { days: 7 }));
 
 /// Fires when a user that held ONLY guest identities gains its first non-guest
-/// identity — the promotion a consumer treats as "this user became real". Emitted
-/// in the same transaction as the identity row, so it is durable iff the link is.
+/// identity, by linking one or by registering with an email and a password — the promotion
+/// a consumer treats as "this user became real". Emitted in the same transaction as the
+/// identity row, so it is durable iff that is. Told once per user.
 ///
 /// `from_provider` is the constant `"guest"`: guest is the only promotable state this
 /// build ships, and the emit condition is "had no non-guest identity", which today can
 /// only mean guest-only. A second promotable origin would carry its own name here.
-/// `to_provider` is the `accounts.identities.provider` value just linked.
+/// `to_provider` is the `accounts.identities.provider` value just gained, `password` for a
+/// guest who registered.
 ///
 /// `Serialize`/`Deserialize` are load-bearing: the durable transport collapses the
 /// payload to JSON at the `emit_tx`/`on_tx` boundary.

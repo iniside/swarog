@@ -68,6 +68,7 @@ mod providers;
 mod secret;
 mod service_contacts;
 mod service_customer;
+mod service_identities;
 mod service_password;
 mod service_pats;
 mod service_profile;
@@ -99,7 +100,7 @@ use crate::providers::{
     CredentialVerifier, ProviderConfig, Providers, Resolution, VerifiedSubject, VerifyError, GUEST,
 };
 use crate::service_password::check_chosen_password;
-use crate::store::{LinkOutcome, Store, StoreError, User};
+use crate::store::{Store, StoreError, User};
 use crate::web::session::NewBrowserSession;
 
 /// Input caps enforced before any expensive verifier, Argon2, RPC, or database work.
@@ -635,12 +636,20 @@ fn internal<E: std::fmt::Display>(e: E) -> Error {
     Error::internal(e.to_string())
 }
 
+/// The one answer to a federated credential that signs nobody in.
+fn rejected_credential() -> Error {
+    Error::unauthorized("invalid credential")
+}
+
 /// A mint the identity stamp refused: with a verified hash, that hash was replaced (an
-/// operator reset) after it was checked, answered like a wrong password; without one,
-/// the identity is gone, which no login path leaves behind.
-fn stamp_refused(secret_hash: Option<&str>) -> Error {
+/// operator reset) after it was checked, answered like a wrong password; without one, the
+/// identity is gone. A guest's goes when the guest registers ([`Service::register_guest`]),
+/// so its device secret is a rejected credential; no path removes another provider's.
+fn stamp_refused(provider: &str, secret_hash: Option<&str>) -> Error {
     if secret_hash.is_some() {
         Error::unauthorized("invalid credentials")
+    } else if provider == GUEST {
+        rejected_credential()
     } else {
         Error::internal("no identity to mint a session through")
     }
@@ -820,7 +829,7 @@ impl Service {
             .await
             .map_err(internal)?;
         if !stamped {
-            return Err(stamp_refused(secret_hash));
+            return Err(stamp_refused(provider, secret_hash));
         }
         Ok(session)
     }
@@ -952,7 +961,7 @@ impl Service {
             .await
             .map_err(internal)?;
         if !stamped {
-            return Err(stamp_refused(Some(&verified.hash)));
+            return Err(stamp_refused(providers::PASSWORD, Some(&verified.hash)));
         }
         if let Some(old) = replaces {
             self.store
@@ -1254,7 +1263,8 @@ impl Service {
 
     /// Locks the external identity, re-reads under that lock and creates at most one
     /// user (with its durable `user.registered`) inside `tx`. The caller rolls back
-    /// on `Err`.
+    /// on `Err`. Only [`Service::create_guest_for`], which brings the `secret_hash`, makes a
+    /// guest: a returning one whose identity is gone since it was verified is refused.
     async fn external_user_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1275,6 +1285,9 @@ impl Service {
             .map_err(internal)?
         {
             return Ok((p, false));
+        }
+        if provider == GUEST && secret_hash.is_none() {
+            return Err(rejected_credential());
         }
         let p = match self
             .store
@@ -1316,107 +1329,13 @@ impl Service {
             Ok(v) => Ok(v),
             Err(VerifyError::Rejected(err)) => {
                 tracing::warn!(%provider, %err, "federated credential rejected");
-                Err(Error::unauthorized("invalid credential"))
+                Err(rejected_credential())
             }
             Err(VerifyError::Infra(err)) => {
                 tracing::warn!(%provider, %err, "identity provider unavailable");
                 Err(Error::unavailable("identity provider unavailable"))
             }
         }
-    }
-
-    /// Attaches an already-verified identity to an EXISTING user: the single
-    /// tx-owning, lock-taking, emit-owning authority for linking (the `link` op and
-    /// the Epic web-OAuth callback both come here; neither opens a transaction).
-    ///
-    /// Lock ORDER is part of the contract: the USER lock first, the identity lock
-    /// second. The identity lock alone serializes writers of one `(provider,
-    /// subject)`, which two links of different providers to the same user never
-    /// share — without the user lock both would read "no non-guest identity" under
-    /// READ COMMITTED and both would emit `user.promoted`. Any future site taking
-    /// both takes them in this order (`external_login` takes only the identity lock,
-    /// since it creates a user rather than mutating one).
-    ///
-    /// The promotion decision is made HERE, from state read under those locks before
-    /// the insert, and its event rides the same transaction as the identity row.
-    ///
-    /// An agent is `Forbidden` here, under the user lock and before any identity row: an
-    /// agent holds no login of its own, whichever path asks to link one.
-    pub(crate) async fn link_identity(
-        &self,
-        user_id: &str,
-        provider: &str,
-        subject: &str,
-    ) -> Result<LinkOutcome, Error> {
-        let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.store.lock_user_tx(&mut tx, user_id).await.map_err(internal)?;
-        match self.store.parent_of_tx(&mut tx, user_id).await {
-            Ok(None) => {}
-            Ok(Some(_)) => {
-                tx.rollback().await.ok();
-                return Err(Error::forbidden(AGENT_HAS_NO_CREDENTIALS));
-            }
-            Err(e) => {
-                tx.rollback().await.ok();
-                return Err(internal(e));
-            }
-        }
-        self.store
-            .lock_identity_tx(&mut tx, provider, subject)
-            .await
-            .map_err(internal)?;
-        let had_real = match self.store.has_real_identity_tx(&mut tx, user_id).await {
-            Ok(had_real) => had_real,
-            Err(e) => {
-                tx.rollback().await.ok();
-                return Err(internal(e));
-            }
-        };
-        let outcome = match self.store.link_identity_tx(&mut tx, user_id, provider, subject).await {
-            Ok(outcome) => outcome,
-            Err(StoreError::Taken) => {
-                tx.rollback().await.ok();
-                return Err(Error::conflict("identity already linked to another user"));
-            }
-            // Linking writes no user row, so the handle mint is not on this path.
-            Err(StoreError::HandleExhausted) => {
-                tx.rollback().await.ok();
-                return Err(Error::internal("link cannot exhaust a handle"));
-            }
-            Err(StoreError::Db(e)) => {
-                tx.rollback().await.ok();
-                return Err(internal(e));
-            }
-        };
-        if outcome == LinkOutcome::Linked && !had_real && provider != GUEST {
-            if let Err(err) = self.emit_promoted_tx(&mut tx, user_id, provider).await {
-                tx.rollback().await.ok();
-                return Err(err);
-            }
-        }
-        tx.commit().await.map_err(internal)?;
-        Ok(outcome)
-    }
-
-    /// Appends the `user.promoted` durable event on the caller's tx.
-    async fn emit_promoted_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        user_id: &str,
-        to_provider: &str,
-    ) -> Result<(), Error> {
-        self.bus
-            .emit_tx(
-                AnyTx::new(&mut **tx),
-                &accountsevents::USER_PROMOTED,
-                &accountsevents::UserPromoted {
-                    user_id: user_id.to_string(),
-                    from_provider: GUEST.to_string(),
-                    to_provider: to_provider.to_string(),
-                },
-            )
-            .await
-            .map_err(internal)
     }
 
     /// Suspends `user_id` on behalf of `by` (`operator:<login>` or
@@ -1940,6 +1859,21 @@ impl accountsapi::TokenState for Service {
 
 /// The bodies of the login operations, shared with the shop's session routes (`web/shop.rs`).
 impl Service {
+    /// The normalised `email` of a registration while those are open and neither field is empty or over its cap.
+    fn registrable(&self, email: &str, password: &str) -> Result<String, Error> {
+        if !self.open_registration {
+            return Err(Error::not_found("registration is not enabled"));
+        }
+        let email = normalize_email(email);
+        if email.is_empty() || password.is_empty() {
+            return Err(Error::invalid("email and password are required"));
+        }
+        if !email_within_cap(&email) || !password_within_cap(password) {
+            return Err(Error::invalid("email or password too long"));
+        }
+        Ok(email)
+    }
+
     /// With a `language`, one of [`accountsapi::CUSTOMER_LANGUAGES`], the account starts with a customer profile in it.
     pub(crate) async fn register_for(
         &self,
@@ -1949,16 +1883,7 @@ impl Service {
         language: Option<&str>,
         client: LoginClient<'_>,
     ) -> Result<accountsapi::Session, Error> {
-        if !self.open_registration {
-            return Err(Error::not_found("registration is not enabled"));
-        }
-        let email = normalize_email(&email);
-        if email.is_empty() || password.is_empty() {
-            return Err(Error::invalid("email and password are required"));
-        }
-        if !email_within_cap(&email) || !password_within_cap(&password) {
-            return Err(Error::invalid("email or password too long"));
-        }
+        let email = self.registrable(&email, &password)?;
         if !client_id_within_cap(client.client_id) {
             return Err(invalid_client());
         }

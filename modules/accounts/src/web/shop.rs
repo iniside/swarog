@@ -1,4 +1,4 @@
-//! The shop page's session routes under `/accounts/session`: register, sign in, guest, refresh, sign
+//! The shop page's session routes under `/accounts/session`: register, also as a guest, sign in, guest, refresh, sign
 //! out, change the password, set a forgotten one and verify the contact email by mail. A session is answered as its access token only; the
 //! refresh token is an HttpOnly cookie scoped to these routes, so no script ever holds it. They exist only when `ACCOUNTS_SHOP_*` is set
 //! ([`ShopConfig`]). [`guard`] wraps every route of [`router`].
@@ -183,6 +183,7 @@ pub(crate) fn router(svc: Arc<Service>, cookie_secure: bool, limiter: Arc<LoginL
         .route("/accounts/session/register", post(register))
         .route("/accounts/session/login", post(login))
         .route("/accounts/session/guest", post(create_guest))
+        .route("/accounts/session/guest/register", post(register_guest))
         .route("/accounts/session/refresh", post(refresh))
         .route("/accounts/session/logout", post(logout))
         .route("/accounts/session/password", post(change_password))
@@ -381,6 +382,23 @@ impl Shop {
             .await
     }
 
+    /// Mails a verification link to the contact email of a user who just registered, by a task of its own, so it can
+    /// neither fail nor delay the registration.
+    fn mail_registered(self: &Arc<Self>, user_id: String) {
+        const MAIL: &str = "registration mail";
+        let Ok(slot) = self.verification_slots.clone().try_acquire_owned() else {
+            tracing::warn!("shop {MAIL}: too many at once, no mail was sent");
+            return;
+        };
+        let shop = self.clone();
+        mail_later(slot, MAIL, async move {
+            match shop.svc.count_verification_request(&user_id).await? {
+                Some(request) => shop.mail_verification(&request).await,
+                None => Ok(()),
+            }
+        });
+    }
+
     /// Mints through `mint` for the shop's client, recording the caller's browser and address.
     async fn mint<F>(&self, what: &str, peer: SocketAddr, headers: &HeaderMap, jar: &CookieJar, mint: F) -> Response
     where
@@ -408,6 +426,14 @@ struct RegisterBody {
     display_name: String,
     #[serde(default, deserialize_with = "present")]
     language: Option<String>,
+}
+
+/// No public name: the guest has one, and it stays.
+#[derive(Deserialize)]
+struct RegisterGuestBody {
+    email: String,
+    password: String,
+    language: String,
 }
 
 /// A field that may be missing but, unlike a plain `Option`, not `null`.
@@ -479,8 +505,19 @@ fn public_name(given: &str, email: &str) -> Result<String, Error> {
     Ok(name.to_string())
 }
 
-/// Registers and signs in. The contact email's verification mail is written after the account is, by a task of
-/// its own, so it can neither fail nor delay the registration.
+/// `email` normalised, when mail can go to it and `language` is one a customer may have.
+fn registration_email(email: &str, language: Option<&str>) -> Result<String, Error> {
+    let email = normalize_email(email);
+    if !is_email(&email) {
+        return Err(Error::invalid("not an email address"));
+    }
+    if language.is_some_and(|l| !accountsapi::CUSTOMER_LANGUAGES.contains(&l)) {
+        return Err(Error::invalid("unknown language"));
+    }
+    Ok(email)
+}
+
+/// Registers and signs in.
 async fn register(
     State(shop): State<Arc<Shop>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -495,17 +532,10 @@ async fn register(
         Ok(form) => form,
         Err(e) => return refused("register", e),
     };
-    let email = normalize_email(&form.email);
-    if !is_email(&email) {
-        return refused("register", Error::invalid("not an email address"));
-    }
-    if form
-        .language
-        .as_deref()
-        .is_some_and(|l| !accountsapi::CUSTOMER_LANGUAGES.contains(&l))
-    {
-        return refused("register", Error::invalid("unknown language"));
-    }
+    let email = match registration_email(&form.email, form.language.as_deref()) {
+        Ok(email) => email,
+        Err(e) => return refused("register", e),
+    };
     let name = match public_name(&form.display_name, &email) {
         Ok(name) => name,
         Err(e) => return refused("register", e),
@@ -515,20 +545,46 @@ async fn register(
             .svc
             .register_for(email, form.password, name, form.language.as_deref(), client)
             .await?;
-        const MAIL: &str = "registration mail";
-        match shop.verification_slots.clone().try_acquire_owned() {
-            Ok(slot) => {
-                let (shop, user_id) = (shop.clone(), session.user_id.clone());
-                mail_later(slot, MAIL, async move {
-                    match shop.svc.count_verification_request(&user_id).await? {
-                        Some(request) => shop.mail_verification(&request).await,
-                        None => Ok(()),
-                    }
-                });
-            }
-            Err(_) => tracing::warn!("shop {MAIL}: too many at once, no mail was sent"),
-        }
+        shop.mail_registered(session.user_id.clone());
         Ok(session)
+    })
+    .await
+}
+
+/// Makes the bearer, a guest, an account with an email and a password: the same user, in a new session, the only
+/// one left. A refusal leaves the guest and their session as they were.
+async fn register_guest(
+    State(shop): State<Arc<Shop>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    body: Bytes,
+) -> Response {
+    const WHAT: &str = "guest registration";
+    if !shop.limiter.allow(peer, &headers) {
+        return limited();
+    }
+    let caller = match shop.caller(WHAT, &headers).await {
+        Ok(caller) => caller,
+        Err(e) => return refused(WHAT, e),
+    };
+    let form: RegisterGuestBody = match parse(&body) {
+        Ok(form) => form,
+        Err(e) => return refused(WHAT, e),
+    };
+    let email = match registration_email(&form.email, Some(&form.language)) {
+        Ok(email) => email,
+        Err(e) => return refused(WHAT, e),
+    };
+    shop.mint(WHAT, peer, &headers, &jar, async |client| {
+        let registered = shop
+            .svc
+            .register_guest(&caller, &email, form.password, &form.language, client)
+            .await?;
+        if !registered.email_verified {
+            shop.mail_registered(registered.session.user_id.clone());
+        }
+        Ok(registered.session)
     })
     .await
 }

@@ -22,6 +22,7 @@ mod epic_browser;
 mod exchange;
 mod google_browser;
 mod guest;
+mod guest_account;
 mod hosted_login;
 mod init_router;
 mod last_used;
@@ -1669,26 +1670,24 @@ async fn guest_linking_real_provider_emits_promotion_with_correct_providers() {
     assert_eq!(to_provider, "epic");
 }
 
-/// A guest linking a SECOND guest identity satisfies `outcome == Linked && !had_real`
-/// (guest is excluded from `has_real_identity_tx`, so a guest-only user always
-/// reads `had_real == false`) — only `provider != GUEST` stops this from promoting
-/// a guest to itself. `user.promoted` is durable and 7-day-retained, and a
-/// starter-grant consumer keys off it, so a bogus guest-to-guest promotion is a
-/// self-serve currency exploit, not just a bookkeeping wart.
+/// A guest's identity goes when its user registers, so a link whose ticket was verified just before finds no
+/// owner: it is refused, leaves no row and promotes nobody. `user.promoted` drives a starter grant, so a
+/// guest-to-guest promotion would be a self-serve currency exploit.
 #[tokio::test]
-async fn guest_linking_second_guest_identity_emits_no_promotion() {
+async fn linking_a_guest_identity_that_is_gone_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let guest = svc.create_guest(test_client()).await.unwrap();
     let sub = format!("guest-relink-{}", suffix());
 
-    let outcome = svc.link_identity(&guest.user_id, GUEST, &sub).await.unwrap();
+    let refused = svc.link_identity(&guest.user_id, GUEST, &sub).await.unwrap_err();
     let promoted = promoted_events(&pool, &guest.user_id).await;
+    let identities = svc.store.identity_rows(&guest.user_id).await.unwrap().len();
 
     cleanup_user(&pool, &guest.user_id).await;
 
-    assert_eq!(outcome, store::LinkOutcome::Linked);
-    assert_eq!(promoted, 0, "linking a second guest identity must never promote");
+    assert_eq!(refused.status, opsapi::Status::Unauthorized);
+    assert_eq!((promoted, identities), (0, 1));
 }
 
 /// A user that already holds a non-guest identity (here `dev`, from `register`)

@@ -243,7 +243,8 @@ authz.
 
 `Auth::link` verifies the federated credential first, then `Service::link_identity` refuses an agent
 (`Forbidden`: an agent holds no login of its own), so a bad credential answers its own error before the
-agent refusal. The Epic callback maps that `Forbidden` to `/?epic=error`.
+agent refusal. The Epic callback maps that `Forbidden` to `/?epic=error`. A `guest` credential whose user registered after it was
+verified is `Unauthorized`.
 
 ## Shop session routes
 
@@ -268,6 +269,7 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 | `POST /accounts/session/register` | `email`, `password`, optional `display_name` and `language` (`pl` or `en`) | 200 and the cookie; 400 for any other `language`, `null` and an empty one included; 404 unless `ACCOUNTS_OPEN_REGISTRATION`; 409 for a taken email. A verification mail follows on its own (below) |
 | `POST /accounts/session/login` | `email`, `password` | 200 and the cookie; one 401 for an unknown email and a wrong password |
 | `POST /accounts/session/guest` | `{}` | 200 and the cookie; the guest lives as long as its cookie, no device secret is given |
+| `POST /accounts/session/guest/register` | `email`, `password`, `language` (`pl` or `en`), and the access token as the bearer | 200 and the cookie of a new session of the same user; every refusal leaves the guest and their session as they were (below) |
 | `POST /accounts/session/refresh` | `{}` | 200 and the next cookie; 401 clears it: the only answer that means signed out |
 | `POST /accounts/session/logout` | `{}` | 204, the session ended and the cookie cleared |
 | `POST /accounts/session/password` | `current_password`, `new_password`, and the access token as the bearer | 200 and the cookie of a new session; every other session ends. 400 for a password the rule refuses, 401 for the bearer or a suspended account, 403 for a wrong current password, 409 for an account without a password |
@@ -293,6 +295,35 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
   tag characters inside a name do not hide the email or count as text.
 - A `language` is saved in the new account's customer profile and is the verification mail's; without one the profile has none.
 
+### A guest registers
+
+`POST /accounts/session/guest/register` (`Service::register_guest`) makes a signed-in guest an account and keeps the user id, so
+all that hangs on it stays. In one transaction the guest identities, the personal access tokens, the one-time tokens and every
+session end, the password identity and a new session are made, and `user.promoted` with `to_provider` `password` is appended. The
+profile takes the email and the language; the other fields and the handle stay. An email the guest had confirmed as their contact
+stays confirmed; for any other a verification mail follows as after a registration.
+
+| Status | `err` begins with | Meaning |
+| --- | --- | --- |
+| 400 | `password` | The rule refuses the password |
+| 400 | `not an email address`, `unknown language`, `malformed body` | The form |
+| 401 | `not signed in` | The access token is dead or its user is deleted |
+| 401 | `accounts: account suspended` | |
+| 404 | `registration is not enabled` | `ACCOUNTS_OPEN_REGISTRATION` is off |
+| 409 | `email already registered` | Another account signs in with it |
+| 409 | `not a guest any more` | The user registered or linked a login meanwhile |
+| 429 | `too many requests` | The per-IP bucket, with `Retry-After: 1` |
+| 503 | `sign-in is unavailable`, `try again` | The shop's client is set up wrong, or the token could not be checked |
+
+A server without the route answers 404 too, but not with a `{status, err}` body: an empty one from accounts, the text `not found`
+from the gateway.
+
+- Lock order: the user's advisory lock (as a link and a deletion), the client row, the user row, the user's rows. A password
+  change, a reset, a suspension and every sign-in take those rows in the same order.
+- An access token from before is refused by accounts at once and by the gateway from its next pull of the token state. Until then it
+  can still act, also link a login or create a personal access token, as after a password change.
+- A device secret whose guest registered is a 401 and never makes a user, also when it was verified just before.
+
 ### Reset by mail
 
 - The link in the mail is `<ACCOUNTS_SHOP_BASE_URL>#/reset?token=<43 characters>`, for example
@@ -315,7 +346,7 @@ missing or lacks a grant does not: sign-in answers 503 and logs the setting. `de
 
 - The link in the mail is `<ACCOUNTS_SHOP_BASE_URL>#/verify?token=<43 characters>`, for example
   `https://shop.example/kovan/#/verify?token=...`: the hash route `/verify`, whose page posts the token.
-- The shop's `register` route sends one after the account exists, and a signed-in customer asks for one. The registration
+- The shop's `register` and `guest/register` routes send one after the account exists, and a signed-in customer asks for one. The registration
   neither waits for the mail nor fails with it. The `register` operation, which other hosts use, sends none.
 - A token lives 24 hours and works once. A newer one ends it, and so does every write of the password: a customer who changes
   or resets the password before opening the link asks for a new mail, unless the reset verified the address itself.
