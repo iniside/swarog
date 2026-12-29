@@ -25,18 +25,18 @@ function meOf({ identities = [] }: Answer): Me {
 export const loadMe = async (as?: string) => meOf((await send('GET', '/accounts/me', undefined, as)) as Answer);
 
 /** Sent past `session.authorized`: the session asks while it holds the lock a refresh would wait for. */
-async function askGuest(access: string): Promise<boolean | undefined> {
+async function askWho(access: string): Promise<Me | undefined> {
   try {
     const headers = { 'X-Api-Key': await apiKey(), Authorization: `Bearer ${access}` };
     const response = await fetch('/accounts/me', { headers, credentials: 'omit', signal: AbortSignal.timeout(15_000) });
     const answer = response.ok ? ((await response.json()) as Answer) : undefined;
-    return Array.isArray(answer?.identities) ? meOf(answer).guest : undefined;
+    return Array.isArray(answer?.identities) ? meOf(answer) : undefined;
   } catch {
     return undefined;
   }
 }
 
-export const register = (form: RegisterForm, refused?: (reason: string) => void) => session.register(form, askGuest, refused);
+export const register = (form: RegisterForm, refused?: (reason: string) => void) => session.register(form, askWho, refused);
 
 export interface SessionEntry {
   id: string;

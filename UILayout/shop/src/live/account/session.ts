@@ -40,8 +40,13 @@ export interface RegisterForm {
   language: string;
 }
 
-/** Whether the user of this access token is a guest; undefined when nobody could tell. */
-export type AskGuest = (access: string) => Promise<boolean | undefined>;
+/** Who the user of this access token is; undefined when nobody could tell. */
+export type AskWho = (access: string) => Promise<{ guest: boolean; email?: string } | undefined>;
+
+/** A guest's account turned out to be made by a try nobody had answered: its email, and its password is the one typed then. */
+export interface EarlierTry {
+  email: string;
+}
 
 export interface AccountState {
   status: Status;
@@ -52,7 +57,7 @@ export interface AccountState {
   /** With `registerUnanswered`: the email it was tried with. */
   asked?: string;
   /** This tab has just registered: the customer is told about the mail. */
-  registered?: true | 'guest';
+  registered?: true | 'guest' | EarlierTry;
   /** Grows when the same user got another session: a guest became an account, or the password changed. What is read by person reads again. */
   renewed?: number;
   /** This server has no route for a guest who registers. */
@@ -108,7 +113,7 @@ export function createSession() {
   let token = '';
   let inFlight: Promise<number> | undefined;
   let started = false;
-  /** A guest whose registration nobody answered for. */
+  /** A guest whose registration nobody answered for. Kept while they still look like a guest: the server may carry it out later. */
   let unanswered: { userId: string; email: string } | undefined;
   const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(CHANNEL);
 
@@ -195,21 +200,21 @@ export function createSession() {
     return status;
   }
 
-  function guestRegistered(): number {
+  function guestRegistered(earlier?: string): number {
     unanswered = undefined;
-    state.setState({ registered: 'guest' });
+    state.setState({ registered: earlier === undefined ? 'guest' : { email: earlier } });
     channel?.postMessage('in');
     return 200;
   }
 
   /** The signed-in guest registers, for a caller that holds the lock and has just refreshed. */
-  async function registerGuest({ email, password, language }: RegisterForm, askGuest: AskGuest, refused?: (reason: string) => void): Promise<Registration> {
+  async function registerGuest({ email, password, language }: RegisterForm, askWho: AskWho, refused?: (reason: string) => void): Promise<Registration> {
     const { userId } = state.getState();
     // An earlier try without an answer may have gone through.
-    if (unanswered) {
-      const guest = await askGuest(token);
-      if (guest === false) return guestRegistered();
-      if (guest) unanswered = undefined;
+    const earlier = unanswered?.email;
+    if (earlier !== undefined) {
+      const who = await askWho(token);
+      if (who && !who.guest) return guestRegistered(who.email ?? earlier);
     }
     const answer = await call('guest/register', { email, password, language }, TIMEOUT_MS, token);
     const status = adopt(answer);
@@ -218,11 +223,10 @@ export function createSession() {
       unanswered = { userId, email };
       const renewed = await renew();
       if (renewed === 401) return 'gone';
-      const guest = renewed === 200 ? await askGuest(token) : undefined;
-      if (guest === undefined) return 'unsure';
-      if (!guest) return guestRegistered();
-      unanswered = undefined;
-      return 'kept';
+      const who = renewed === 200 ? await askWho(token) : undefined;
+      if (!who) return 'unsure';
+      if (who.guest) return 'kept';
+      return guestRegistered(earlier !== undefined && who.email?.toLowerCase() !== email.toLowerCase() ? (who.email ?? earlier) : undefined);
     }
     if (status === 404 && !isRefusal(answer.data)) {
       state.setState({ guestsCannotRegister: true });
@@ -230,8 +234,13 @@ export function createSession() {
     }
     const reason = reasonOf(answer);
     refused?.(reason);
-    if (status === 401) await renew();
-    return status === 409 && reason.startsWith('not a guest') ? 'already' : status;
+    const already = status === 409 && reason.startsWith('not a guest');
+    if (status === 401 || (already && earlier !== undefined)) {
+      const renewed = await renew();
+      if (renewed === 401 && earlier !== undefined) return 'gone';
+      if (already) return guestRegistered((await askWho(token))?.email ?? earlier);
+    }
+    return already ? 'already' : status;
   }
 
   /**
@@ -288,11 +297,11 @@ export function createSession() {
      * Registers whoever a refresh says is there: a guest keeps their user, and a new one is made only when the refresh
      * says there is no session and the customer was not shown one. While nobody says who is there nothing is sent.
      */
-    register(form: RegisterForm, askGuest: AskGuest, refused?: (reason: string) => void): Promise<Registration> {
+    register(form: RegisterForm, askWho: AskWho, refused?: (reason: string) => void): Promise<Registration> {
       const owner = state.getState().userId;
       return browserLock(async () => {
         const renewed = await renew();
-        if (renewed === 200) return owner !== '' && state.getState().userId !== owner ? 'ended' : registerGuest(form, askGuest, refused);
+        if (renewed === 200) return owner !== '' && state.getState().userId !== owner ? 'ended' : registerGuest(form, askWho, refused);
         if (renewed !== 401) return renewed;
         if (owner !== '') return state.getState().note === 'registerUnanswered' ? 'gone' : 'ended';
         const { email, password, name, language } = form;

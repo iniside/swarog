@@ -5,6 +5,7 @@ import { Button, buttonClass } from '@kovan/ds/components/Button';
 import { Banner } from '@kovan/ds/components/Feedback';
 import { Input } from '@kovan/ds/components/Field';
 import { useI18n, useText } from '../../i18n/core';
+import { orderEmail } from '../checkout/orderEmail';
 import { SignedOutOnly, useAuthForm } from './Form';
 import type { Refusal } from './Form';
 import { AuthFrame, PasswordInput } from './Frame';
@@ -23,7 +24,9 @@ export function Register() {
   const { status, userId, note, asked, guestsCannotRegister } = useAccount();
   const me = useMe(userId, status === 'signedIn' && !guestsCannotRegister);
   const guest = status === 'signedIn' && me.status === 'ready' && me.data.guest;
-  const [email, setEmail] = useState(() => emailIn(state));
+  const [typed, setTyped] = useState<string | undefined>(() => emailIn(state) || undefined);
+  const { order } = (state ?? {}) as { order?: string };
+  const email = typed ?? (guest ? orderEmail(order) : undefined) ?? '';
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const reason = useRef('');
@@ -34,6 +37,8 @@ export function Register() {
     }),
     send: async () => {
       reason.current = '';
+      // The kept email goes with the registration; the form holds on to it.
+      setTyped(email);
       const answer = await register({ email: email.trim(), password, name: name.trim(), language: lang }, (said) => (reason.current = said));
       if (answer === 'already') me.reload();
       return answer;
@@ -84,7 +89,7 @@ export function Register() {
       <AuthFrame title={text.registerTitle} lead={guest ? text.registerGuestLead : text.registerLead}>
         <form noValidate onSubmit={(event) => void form.submit(event)} className="flex max-w-md flex-col gap-4">
           {form.alert}
-          <Input id="email" name="email" type="email" autoComplete="username" required label={text.email} value={email} error={form.errors.email} onChange={(e) => setEmail(e.target.value)} />
+          <Input id="email" name="email" type="email" autoComplete="username" required label={text.email} value={email} error={form.errors.email} onChange={(e) => setTyped(e.target.value)} />
           <PasswordInput id="password" name="password" autoComplete="new-password" required label={text.password} value={password} error={form.errors.password} onChange={(e) => setPassword(e.target.value)} />
           <ul aria-label={text.rulesLabel} className="flex flex-col gap-1 type-caption">
             {list.map((rule) => (

@@ -145,18 +145,18 @@ describe('what a paid order brings', () => {
     await screen.findByText('You can use them from 29 January 2027.');
   });
 
-  it('a guest reads that they last as long as the visit, with no promise that an account takes them over', async () => {
+  it('a guest reads that they last as long as the visit, and that an account keeps them', async () => {
     serve([brings()], { provider: 'guest' });
     await open();
-    await screen.findByText('You have no account, so these points are yours only while your visit lasts.');
-    expect(screen.queryByRole('link', { name: 'Create an account' })).toBeNull();
+    await screen.findByText('You have no account, so these points are yours only while your visit lasts. Create an account and they stay yours.');
+    expect(screen.getByText('Create an account now and your orders, their returns and your points stay with you.')).toBeTruthy();
   });
 
   it('speaks Polish', async () => {
     serve([brings({ points: 200, taken_back: 120, usable_from: '2027-01-29' })], { provider: 'guest' });
     await open('pl');
     await screen.findByText('To zamówienie daje 200 pkt.');
-    for (const words of ['Odjęte po zwrocie pieniędzy: 120 pkt.', 'Możesz ich użyć od 29 stycznia 2027.', 'Nie masz konta, więc te punkty są twoje tylko do końca tej wizyty.']) expect(screen.getByText(words)).toBeTruthy();
+    for (const words of ['Odjęte po zwrocie pieniędzy: 120 pkt.', 'Możesz ich użyć od 29 stycznia 2027.', 'Nie masz konta, więc te punkty są twoje tylko do końca tej wizyty. Załóż konto, a zostaną z tobą.']) expect(screen.getByText(words)).toBeTruthy();
   });
 });
 

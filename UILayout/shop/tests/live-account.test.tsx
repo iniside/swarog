@@ -44,6 +44,7 @@ function browser() {
       if (!server.valid.has(token)) return refuse(401);
       return json({ contact_email: `${token.split('-')[0]}@example.com`, first_name: '', last_name: '' });
     }
+    if (url === '/accounts/me') return json({ identities: [{ provider: 'password', subject: 'ann@example.com' }] });
     const route = url.replace('/accounts/session/', '');
     // The cookie the request carries is the one held when it is sent.
     const sent = server.cookie;

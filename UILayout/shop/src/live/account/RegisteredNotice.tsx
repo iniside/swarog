@@ -15,6 +15,7 @@ export function RegisteredNotice() {
   const { registered } = useAccount();
   const { pathname } = useLocation();
   const before = useRef(pathname);
+  const earlier = typeof registered === 'object' ? registered : undefined;
   useEffect(() => {
     const from = before.current;
     before.current = pathname;
@@ -27,14 +28,14 @@ export function RegisteredNotice() {
         <Banner
           className="mb-6"
           tone="success"
-          title={text.registeredTitle}
+          title={earlier ? text.registeredEarlierTitle : text.registeredTitle}
           action={
             <Button variant="ghost" size="sm" onClick={() => session.dismissRegistered()}>
               {text.dismiss}
             </Button>
           }
         >
-          {registered === 'guest' ? text.registeredGuestBody : text.registeredBody}
+          {earlier ? text.registeredEarlierBody(earlier.email) : registered === 'guest' ? text.registeredGuestBody : text.registeredBody}
         </Banner>
       )}
     </div>

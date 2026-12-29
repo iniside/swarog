@@ -25,6 +25,7 @@ import { companyIgnored, forgetAttempt, readAttempt, sameOrder, writeAttempt } f
 import type { Attempt } from './attempt';
 import { clearPersonal, dropStreet, setDraft, useDraft } from './draft';
 import type { Draft } from './draft';
+import { keepOrderEmail } from './orderEmail';
 import type { Way } from './PaymentChoice';
 
 /** Why the open payment page of an order was not replaced by one for another method (`api/store`: `METHOD_CHANGE_*`). */
@@ -92,7 +93,7 @@ interface Recipient {
   bookLabel?: string;
 }
 
-/** The longest the way to the payment waits for the address book. */
+/** The longest the way to the payment waits for the address book and the note of the email. */
 const BOOK_MS = 2_000;
 
 /** The order's page in this app, where the provider sends the customer back. */
@@ -191,10 +192,11 @@ async function order(userId: string, shown: Shown): Promise<Outcome> {
       throw error;
     }
     attempt = writeAttempt({ ...attempt, addressed: true });
+    booked = keepOrderEmail(id, to.email, userId);
     const now = useDraft.getState();
     // What was changed while this was sent is not what the order holds, so it stays and is asked about.
     if (session.state.getState().userId === userId && now.address === draft.address && now.locker === draft.locker && now.email === draft.email) clearPersonal();
-    if (to.bookLabel !== undefined) booked = book(to.bookLabel, to.address, userId);
+    if (to.bookLabel !== undefined) booked = Promise.all([booked, book(to.bookLabel, to.address, userId)]);
   } else if (!attempt.addressed) return { kind: 'addressNeeded' };
 
   const outcome = await pay(attempt, userId, id, shown.way);

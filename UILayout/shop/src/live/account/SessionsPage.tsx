@@ -11,6 +11,7 @@ import { pagesText } from './pagesText';
 import { securityText } from './securityText';
 import type { SecurityText } from './securityText';
 import { session, useAccount } from './session';
+import { accountText } from './text';
 import { useList } from './useList';
 import { useMe } from './useMe';
 
@@ -23,6 +24,7 @@ function nameOf(text: SecurityText, entry: SessionEntry) {
 export function SessionsPage() {
   const text = useText(securityText);
   const shared = useText(pagesText);
+  const account = useText(accountText);
   const { date } = useI18n();
   const { sid } = useAccount();
   // A new session of this user, as after a sign-in in another tab, changes the list.
@@ -103,7 +105,7 @@ export function SessionsPage() {
         {ending &&
           (ending.entry.id === sid ? (
             <p>
-              {text.endCurrent} {me.status === 'ready' && me.data.guest && text.endGuest}
+              {text.endCurrent} {me.status !== 'ready' ? account.leaveUnread : me.data.guest && text.endGuest}
             </p>
           ) : (
             <p>{text.endOther(nameOf(text, ending.entry))}</p>

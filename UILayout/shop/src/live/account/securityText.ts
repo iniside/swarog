@@ -18,7 +18,7 @@ const en = {
   endTitle: 'End this session?',
   endOther: (name: string) => `${name} will have to sign in again.`,
   endCurrent: 'You will be signed out of this browser, in every tab.',
-  endGuest: 'You are a guest: after signing out you cannot get back into this account.',
+  endGuest: 'You are a guest: after signing out you cannot get back into this account or to its orders.',
   endFailed: 'We could not end the session. Try again.',
 
   passwordLead: 'A new password ends your other sessions.',
@@ -84,7 +84,7 @@ const pl: typeof en = {
   endTitle: 'Zakończyć tę sesję?',
   endOther: (name: string) => `${name}: trzeba będzie zalogować się ponownie.`,
   endCurrent: 'Wylogujesz się z tej przeglądarki we wszystkich kartach.',
-  endGuest: 'Przeglądasz jako gość: po wylogowaniu nie wrócisz już na to konto.',
+  endGuest: 'Przeglądasz jako gość: po wylogowaniu nie wrócisz już na to konto ani do jego zamówień.',
   endFailed: 'Nie udało się zakończyć sesji. Spróbuj ponownie.',
 
   passwordLead: 'Nowe hasło kończy pozostałe sesje.',

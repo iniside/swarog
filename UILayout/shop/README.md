@@ -47,7 +47,9 @@ To serve the build, start the monolith with `SHOP_APP_DIR` set to the absolute p
 Sign-in and registration (`src/live/account/`) use the server's shop session routes
 (`docs/reference/accounts-oidc.md`); a server without them shows no sign-in link. A signed-in customer has pages for
 their orders, the profile, saved addresses, sessions, the password and deleting the account; `/goodbye` follows a deletion.
-A signed-in guest who registers at `/register` keeps their user (`session.register`); every tab reads again what it shows by person. `/forgot`
+A signed-in guest who registers at `/register` keeps their user (`session.register`); every tab reads again what it shows by person. The page of a guest's order
+offers it (`src/live/GuestOffer.tsx`), with the email typed for that order (`checkout/orderEmail.ts`, in this browser until the guest registers or signs out), and
+signing out as a guest with orders, or when they cannot be read, is asked about first. `/forgot`
 asks for a password reset; `/reset` and `/verify` are where the mailed links lead, and take the token out of the address
 before anything else runs.
 

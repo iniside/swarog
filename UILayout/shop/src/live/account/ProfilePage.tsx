@@ -12,6 +12,7 @@ import { loadProfile, saveProfile } from './profile';
 import type { Details, Profile } from './profile';
 import { clean, isAddress } from './rules';
 import { useAccount } from './session';
+import type { AccountState } from './session';
 
 /** What the customer changed since `before` stays; every other field shows what the server holds. */
 const merge = (now: Details, before: Details, held: Details) =>
@@ -19,7 +20,9 @@ const merge = (now: Details, before: Details, held: Details) =>
 
 export function ProfilePage() {
   const text = useText(pagesText);
-  const profile = useAsync(loadProfile, []);
+  const { verified, renewed } = useAccount();
+  // With what this tab knew when the read began: the form reads again when that has changed meanwhile.
+  const profile = useAsync(async () => ({ asked: { verified, renewed }, loaded: await loadProfile() }), []);
   return (
     <>
       <div className="flex flex-col gap-2">
@@ -27,13 +30,13 @@ export function ProfilePage() {
         <p className="text-muted">{text.profileLead}</p>
       </div>
       <StateView state={profile} reload={profile.reload} skeleton={<Skeleton className="h-64 w-full max-w-xl" label={text.loading} />}>
-        {(loaded) => <ProfileForm loaded={loaded} />}
+        {(read) => <ProfileForm {...read} />}
       </StateView>
     </>
   );
 }
 
-function ProfileForm({ loaded }: { loaded: Profile }) {
+function ProfileForm({ asked, loaded }: { asked: Pick<AccountState, 'verified' | 'renewed'>; loaded: Profile }) {
   const text = useText(pagesText);
   const [details, setDetails] = useState(loaded.details);
   const [done, setDone] = useState(false);
@@ -60,7 +63,7 @@ function ProfileForm({ loaded }: { loaded: Profile }) {
     );
   };
   const { verified, renewed } = useAccount();
-  const seen = useRef({ verified, renewed });
+  const seen = useRef(asked);
   useEffect(() => {
     if (seen.current.verified === verified && seen.current.renewed === renewed) return;
     seen.current = { verified, renewed };

@@ -266,16 +266,6 @@ describe('order and pay', () => {
     expect(sent[3]!.body).toEqual({ provider: 'stripe', return_url: `${location.origin}${location.pathname}#/orders/o1` });
   });
 
-  it('forgets the address once the order holds it, and keeps nothing personal with the order', async () => {
-    open();
-    await press();
-    await gone();
-    expect(app.useDraft.getState()).toEqual({ owner: 'guest1', guest: true, method: 'courier' });
-    const stored = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
-    expect(stored).not.toMatch(/Prosta|ann@example/);
-    expect(app.readAttempt()).toMatchObject({ userId: 'guest1', orderId: 'o1', addressed: true, provider: 'stripe', opened: true });
-  });
-
   it('says in Polish too that pressing means paying', async () => {
     app.useSettings.setState({ lang: 'pl' });
     open();

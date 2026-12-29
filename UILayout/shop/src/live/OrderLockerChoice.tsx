@@ -15,6 +15,7 @@ import { readAttempt, writeAttempt } from './checkout/attempt';
 import type { Attempt } from './checkout/attempt';
 import { ContactFields, EmailField, emailError } from './checkout/ContactFields';
 import { clearPersonal, useDraft } from './checkout/draft';
+import { keepOrderEmail } from './checkout/orderEmail';
 import { LockerCard, LockerSearch } from './checkout/LockerSearch';
 import { lockerText } from './checkout/lockerText';
 import { wasPaid } from './checkout/settle';
@@ -71,6 +72,7 @@ export function OrderLockerChoice({ order, userId, shipment, mine, kept, again }
       }, 'kovan-order');
     },
     saved: () => {
+      void keepOrderEmail(order.id, email, userId);
       if (mine) clearPersonal();
       shipment.forget();
       again();

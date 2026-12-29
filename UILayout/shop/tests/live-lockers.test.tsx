@@ -49,6 +49,7 @@ class Shop {
     if (url === 'config.json') return json({ api_key: 'browser-key' });
     if (url === '/accounts/session/guest') this.user = 'guest1';
     if (url.startsWith('/accounts/session/')) return this.user ? json({ user_id: this.user, token: this.user }) : json({}, 401);
+    if (url === '/accounts/me') return json({ identities: [{ provider: this.user === 'guest1' ? 'guest' : 'password', subject: this.user }] });
     if (url === '/store/products/check') return json([{ product_id: 'a', price: 1000, currency: 'EUR', on_sale: true, available: 9 }]);
     if (url === '/store/delivery-methods') return json(this.methods);
     if (url === '/store/payment-providers') return json([{ provider: 'stripe' }]);
@@ -97,6 +98,7 @@ async function load() {
     ...(await import('../src/live/cart')),
     ...(await import('../src/live/checkout/draft')),
     ...(await import('../src/live/checkout/attempt')),
+    ...(await import('../src/live/checkout/orderEmail')),
     ...(await import('../src/state/settings')),
   };
   modules.useSettings.setState({ lang: 'en' });
@@ -188,7 +190,8 @@ describe('a delivery to a parcel locker', () => {
     await gone();
     expect(shop.made(ADDRESS).map((call) => call.body)).toEqual([{ address: contact, email: 'ann@example.com', language: 'en', locker_code: 'WAW01' }]);
     expect(app.useDraft.getState()).toEqual({ owner: 'guest1', guest: true, method: 'box', toLocker: true });
-    expect(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).not.toMatch(/WAW01|600100200|ann@example/);
+    expect(app.orderEmail('o1')).toBe('ann@example.com');
+    expect(JSON.stringify([{ ...localStorage, [app.ORDER_EMAIL_KEY]: '' }, { ...sessionStorage }])).not.toMatch(/WAW01|600100200|ann@example/);
   });
 
   it('leads back to the choice of a locker when none is picked', async () => {
@@ -519,8 +522,8 @@ const shipmentTo = (code: string | undefined, extra: object = {}) => () =>
   });
 const SHIPMENT = 'GET /shipping/orders/o1/shipment';
 
-async function placed(state = 'pending', method = 'box') {
-  shop.user = 'ann';
+async function placed(state = 'pending', method = 'box', user = 'ann') {
+  shop.user = user;
   shop.orders = [{ id: 'o1', key: 'k', method, total: 1900, state }];
   await act(() => app.session.signIn('login', {}));
   return open('/orders/o1');
@@ -555,6 +558,18 @@ describe('the order page of an order to a locker', () => {
     await waitFor(() => expect(main().queryByRole('heading', { name: MISSING })).toBeNull());
     expect(shop.made(ADDRESS).map((call) => call.body)).toEqual([{ address: contact, email: 'ann@example.com', language: 'en', locker_code: 'WAW01' }]);
     if (state === 'pending') expect(await main().findByRole('button', { name: 'Pay again' })).toBeTruthy();
+  });
+
+  it.each([
+    ['guest1', 'ann@example.com'],
+    ['ann', undefined],
+  ])('keeps the email typed there for registering, of a guest only: %s', async (user, kept) => {
+    await placed('paid', 'box', user);
+    await main().findByRole('heading', { name: MISSING });
+    shop.during = () => (shop.shipment = shipmentTo('WAW01'));
+    await chooseOnPage();
+    await main().findByText('Code: WAW01');
+    await waitFor(() => expect(app.orderEmail('o1')).toBe(kept));
   });
 
   it('does not take no answer for no locker', async () => {

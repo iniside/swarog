@@ -62,6 +62,7 @@ const en = {
   usable: 'You can use them now.',
   usableFrom: (day: string) => `You can use them from ${day}.`,
   guest: 'You have no account, so these points are yours only while your visit lasts.',
+  guestKeep: 'Create an account and they stay yours.',
 };
 
 const pl: typeof en = {
@@ -122,6 +123,7 @@ const pl: typeof en = {
   usable: 'Możesz ich już użyć.',
   usableFrom: (day) => `Możesz ich użyć od ${day}.`,
   guest: 'Nie masz konta, więc te punkty są twoje tylko do końca tej wizyty.',
+  guestKeep: 'Załóż konto, a zostaną z tobą.',
 };
 
 export const loyaltyText = { en, pl };

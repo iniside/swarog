@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from 'react';
+import { Link } from 'react-router';
 import { Button } from '@kovan/ds/components/Button';
 import { Banner, Skeleton } from '@kovan/ds/components/Feedback';
 import type { Standing } from '../../api/contract/account';
@@ -7,16 +8,19 @@ import { MovementRow, NoPoints, PointsView } from '../../features/points/PointsV
 import { useText } from '../../i18n/core';
 import { loyaltyText } from '../../i18n/loyalty';
 import type { Async } from '../../lib/useAsync';
-import { loadPoints, readPointsHistory, usePoints } from '../loyalty';
+import { loadPoints, POINTS_PAGE, readPointsHistory, usePoints } from '../loyalty';
 import { useOrderPages } from '../useOrderPages';
 import { OrderList } from './OrderList';
 import { useAccount } from './session';
+import { useMe } from './useMe';
 
 const reload = () => void loadPoints();
 
 export function PointsPage() {
   const x = useText(loyaltyText);
   const { standing, loading, failed, absent } = usePoints();
+  const { userId, guestsCannotRegister } = useAccount();
+  const me = useMe(userId);
 
   useEffect(() => {
     reload();
@@ -34,6 +38,16 @@ export function PointsPage() {
       <div className="flex max-w-prose flex-col gap-2">
         <h1 className="type-display-lg">{x.title}</h1>
         <p className="text-muted">{x.lead}</p>
+        {me.status === 'ready' && me.data.guest && (
+          <p>
+            {x.guest}{' '}
+            {!guestsCannotRegister && (
+              <Link to="/register" state={{ from: POINTS_PAGE }} className="focus-ring rounded-sm font-semibold underline">
+                {x.guestKeep}
+              </Link>
+            )}
+          </p>
+        )}
       </div>
       <StateView state={state} reload={reload} skeleton={<Skeleton className="h-64 w-full" label={x.loading} />}>
         {(known) => (

@@ -317,6 +317,81 @@ describe('a lost answer', () => {
     expect(server.count(REGISTER)).toBe(1);
   });
 
+  it.each([
+    ['en', 'other@example.com', PASSWORD],
+    ['pl', 'other@example.com', PASSWORD],
+    ['en', 'ann@example.com', 'Another-one-1'],
+  ] as const)('that stays open: a second try, in %s with %s %s, is told which email and password the account has', async (lang, email, password) => {
+    const server = accounts();
+    server.fail[GUEST_REGISTER] = () => {
+      server.promote('ann@example.com');
+      server.fail[REFRESH] = 0;
+      throw new TypeError('timed out');
+    };
+    const router = await registerAsGuest(lang);
+    await alertSays(text(lang).registerUnsureBody);
+    server.fail = {};
+    fill(text(lang).email, email);
+    fill(text(lang).password, password);
+    await press(text(lang).create);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/account'));
+    expect(await screen.findByText(lang === 'en' ? /has the email ann@example.com and the password you typed in that try/ : /ma adres ann@example.com i hasło wpisane w tamtej próbie/)).toBeTruthy();
+    expect(screen.queryByText(/^(Your account is created|Konto założone)$/)).toBeNull();
+    expect(server.count(GUEST_REGISTER)).toBe(1);
+    nowhereStored();
+  });
+
+  it('that the server carries out after the page asked is told of when the second try finds an account', async () => {
+    const server = accounts();
+    server.lose = 'before';
+    const router = await registerAsGuest();
+    await alertSays(text().registerKeptBody);
+    server.fail[GUEST_REGISTER] = () => {
+      server.promote('ann@example.com');
+      return refuseAt(GUEST_REGISTER, 409, 'not a guest any more');
+    };
+    fill('Email', 'other@example.com');
+    await press(text().create);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/account'));
+    expect(await screen.findByText(/has the email ann@example.com/)).toBeTruthy();
+    expect(now()).toMatchObject({ userId: 'guest-1', sid: 'sid-2' });
+  });
+
+  it('after which the second try goes through is told as any other', async () => {
+    const server = accounts();
+    server.lose = 'before';
+    await registerAsGuest();
+    await alertSays(text().registerKeptBody);
+    fill('Email', 'other@example.com');
+    await press(text().create);
+    expect(await screen.findByText(/You are the same customer as before/)).toBeTruthy();
+    expect(now().registered).toBe('guest');
+  });
+
+  it.each(['before the next try', 'under the next try'])('that looked like nothing happened leads to signing in once the session is found dead %s', async (when) => {
+    const server = accounts();
+    server.lose = 'before';
+    await registerAsGuest();
+    await alertSays(text().registerKeptBody);
+    // Only now does the server carry the first try out, and its cookie never came.
+    const late = () => {
+      server.promote('ann@example.com');
+      server.cookie = 'an old one';
+    };
+    if (when === 'before the next try') late();
+    else {
+      server.fail[GUEST_REGISTER] = () => {
+        late();
+        return refuseAt(GUEST_REGISTER, 401, 'not signed in');
+      };
+    }
+    fill('Email', 'other@example.com');
+    await press(text().create);
+    await alertSays(text().maybeRegisteredBody);
+    expect(now()).toMatchObject({ status: 'signedOut', asked: 'ann@example.com' });
+    expect(server.count(REGISTER)).toBe(0);
+  });
+
   it('is forgotten when the guest signs out', async () => {
     const server = accounts();
     app.session.start();
@@ -454,6 +529,29 @@ describe('another tab', () => {
     expect(field('Contact email').value).toBe('ann@example.com');
     expect(field('Last name').value).toBe('Smith');
     expect((screen.getByLabelText('Preferred language', { selector: 'select' }) as HTMLSelectElement).value).toBe('en');
+  });
+
+  it('gives the profile the new answer also while its first read is on its way', async () => {
+    const server = accounts();
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    const { fetch } = globalThis;
+    let first = true;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const response = await fetch(url, init);
+      if (url === '/accounts/customer-profile' && first) {
+        first = false;
+        await held;
+      }
+      return response;
+    });
+    await open('/account/profile');
+    await waitFor(() => expect(first).toBe(false));
+    await quiet();
+    await elsewhere(() => server.promote('ann@example.com'));
+    await act(async () => answer());
+    await waitFor(() => expect(field('Contact email').readOnly).toBe(true));
+    expect(field('Contact email').value).toBe('ann@example.com');
   });
 
   it.each([

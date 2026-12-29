@@ -47,6 +47,7 @@ class Shop {
     if (url === '/accounts/session/email/verification-request') return new Response(null, { status: 202 });
     if (url === '/accounts/session/register' || url === '/accounts/session/login') this.user = String(body.email).split('@')[0]!;
     if (url.startsWith('/accounts/session/')) return this.user ? json({ user_id: this.user, token: `${this.user}-bearer` }) : json({}, 401);
+    if (url === '/accounts/me') return this.user ? json({ identities: [{ provider: 'password', subject: `${this.user}@example.com` }] }) : refuse(401);
     if (url === '/accounts/customer-profile') return json({ contact_email: `${this.user}@example.com`, contact_email_read_only: true, contact_email_verified_at: this.verified.has(this.user) ? '2026-12-22T10:00:00Z' : null });
     if (url === '/companies/mine') return json({ items: [] });
     const role = this.members[this.user];

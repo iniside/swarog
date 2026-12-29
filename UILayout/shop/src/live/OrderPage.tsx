@@ -26,6 +26,7 @@ import { useNetGross } from './CompanyParts';
 import { companyText } from './companyText';
 import { useCartCode } from './useCartPricing';
 import { useDraft } from './checkout/draft';
+import { GuestOffer } from './GuestOffer';
 import { lockerText } from './checkout/lockerText';
 import { isLocker } from './delivery';
 import { OrderLockerChoice } from './OrderLockerChoice';
@@ -117,6 +118,7 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
   const l = useText(loyaltyText);
   const { attempt } = useAttempt();
   const me = useMe(userId);
+  const { guestsCannotRegister } = useAccount();
   const mine = attempt?.orderId === order.id && attempt.userId === userId ? attempt : undefined;
   /** This browser opened the order's payment page: the customer is coming back from it. */
   const back = mine?.opened === true;
@@ -172,12 +174,12 @@ function Shown({ order, userId, read }: { order: LiveOrder; userId: string; read
         </>
       )}
       <Summary order={order} />
-      {points && <OrderPointsLine order={points} note={guest && l.guest} />}
+      {points && <OrderPointsLine order={points} note={guest && (guestsCannotRegister ? l.guest : `${l.guest} ${l.guestKeep}`)} />}
       <History order={order} shipment={shipment.shipment ?? undefined} />
       <Shipment order={order} read={shipment} />
       {paid && <Returns order={order} userId={userId} again={read.again} />}
       {order.state === 'fulfilled' && <OrderReviews order={order} userId={userId} />}
-      {guest && <p className="type-small text-muted">{x.keep(name)}</p>}
+      {guest && <GuestOffer order={order} points={points !== null} />}
       {paid && (
         <Link to="/products" className={buttonClass({ variant: 'secondary' })}>
           {x.shop}

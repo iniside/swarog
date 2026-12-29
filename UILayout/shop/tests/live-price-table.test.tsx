@@ -72,6 +72,7 @@ class Shop {
       return new Response(null, { status: 204 });
     }
     if (url.startsWith('/accounts/session/')) return this.user ? json({ user_id: this.user, token: this.user }) : json({}, 401);
+    if (url === '/accounts/me') return this.user ? json({ identities: [{ provider: 'password', subject: `${this.user}@example.com` }] }) : refuse(401);
     if (url === '/accounts/customer-profile') return json({ contact_email: 'ann@example.com', first_name: 'Ann', last_name: '', phone: '', language: 'en' });
     if (url === '/companies/mine') return json({ items: this.role === 'accountant' ? [] : this.companies });
     if (url === '/companies/memberships') return json({ items: this.companies.map((one) => ({ company: one, role: this.role, order_limit: null })) });
