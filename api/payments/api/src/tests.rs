@@ -90,3 +90,38 @@ fn a_charge_is_read_by_the_words_of_its_states() {
     let asked = serde_json::to_string(&CancelAnswer::Asked(read)).unwrap();
     assert_eq!(asked, format!(r#"{{"asked":{charge}}}"#));
 }
+
+/// No route leads to a schedule, and every call may be repeated: each says what is to be, not by how much it changes.
+#[test]
+fn a_schedule_has_no_route_and_can_be_asked_for_again() {
+    assert!(schedules_rpc::route_bindings().is_empty());
+    let wire = schedules_rpc::wire_ops();
+    let mut methods: Vec<_> = wire.iter().map(|op| op.method).collect();
+    methods.sort();
+    assert_eq!(
+        methods,
+        [
+            "payments.moveSchedule",
+            "payments.schedule",
+            "payments.setScheduleInterval",
+            "payments.setScheduleMethod",
+            "payments.setScheduleState",
+            "payments.startSchedule",
+        ]
+    );
+    assert!(wire.iter().all(|op| op.retry_mode == RetryMode::OnceAfterReconnect));
+}
+
+/// An older process does not tell how many schedules use a method, which is not the same as none.
+#[test]
+fn a_method_is_read_with_and_without_its_schedules() {
+    let old = r#"{"id":"m","brand":"visa","last_four":"4242","expiry_month":2,"expiry_year":2090,"state":"active"}"#;
+    let read: PaymentMethod = serde_json::from_str(old).unwrap();
+    assert_eq!(read.schedules, None);
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
+    let none = PaymentMethod {
+        schedules: Some(0),
+        ..read
+    };
+    assert_eq!(serde_json::to_value(none).unwrap()["schedules"], 0);
+}

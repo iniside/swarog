@@ -172,6 +172,7 @@ async fn secrets_that_do_not_open_are_all_asked_for_again_with_the_reason() {
         kinds: first.kinds.clone(),
         current_setting: first.current_setting.clone(),
         origins_setting: first.origins_setting.clone(),
+        zone_setting: first.zone_setting.clone(),
         open_elsewhere: first.open_elsewhere,
     };
     let page = Page::new(first);

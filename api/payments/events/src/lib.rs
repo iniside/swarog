@@ -3,8 +3,8 @@
 //!
 //! **No event carries card data**, the last four digits included: a consumer asks `payments` for them.
 //!
-//! Evolve additively: a new field needs `#[serde(default)]` or must be `Option`. A new [`MethodChange`] is additive too, as
-//! an older consumer reads it as [`MethodChange::Other`]. Anything else is a new version.
+//! Evolve additively: a new field needs `#[serde(default)]` or must be `Option`. A new [`MethodChange`] or [`ScheduleChange`] is
+//! additive too, as an older consumer reads it as `Other`. Anything else is a new version.
 
 use std::sync::LazyLock;
 
@@ -79,6 +79,59 @@ pub struct ChargeChanged {
 pub static CHARGE_CHANGED: LazyLock<EventType<ChargeChanged>> =
     LazyLock::new(|| define("payments.charge_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
 
+/// A date of a schedule has come. One event per `(schedule_id, period)`. `caller` and `reference` are the words the schedule was started
+/// with: a consumer takes only those of its own. Nothing was charged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeriodDue {
+    pub schedule_id: String,
+    pub caller: String,
+    pub reference: String,
+    pub user_id: String,
+    /// The method the schedule had then.
+    pub method_id: String,
+    pub period: i64,
+    /// The date it was due, as `2027-01-31`: today, or earlier when it could not be told in time.
+    pub day: String,
+    /// How many dates before it were due too and are never told, since the last period told.
+    pub skipped: i64,
+    pub next_day: String,
+    /// The time zone the days are of.
+    pub zone: String,
+}
+
+pub static PERIOD_DUE: LazyLock<EventType<PeriodDue>> =
+    LazyLock::new(|| define("payments.period_due", 1, HistoryPolicy::MinRetention { days: 30 }));
+
+/// What became of the method of a schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleChange {
+    /// It can never be charged again: the schedule tells no period until it is given another one.
+    MethodRemoved,
+    /// Its card has run out: the schedule tells no period until it is given another one or the bank renews it.
+    MethodExpired,
+    /// The bank renewed its card: periods are told again.
+    MethodRenewed,
+    /// A change this process does not know: ask `paymentsapi::Schedules::schedule` for the state.
+    #[serde(other)]
+    Other,
+}
+
+/// A schedule that has not ended lost its method or can use it again. As the changes of a method, these can repeat: a consumer keys on the
+/// event. What the caller changed itself, and the end with the account, are not told.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleChanged {
+    pub schedule_id: String,
+    pub caller: String,
+    pub reference: String,
+    pub user_id: String,
+    pub method_id: String,
+    pub change: ScheduleChange,
+}
+
+pub static SCHEDULE_CHANGED: LazyLock<EventType<ScheduleChanged>> =
+    LazyLock::new(|| define("payments.schedule_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
+
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     let charge = ChargeChanged {
@@ -104,6 +157,36 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 provider: "fake".to_string(),
             })
             .expect("MethodChanged serializes to json"),
+        ),
+        (
+            "payments.period_due",
+            1,
+            serde_json::to_value(PeriodDue {
+                schedule_id: "schedule-1".to_string(),
+                caller: "subscriptions".to_string(),
+                reference: "subscription-1".to_string(),
+                user_id: "user-1".to_string(),
+                method_id: "method-1".to_string(),
+                period: 2,
+                day: "2027-01-31".to_string(),
+                skipped: 0,
+                next_day: "2027-02-28".to_string(),
+                zone: "Europe/Warsaw".to_string(),
+            })
+            .expect("PeriodDue serializes to json"),
+        ),
+        (
+            "payments.schedule_changed",
+            1,
+            serde_json::to_value(ScheduleChanged {
+                schedule_id: "schedule-1".to_string(),
+                caller: "subscriptions".to_string(),
+                reference: "subscription-1".to_string(),
+                user_id: "user-1".to_string(),
+                method_id: "method-1".to_string(),
+                change: ScheduleChange::MethodRemoved,
+            })
+            .expect("ScheduleChanged serializes to json"),
         ),
     ]
 }

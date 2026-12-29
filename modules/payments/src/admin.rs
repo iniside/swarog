@@ -24,6 +24,8 @@ use crate::SECRETS_KEK_ENV;
 
 #[path = "admin_charges.rs"]
 pub(crate) mod charges_page;
+#[path = "admin_schedules.rs"]
+pub(crate) mod schedules_page;
 
 const MODULE: &str = "payments";
 const SECTION: &str = "economy";
@@ -484,11 +486,17 @@ impl PaymentsAdmin {
         let layout = Layout::Stack(contributions.iter().map(|c| c.id.clone()).collect());
         contributions.extend(charges_page::contributions());
         actions.extend(charges_page::actions());
+        contributions.extend(schedules_page::contributions());
+        actions.push(action(
+            schedules_page::SET_ZONE.to_owned(),
+            schedules_page::ZONE.to_owned(),
+        ));
         Manifest {
             module: MODULE.to_owned(),
             sections: Vec::new(),
             entries: vec![
                 charges_page::entry(),
+                schedules_page::entry(),
                 NavEntry {
                     section: SECTION.to_owned(),
                     id: PAGE.to_owned(),
@@ -501,6 +509,7 @@ impl PaymentsAdmin {
             ],
             pages: vec![
                 charges_page::page(),
+                schedules_page::page(),
                 PageDecl {
                     id: PAGE.to_owned(),
                     title: TITLE.to_owned(),
@@ -540,6 +549,9 @@ impl Provider for PaymentsAdmin {
         if let Some(body) = self.charges_panel(&req).await? {
             return Ok(body);
         }
+        if let Some(body) = self.schedules_panel(&req).await? {
+            return Ok(body);
+        }
         let kinds = &self.registry.kinds;
         match kinds.iter().find(|k| secrets_panel(k.name()) == req.contribution) {
             Some(kind) => self.secrets_form(kind).await,
@@ -566,6 +578,9 @@ impl Provider for PaymentsAdmin {
         }
         if req.action == SET_RETURNS {
             return self.set_returns(&req).await;
+        }
+        if req.action == schedules_page::SET_ZONE {
+            return self.set_zone(&req).await;
         }
         if let Some(outcome) = self.charges_action(&req).await? {
             return Ok(outcome);

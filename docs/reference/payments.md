@@ -7,7 +7,7 @@ here: `store` keeps its own providers and secrets ([shop.md](shop.md)).
 
 **What works now.** The module starts, in the monolith and as `cmd/payments-svc`, and answers whether a provider is
 armed. The admin page takes the secrets of the providers, and their webhooks are received. A signed-in person can save a card
-on the page of the provider, see it and remove it, and another module charges it without the person. Two providers are
+on the page of the provider, see it and remove it, and another module charges it without the person and is told when the next period of a schedule is due. Two providers are
 known, the pretended one and Stripe, which only saves and removes cards yet. A charge can be cancelled and not refunded yet.
 
 | Call | What it answers | Wire method |
@@ -16,12 +16,12 @@ known, the pretended one and Stripe, which only saves and removes cards yet. A c
 | `GET /payments/consents/{language}`, without a sign-in | `version`, `language` (`pl`, `en`) and the `text` a person agrees to before a card is saved | `payments.savingConsent` |
 | `POST /payments/savings`, signed in, with `consent_version`, `language`, `return_url` | 201 with `saving_id` and the `url` to send the person to, relative or absolute | `payments.startSaving` |
 | `GET /payments/savings/{id}`, signed in | the caller's saving: `state` (`open`, `saved`, `declined`, `ended`) and the `method` it brought. An open one is asked about at the provider | `payments.saving` |
-| `GET /payments/methods`, signed in | `methods`: the caller's, the newest first, each with `id`, `brand`, `last_four`, expiry and `state` (`active`, `expired`) | `payments.myMethods` |
+| `GET /payments/methods`, signed in | `methods`: the caller's, the newest first, each with `id`, `brand`, `last_four`, expiry, `state` (`active`, `expired`) and `schedules`, how many schedules that have not ended use it. An older process leaves `schedules` out, which never means none | `payments.myMethods` |
 | `DELETE /payments/methods/{id}`, signed in | 204: the method is out of use at once. Again is no error; one of somebody else is a 404 | `payments.removeMethod` |
 | No route, for another module: `paymentsapi::SavedMethods` | the method of an id with owner, provider, `state` (`active`, `expired`, `removed`), brand and last four digits; `None` when there never was one | `payments.savedMethod` |
 
-Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route. Charges have no route:
-see **Charging**.
+Another module asks the first through `paymentsapi::Providers`. The dev storefront role holds the six with a route. Charges and schedules have no route:
+see **Charging** and **Schedules**.
 
 ## Providers
 
@@ -246,6 +246,39 @@ may be ended while the provider does not answer. It is refused when a webhook to
 mark is shown with the charge, before and after the end. Cancelling and ending do nothing when the charge changed since the page was
 drawn.
 
+## Schedules
+
+`modules/payments/src/schedules.rs`, with the counting of the dates in `schedules_schema.rs`. Another module keeps a schedule through
+`paymentsapi::Schedules` and is told when a period is due; **the schedule charges nothing**. What a period costs is the caller's matter.
+
+| Call, each with `caller` and `reference` | What it does |
+|---|---|
+| `payments.startSchedule` with `user_id`, `method_id`, `every` (`unit` `week` or `month`, `count` 1 to 60), `first_day`, `first_period` | Starts one, once per reference. The same start again answers it as it stands now; with other contents `other_contents` |
+| `payments.schedule` | The schedule, or none |
+| `payments.setScheduleState` with `state` | `paused`; `active` again: it keeps its first day and passes over the dates before today; `ended`, for good |
+| `payments.setScheduleMethod` with `method_id` | Gives it another method |
+| `payments.setScheduleInterval` with `every` | The next date is counted from the one before it and is never before today. The first date of all and one that is due stay |
+| `payments.moveSchedule` with `first_day` | The next date, from which the later ones are counted. The number of the period stays |
+
+The answer is `schedule` with `next_day`, `period` (the number the next period told will have), `method_state` and `zone`, or why nothing was changed:
+`no_such_schedule`, `no_such_method`, `method_expired`, `account_deleted`, `day_passed` (before today, or a period of that day was told), `ended`.
+Every call can be repeated. An older process gives a 404, which is no answer.
+
+- **`payments.period_due`** is told once per period, in the transaction that sets the next date, with `period`, `day`, `skipped` and `next_day`. The numbers
+  begin with `first_period` and grow by one with each period told.
+- **Dates** are counted from the first day: after 31 January come 28 February and 31 March. They are days in Europe/Warsaw, or in the zone set on
+  **Economy → Schedules**, for all schedules; a day begins there at its own midnight, whatever the clock does.
+- **After a stop** over several dates the latest is told and the ones before it are counted, in `skipped` of the event and in all at the schedule. The
+  dates a pause or a change passes over are not counted.
+- **Without a method that can be charged** no period is told. `payments.schedule_changed` tells `method_removed`, `method_expired` and
+  `method_renewed` for each schedule that has not ended, in the transaction that changes the method. With another method, or the renewed card, the
+  latest date that is due is told within seconds, with its own `day`, however long ago that was: a caller that does not want it any more leaves it.
+- **To skip a period** the caller lets it come and does nothing, or moves the schedule.
+- **A deleted account** ends its schedules, without an event of their own.
+
+**The page Economy → Schedules** (`modules/payments/src/admin_schedules.rs`) lists them, active ones that lost their method first, 100 at most. It changes
+only the time zone: a schedule is changed where it was made.
+
 ## Webhooks
 
 A provider posts to `/payments/webhooks/{provider}`, a route without a key or a user, at most 256 KiB long
@@ -288,6 +321,6 @@ admin-svc dial it. `/readyz` turns red when a job of the module ends by itself.
 
 Schema `payments` (`modules/payments/src/schema.rs`): `secrets` (all secrets of one provider in one
 sealed value, with their account and mode), `settings` (a JSON value per name), both changed by version and with who changed them last,
-`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
+`customers`, `savings`, `methods`, `consents` (`modules/payments/src/savings_schema.rs`; a consent keeps the whole text), `removal_tries`, `given_up_removals`, `charges` (`modules/payments/src/charges_schema.rs`), `schedules` (`modules/payments/src/schedules_schema.rs`), `webhook_facts` (see **Webhooks**), `fake_*` (what the pretended provider knows, `modules/payments/src/fake_schema.rs`), and
 `purged_users`, the mark `user.deleted` leaves under the account's lock. A writer that keeps something for an account takes
 that lock and checks the mark first.

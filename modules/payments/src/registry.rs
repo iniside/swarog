@@ -21,6 +21,9 @@ pub(crate) const CURRENT_PROVIDER: &str = "current_provider";
 /// The setting with the origins a person may be sent back to, a list of `scheme://host[:port]`.
 pub(crate) const RETURN_ORIGINS: &str = "return_origins";
 
+/// The setting with the time zone the days of the schedules are of.
+const SCHEDULE_ZONE: &str = "schedule_zone";
+
 /// One of the secrets a provider needs. All of them are kept or none.
 pub(crate) struct SecretField {
     pub name: &'static str,
@@ -80,6 +83,7 @@ pub(crate) struct Registry {
     pub(crate) kinds: Vec<Arc<dyn Kind>>,
     pub(crate) current_setting: String,
     pub(crate) origins_setting: String,
+    pub(crate) zone_setting: String,
     pub(crate) open_elsewhere: &'static str,
 }
 
@@ -96,6 +100,7 @@ impl Registry {
             kek,
             current_setting: CURRENT_PROVIDER.to_owned(),
             origins_setting: RETURN_ORIGINS.to_owned(),
+            zone_setting: SCHEDULE_ZONE.to_owned(),
             open_elsewhere: OPEN_ELSEWHERE_SQL,
         }
     }

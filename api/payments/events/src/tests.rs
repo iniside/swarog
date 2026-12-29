@@ -1,14 +1,17 @@
 use bus::HistoryPolicy;
 use serde_json::json;
 
-use crate::{golden_samples, ChargeChanged, MethodChange, MethodChanged, CHARGE_CHANGED, METHOD_CHANGED};
+use crate::{
+    golden_samples, ChargeChanged, MethodChange, MethodChanged, PeriodDue, ScheduleChange, ScheduleChanged,
+    CHARGE_CHANGED, METHOD_CHANGED, PERIOD_DUE, SCHEDULE_CHANGED,
+};
 
 #[test]
 fn a_changed_method_is_told_in_ids_and_words_only() {
     let contract = *METHOD_CHANGED.contract();
     assert_eq!((contract.topic, contract.version), ("payments.method_changed", 1));
     assert_eq!(contract.history, HistoryPolicy::MinRetention { days: 30 });
-    let [_, (topic, 1, sample)] = &golden_samples()[..] else {
+    let [_, (topic, 1, sample), ..] = &golden_samples()[..] else {
         panic!("one sample per topic")
     };
     assert_eq!(*topic, contract.topic);
@@ -54,5 +57,39 @@ fn a_changed_charge_names_its_caller_and_every_change_has_a_word() {
         told["change"] = json!(change);
         let read: ChargeChanged = serde_json::from_value(told.clone()).unwrap();
         assert_eq!(serde_json::to_value(read).unwrap(), told);
+    }
+}
+
+#[test]
+fn a_period_names_the_caller_its_reference_and_its_day() {
+    let contract = *PERIOD_DUE.contract();
+    assert_eq!((contract.topic, contract.version), ("payments.period_due", 1));
+    assert_eq!(contract.history, HistoryPolicy::MinRetention { days: 30 });
+    let (topic, _, sample) = &golden_samples()[2];
+    assert_eq!(*topic, contract.topic);
+    let wire = json!({
+        "schedule_id": "schedule-1", "caller": "subscriptions", "reference": "subscription-1", "user_id": "user-1",
+        "method_id": "method-1", "period": 2, "day": "2027-01-31", "skipped": 0, "next_day": "2027-02-28",
+        "zone": "Europe/Warsaw",
+    });
+    assert_eq!(*sample, wire);
+    assert_eq!(serde_json::from_value::<PeriodDue>(wire).unwrap().period, 2);
+}
+
+#[test]
+fn a_schedule_that_lost_its_method_is_told_with_a_word_an_older_reader_takes_too() {
+    let contract = *SCHEDULE_CHANGED.contract();
+    assert_eq!((contract.topic, contract.version), ("payments.schedule_changed", 1));
+    let (topic, _, sample) = &golden_samples()[3];
+    assert_eq!(*topic, contract.topic);
+    for (word, change) in [
+        ("method_removed", ScheduleChange::MethodRemoved),
+        ("method_expired", ScheduleChange::MethodExpired),
+        ("method_renewed", ScheduleChange::MethodRenewed),
+        ("of a later version", ScheduleChange::Other),
+    ] {
+        let mut told = sample.clone();
+        told["change"] = json!(word);
+        assert_eq!(serde_json::from_value::<ScheduleChanged>(told).unwrap().change, change);
     }
 }

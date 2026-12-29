@@ -20,6 +20,7 @@ use crate::pretended::Pretended;
 use crate::registry::tests::{account, kek, set, KEK_A};
 use crate::registry::{Kind, NoAccount, Registry, SecretField};
 use crate::removals::Removals;
+use crate::schedules::Scheduling;
 use crate::secrets::{save_secrets, Saved, SealedSet, OPEN_ELSEWHERE_SQL};
 use crate::settings::save_setting;
 use crate::test_support::{migrated, unique};
@@ -214,6 +215,7 @@ pub(crate) async fn world_of(pool: &PgPool, inner: Arc<dyn PaymentProvider>) -> 
         })],
         current_setting: unique(pool).await,
         origins_setting: unique(pool).await,
+        zone_setting: unique(pool).await,
         ..Registry::built_in(pool.clone(), Some(kek(KEK_A)))
     };
     for (setting, value) in [
@@ -240,6 +242,14 @@ pub(crate) async fn world_of(pool: &PgPool, inner: Arc<dyn PaymentProvider>) -> 
 }
 
 impl World {
+    pub(crate) fn scheduling(&self) -> Scheduling {
+        Scheduling::new(self.savings.registry.clone(), self.savings.bus.clone())
+    }
+
+    pub(crate) fn registry(&self) -> Arc<Registry> {
+        self.savings.registry.clone()
+    }
+
     /// Enters a key of the test account `id` over the version `seen`.
     pub(crate) async fn save_key(&self, id: &str, seen: Option<i64>) -> Saved {
         let set = set(account(id, Mode::Test), &["key"]);

@@ -15,8 +15,8 @@ use controlplane::{ControlPlane, InvokeCall, InvokeOutcome, PanelQuery};
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
 use paymentsapi::{
-    CancelAnswer, ChargeAnswer, ChargeState, Charges, HeldMethodState, Methods, NewCharge, ProviderStatus, Providers,
-    SavedMethods, SavingState, GUEST_ACCOUNT,
+    CancelAnswer, ChargeAnswer, ChargeState, Charges, HeldMethodState, Interval, IntervalUnit, Methods, NewCharge,
+    NewSchedule, ProviderStatus, Providers, SavedMethods, SavingState, ScheduleAnswer, Schedules, GUEST_ACCOUNT,
 };
 
 const KEY: &str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
@@ -208,12 +208,14 @@ async fn payments_svc_boots_alone_with_and_without_its_key_and_marks_a_deleted_a
         if key.is_some() {
             let method = a_method_is_saved(caller.clone(), &pool, http_port).await;
             a_method_is_charged(&ctx, method.clone(), &pool, &svc).await;
+            a_period_is_told(&ctx, method.clone(), &pool).await;
             a_method_is_removed(caller, method, &pool).await;
             delete_account(&pool, BOB).await;
             wait_marked(&pool, &[ANN, BOB], &svc).await;
             // Her charge waits for her, and her customer goes only when it is cancelled.
             delete_account(&pool, CAT).await;
             wait_for(&pool, "SELECT state = 'removed' FROM payments.customers").await;
+            wait_for(&pool, "SELECT state = 'ended' FROM payments.schedules").await;
         }
     }
 
@@ -423,6 +425,46 @@ async fn a_method_is_charged(ctx: &Context, method: String, pool: &sqlx::PgPool,
     )
     .await;
     wait_taken(pool, svc).await;
+}
+
+/// Another module's process starts a schedule over the edge, and the job of this one tells the period of today, once.
+async fn a_period_is_told(ctx: &Context, method: String, pool: &sqlx::PgPool) {
+    let schedules = ctx
+        .registry()
+        .try_require::<dyn Schedules>(paymentsapi::schedules_rpc::REGISTRY_KEY)
+        .expect("remote_factories provides the schedules");
+    let read = || schedules.schedule("subscriptions".into(), "one".into());
+    assert_eq!(read().await.unwrap(), None);
+    let today: String = sqlx::query_scalar("SELECT to_char(now() AT TIME ZONE 'Europe/Warsaw', 'YYYY-MM-DD')")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let started = schedules
+        .start_schedule(NewSchedule {
+            caller: "subscriptions".into(),
+            reference: "one".into(),
+            user_id: CAT.into(),
+            method_id: method,
+            every: Interval {
+                unit: IntervalUnit::Month,
+                count: 1,
+            },
+            first_day: today.clone(),
+            first_period: 2,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(started, ScheduleAnswer::Schedule(_)), "{started:?}");
+    wait_for(pool, "SELECT period = 3 FROM payments.schedules").await;
+    let told: Vec<(String, String)> = sqlx::query_as(
+        "SELECT payload->>'period', payload->>'day' FROM asyncevents.events WHERE topic = 'payments.period_due'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(told, [("2".to_owned(), today.clone())]);
+    let read = read().await.unwrap().unwrap();
+    assert_eq!((read.period, read.told_day), (3, Some(today)));
 }
 
 /// Its owner sees and removes it, another module asks for it, and the job has the provider remove it.

@@ -179,7 +179,7 @@ fn money(amount: i64, currency: &str) -> String {
     format!("{}.{:02} {currency}", amount / 100, amount % 100)
 }
 
-fn text(kind: CellKind, value: impl Into<String>) -> Cell {
+pub(super) fn text(kind: CellKind, value: impl Into<String>) -> Cell {
     Cell {
         kind,
         value: value.into(),
@@ -192,18 +192,23 @@ fn text(kind: CellKind, value: impl Into<String>) -> Cell {
     }
 }
 
-fn or_dash(kind: CellKind, value: Option<String>) -> Cell {
+pub(super) fn or_dash(kind: CellKind, value: Option<String>) -> Cell {
     match value.filter(|v| !v.is_empty()) {
         Some(value) => text(kind, value),
         None => text(CellKind::Text, "—"),
     }
 }
 
-fn with(first: Cell, more: Vec<Cell>) -> Cell {
+pub(super) fn with(first: Cell, more: Vec<Cell>) -> Cell {
     Cell { more, ..first }
 }
 
-fn table(columns: &[(&str, &str, CellKind)], rows: Vec<TableRow>, total: Option<u64>, noun: Noun) -> DataTable {
+pub(super) fn table(
+    columns: &[(&str, &str, CellKind)],
+    rows: Vec<TableRow>,
+    total: Option<u64>,
+    noun: Noun,
+) -> DataTable {
     let columns = columns.iter().map(|(key, label, kind)| Column {
         key: (*key).to_owned(),
         label: (*label).to_owned(),

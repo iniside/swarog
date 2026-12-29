@@ -7,13 +7,14 @@ use accountsapi::{Contacts, UserContact};
 use async_trait::async_trait;
 use controlplane::{InvokeCall, Provider};
 use opsapi::{Error, Identity, Status};
-use paymentsapi::{Charges, Methods, NewCharge};
+use paymentsapi::{Charges, Interval, IntervalUnit, Methods, NewCharge, NewSchedule, Schedules};
 
 use crate::admin::{set_secrets, PaymentsAdmin};
 use crate::charges::Charging;
 use crate::fake::{FAKE, WEBHOOK_SECRET};
 use crate::registry::Registry;
 use crate::savings::Savings;
+use crate::schedules::Scheduling;
 
 /// The byte cap the provider applies to every `cp.invoke` input value.
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
@@ -106,6 +107,42 @@ pub fn conformance_charge_key_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_charge_statement_rejected(len: usize) -> bool {
     charge_rejected(len, |charge, text| charge.statement = text)
+}
+
+/// Whether a schedule is refused as invalid once `change` has put a text of `len` bytes into it.
+fn schedule_rejected(len: usize, change: fn(&mut NewSchedule, String)) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let mut schedule = NewSchedule {
+        caller: "store".into(),
+        reference: "subscription".into(),
+        user_id: "00000000-0000-4000-8000-000000000001".into(),
+        method_id: "00000000-0000-4000-8000-000000000002".into(),
+        every: Interval {
+            unit: IntervalUnit::Month,
+            count: 1,
+        },
+        first_day: "2032-01-31".into(),
+        first_period: 1,
+    };
+    change(&mut schedule, "a".repeat(len));
+    let answer = rt.block_on(async {
+        let scheduling = Scheduling::new(dead_registry(), Arc::new(bus::Bus::new()));
+        scheduling.start_schedule(schedule).await
+    });
+    matches!(answer, Err(e) if e.status == Status::Invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_schedule_caller_rejected(len: usize) -> bool {
+    schedule_rejected(len, |schedule, text| schedule.caller = text)
+}
+
+#[doc(hidden)]
+pub fn conformance_schedule_reference_rejected(len: usize) -> bool {
+    schedule_rejected(len, |schedule, text| schedule.reference = text)
 }
 
 /// Starting a saving over an `accounts` that answers Unavailable: an error, never "a guest" or "no verified email".

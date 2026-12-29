@@ -267,6 +267,11 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
             paymentsapi::charges_rpc::describe(),
         ),
         (
+            "paymentsapi::schedules_rpc",
+            paymentsapi::schedules_rpc::route_bindings(),
+            paymentsapi::schedules_rpc::describe(),
+        ),
+        (
             "paymentsapi::saved_methods_rpc",
             paymentsapi::saved_methods_rpc::route_bindings(),
             paymentsapi::saved_methods_rpc::describe(),

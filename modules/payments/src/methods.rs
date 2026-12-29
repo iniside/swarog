@@ -10,6 +10,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::border::{CardLabel, ProviderAccount};
 use crate::facts::Taken;
 use crate::registry::internal;
+use crate::schedules;
 
 /// The columns of [`MethodRow`] from `payments.methods m`. A card is good to the end of its month.
 macro_rules! method_columns {
@@ -23,7 +24,8 @@ pub(crate) use method_columns;
 const LIST_SQL: &str = concat!(
     "SELECT ",
     method_columns!(),
-    " FROM payments.methods m WHERE m.user_id = $1 AND m.state IN ('active', 'expired') ORDER BY m.created_at DESC, m.id"
+    ", (SELECT count(*) FROM payments.schedules s WHERE s.method_id = m.id AND s.state <> 'ended') AS schedules \
+       FROM payments.methods m WHERE m.user_id = $1 AND m.state IN ('active', 'expired') ORDER BY m.created_at DESC, m.id"
 );
 
 const HELD_SQL: &str = concat!(
@@ -83,8 +85,16 @@ impl MethodRow {
             } else {
                 MethodState::Active
             },
+            schedules: None,
         })
     }
+}
+
+#[derive(sqlx::FromRow)]
+struct ListedRow {
+    #[sqlx(flatten)]
+    method: MethodRow,
+    schedules: i64,
 }
 
 #[derive(sqlx::FromRow)]
@@ -108,7 +118,7 @@ pub(crate) fn is_uuid(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
-/// Tells of each method in the transaction that changed it.
+/// Tells of each method, and of the schedules that use it, in the transaction that changed it. The caller holds the person's lock.
 pub(crate) async fn tell(
     bus: &Bus,
     conn: &mut PgConnection,
@@ -123,18 +133,25 @@ pub(crate) async fn tell(
             provider: method.gone_provider,
         };
         bus.emit_tx(AnyTx::new(&mut *conn), &METHOD_CHANGED, &changed).await?;
+        schedules::tell_of_method(bus, &mut *conn, change, &changed.method_id).await?;
     }
     Ok(())
 }
 
 /// The methods of the person, the newest first.
 pub(crate) async fn list(pool: &PgPool, user: &str) -> Result<Vec<PaymentMethod>, Error> {
-    let rows: Vec<MethodRow> = sqlx::query_as(LIST_SQL)
+    let rows: Vec<ListedRow> = sqlx::query_as(LIST_SQL)
         .bind(user)
         .fetch_all(pool)
         .await
         .map_err(internal)?;
-    Ok(rows.into_iter().filter_map(MethodRow::method).collect())
+    let shown = rows.into_iter().filter_map(|row| {
+        Some(PaymentMethod {
+            schedules: Some(row.schedules),
+            ..row.method.method()?
+        })
+    });
+    Ok(shown.collect())
 }
 
 /// Takes a method of the person out of use at once; the provider is asked by `removals`. Again is no error.
@@ -166,8 +183,10 @@ pub(crate) async fn remove(pool: &PgPool, bus: &Bus, user: &str, method: &str) -
     tx.commit().await.map_err(internal)
 }
 
-/// The account was deleted: its methods are out of use and everything of it at a provider waits to be removed there.
+/// The account was deleted: its schedules end, its methods are out of use and everything of it at a provider waits to be removed there.
 pub(crate) async fn forget_person(conn: &mut PgConnection, bus: &Bus, user: &str) -> Result<(), bus::Error> {
+    // First, or each of them would be told that it lost its method.
+    schedules::forget_person(&mut *conn, user).await?;
     let gone: Vec<Gone> = sqlx::query_as(FORGET_SQL)
         .bind(user)
         .fetch_all(&mut *conn)

@@ -22,6 +22,16 @@ const CHARGE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound 
 
 const CHARGE_BASIS: &str = "payments::charges::check caps it as the first statement of Charging::charge, before the database is asked. Its CapCase drives Charges::charge ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
 
+const SCHEDULE_BASIS: &str = "payments::schedules::check caps it as the first statement of Schedules::start_schedule, before the database is asked. Its CapCase drives Schedules::start_schedule ITSELF against a pool that cannot connect, so at the cap it answers Internal and over it Invalid";
+
+const SCHEDULE_LOOKUP_RATIONALE: &str = "a lookup by a trusted caller: only bound as a parameter of the lookup of the one schedule that is read or changed, never stored or echoed; a word no schedule was started with finds none";
+
+const SCHEDULE_PERSON_RATIONALE: &str = "the person and the method a trusted caller names: payments.start_schedule and payments.change_schedule go on only when payments.method_refused finds a kept method with this id and this owner, so only ids payments already holds are ever stored; anything else answers NoSuchMethod";
+
+const SCHEDULE_DAY_RATIONALE: &str = "a fixed shape, not free text: payments::schedules::is_day admits only the ten bytes of a day of the calendar and the call answers Invalid for anything else before any statement; stored as a date";
+
+const SCHEDULE_WORD_RATIONALE: &str = "a closed vocabulary: an enum of paymentsapi whose variants carry nothing, so any other word is refused when the request is read";
+
 const METHOD_ID_RATIONALE: &str = "an opaque uuid: payments::methods::is_uuid admits only the 36-byte shape of hex digits and hyphens and the call answers as for a method nobody has for anything else before any statement; a bound lookup parameter that is never stored";
 
 /// The input policy of the payments operations that take text.
@@ -39,6 +49,10 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
     let charge = |cap| InputPolicy::Validated {
         cap,
         basis: CHARGE_BASIS,
+    };
+    let schedule = |cap| InputPolicy::Validated {
+        cap,
+        basis: SCHEDULE_BASIS,
     };
     let opaque = |rationale| InputPolicy::Opaque { rationale };
     let return_url = InputPolicy::Validated {
@@ -68,6 +82,9 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         wire("payments.charge", "charge.user_id", opaque(CHARGE_PERSON_RATIONALE)),
         wire("payments.chargeByKey", "caller", opaque(CHARGE_LOOKUP_RATIONALE)),
         wire("payments.chargeByKey", "key", opaque(CHARGE_LOOKUP_RATIONALE)),
+        wire("payments.moveSchedule", "caller", opaque(SCHEDULE_LOOKUP_RATIONALE)),
+        wire("payments.moveSchedule", "first_day", opaque(SCHEDULE_DAY_RATIONALE)),
+        wire("payments.moveSchedule", "reference", opaque(SCHEDULE_LOOKUP_RATIONALE)),
         external("payments.removeMethod", "method_id", opaque(METHOD_ID_RATIONALE)),
         row(
             "payments.savedMethod",
@@ -77,6 +94,45 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         ),
         external("payments.saving", "saving_id", opaque(SAVING_ID_RATIONALE)),
         external("payments.savingConsent", "language", opaque(LANGUAGE_RATIONALE)),
+        wire("payments.schedule", "caller", opaque(SCHEDULE_LOOKUP_RATIONALE)),
+        wire("payments.schedule", "reference", opaque(SCHEDULE_LOOKUP_RATIONALE)),
+        wire(
+            "payments.setScheduleInterval",
+            "caller",
+            opaque(SCHEDULE_LOOKUP_RATIONALE),
+        ),
+        wire(
+            "payments.setScheduleInterval",
+            "every.unit",
+            opaque(SCHEDULE_WORD_RATIONALE),
+        ),
+        wire(
+            "payments.setScheduleInterval",
+            "reference",
+            opaque(SCHEDULE_LOOKUP_RATIONALE),
+        ),
+        wire(
+            "payments.setScheduleMethod",
+            "caller",
+            opaque(SCHEDULE_LOOKUP_RATIONALE),
+        ),
+        wire(
+            "payments.setScheduleMethod",
+            "method_id",
+            opaque(SCHEDULE_PERSON_RATIONALE),
+        ),
+        wire(
+            "payments.setScheduleMethod",
+            "reference",
+            opaque(SCHEDULE_LOOKUP_RATIONALE),
+        ),
+        wire("payments.setScheduleState", "caller", opaque(SCHEDULE_LOOKUP_RATIONALE)),
+        wire(
+            "payments.setScheduleState",
+            "reference",
+            opaque(SCHEDULE_LOOKUP_RATIONALE),
+        ),
+        wire("payments.setScheduleState", "state", opaque(SCHEDULE_WORD_RATIONALE)),
         external(
             "payments.startSaving",
             "consent_version",
@@ -84,6 +140,36 @@ pub(crate) fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         ),
         external("payments.startSaving", "language", opaque(LANGUAGE_RATIONALE)),
         external("payments.startSaving", "return_url", return_url),
+        wire(
+            "payments.startSchedule",
+            "schedule.caller",
+            schedule(paymentsapi::MAX_CALLER_BYTES),
+        ),
+        wire(
+            "payments.startSchedule",
+            "schedule.every.unit",
+            opaque(SCHEDULE_WORD_RATIONALE),
+        ),
+        wire(
+            "payments.startSchedule",
+            "schedule.first_day",
+            opaque(SCHEDULE_DAY_RATIONALE),
+        ),
+        wire(
+            "payments.startSchedule",
+            "schedule.method_id",
+            opaque(SCHEDULE_PERSON_RATIONALE),
+        ),
+        wire(
+            "payments.startSchedule",
+            "schedule.reference",
+            schedule(paymentsapi::MAX_REFERENCE_BYTES),
+        ),
+        wire(
+            "payments.startSchedule",
+            "schedule.user_id",
+            opaque(SCHEDULE_PERSON_RATIONALE),
+        ),
     ]
 }
 
@@ -145,6 +231,24 @@ pub(crate) fn entry() -> Entry {
                         credential: None,
                         proves: &[("payments.charge", "charge.statement")],
                         probe: Arc::new(payments::conformance::conformance_charge_statement_rejected),
+                    },
+                    CapCase {
+                        name: "payments schedule caller",
+                        cap: paymentsapi::MAX_CALLER_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.startSchedule", "schedule.caller")],
+                        probe: Arc::new(payments::conformance::conformance_schedule_caller_rejected),
+                    },
+                    CapCase {
+                        name: "payments schedule reference",
+                        cap: paymentsapi::MAX_REFERENCE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("payments.startSchedule", "schedule.reference")],
+                        probe: Arc::new(payments::conformance::conformance_schedule_reference_rejected),
                     },
                     CapCase {
                         name: "cp.invoke payments input value",

@@ -1,6 +1,6 @@
 //! `paymentsapi` — the payments module's pure, transport-free capability contract: whether real money can be
 //! charged here at all, how a person saves, sees and removes a payment method, and how another module charges one
-//! ([`Charges`]). The edge glue lives in `paymentsrpc`.
+//! ([`Charges`]) and is told when the next period is due ([`Schedules`]). The edge glue lives in `paymentsrpc`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -8,8 +8,10 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod charges;
+mod schedules;
 
 pub use charges::*;
+pub use schedules::*;
 
 /// Whether a payment provider is armed: set up with its secrets, so that methods can be saved and charged.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +107,10 @@ pub struct PaymentMethod {
     pub expiry_month: u8,
     pub expiry_year: u16,
     pub state: MethodState,
+    /// How many schedules that have not ended use it. Only [`Methods::my_methods`] tells it, and an older process does not:
+    /// `None` is never "none".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedules: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
