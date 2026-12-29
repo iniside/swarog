@@ -387,7 +387,8 @@ impl PaymentProvider for Charged {
 impl Service {
     /// Called once, before the first request.
     pub(crate) fn connect_payments(&self, charges: Arc<dyn Charges>) -> Result<(), Error> {
-        self.providers.write().map_err(internal)?.internal = Some(Arc::new(Charged(charges.clone())));
+        let provider = Arc::new(Charged(charges.clone()));
+        self.providers.write().map_err(internal)?.answer_inside(provider);
         let _ = self.charges.set(charges);
         Ok(())
     }

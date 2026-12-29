@@ -3,10 +3,9 @@ use std::time::Duration;
 use opsapi::{Error, Status};
 use serde_json::Value;
 use storeapi::{
-    AttentionReason, MismatchState, Order, OrderCardState, OrderState, ProblemChoice, StockDecision, Storefront,
-    GIFT_CARD_CHANGING, GIFT_CARD_NOT_ENOUGH, GIFT_CARD_ORDER_NOT_OPEN, METHOD_CHANGE_STILL_OPEN,
+    AttentionReason, MismatchState, Order, OrderCardState, OrderState, Storefront, GIFT_CARD_CHANGING,
+    GIFT_CARD_NOT_ENOUGH, GIFT_CARD_ORDER_NOT_OPEN, METHOD_CHANGE_STILL_OPEN,
 };
-use storeevents::RefundReason;
 use tokio::task::JoinHandle;
 
 use crate::card_on_order::tests::{
@@ -18,12 +17,12 @@ use crate::order_tests::{available, fed_product, line, own_product, paid_events,
 use crate::partial_refunds::{PartialRefundRequest, RefundLine};
 use crate::payment_methods::tests::{Kit, Placed};
 use crate::tests::unique;
-use crate::{PaidOutcome, VerifiedPayment, VerifiedReversal, FAKE};
+use crate::{PaidOutcome, VerifiedPayment, FAKE};
 
 const PART: i64 = 1_800;
 const DUE: i64 = TOTAL - PART;
 
-async fn pay(k: &Kit, p: &Placed) -> Result<Order, Error> {
+pub(crate) async fn pay(k: &Kit, p: &Placed) -> Result<Order, Error> {
     Storefront::pay_order_with_card(k.svc().as_ref(), p.who.clone(), p.id.clone()).await
 }
 
@@ -39,7 +38,7 @@ async fn order_of(k: &Kit, products: &[&str]) -> Placed {
     Placed { who, id: made.id }
 }
 
-async fn at_provider(k: &Kit, p: &Placed, amount: i64) -> VerifiedPayment {
+pub(crate) async fn at_provider(k: &Kit, p: &Placed, amount: i64) -> VerifiedPayment {
     VerifiedPayment {
         amount,
         ..payment(&k.order(p).await)
@@ -474,7 +473,7 @@ async fn a_lost_session_nobody_can_look_for_keeps_the_hold_until_it_ended() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn no_refund_of_an_order_with_a_card_is_begun_yet() {
+async fn no_partial_refund_of_an_order_with_a_card_is_begun_yet() {
     let Some((k, _)) = with_card(PART).await else { return };
     let (mixed, whole) = (k.placed().await, k.placed().await);
     put(&k, &mixed, CARD).await.unwrap();
@@ -483,8 +482,6 @@ async fn no_refund_of_an_order_with_a_card_is_begun_yet() {
     put(&k, &whole, OTHER).await.unwrap();
     pay(&k, &whole).await.unwrap();
     for p in [&mixed, &whole] {
-        let e = k.svc().request_refund(&p.id).await.unwrap_err();
-        assert!(e.status == Status::Conflict && e.msg.contains("gift card"), "{}", e.msg);
         let part = PartialRefundRequest {
             order_id: p.id.clone(),
             key: unique("r-"),
@@ -496,47 +493,10 @@ async fn no_refund_of_an_order_with_a_card_is_begun_yet() {
             let e: Error = k.svc().request_partial_refund(&part).await.unwrap_err().into();
             assert!(e.status == Status::Conflict && e.msg.contains("gift card"), "{}", e.msg);
         }
-        run(
-            &k,
-            "INSERT INTO store.order_attention (order_id, reason) VALUES ($1, 'out_of_stock')",
-            p,
-        )
-        .await;
-        assert_eq!(k.order(p).await.open_stock_choices, Some(vec![StockDecision::Wait]));
-        let user_id = p.who.user_id().unwrap();
-        let asked = k.svc().choose_on_problem(user_id, &p.id, ProblemChoice::Refund).await;
-        assert_eq!(asked.unwrap_err().status, Status::Conflict);
     }
-    assert_eq!(
-        k.svc().request_auto_refunds_after(Some(Duration::ZERO)).await.unwrap(),
-        0
-    );
     for table in ["partial_refunds", "partial_refund_refusals"] {
         assert_eq!(k.rows(table).await, 0, "{table}: the same request may be taken later");
     }
-    let refunds = "SELECT count(*) FROM store.payment_jobs WHERE kind = 'refund'";
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(refunds).fetch_one(&k.pool).await.unwrap(),
-        0
-    );
-
-    // The provider returned its part without being asked.
-    let returned = VerifiedReversal {
-        order_id: mixed.id.clone(),
-        provider: rest.provider,
-        payment_ref: rest.payment_ref,
-        reversal_ref: "re".into(),
-        reason: RefundReason::Refund,
-    };
-    k.svc().apply_reversal(&returned).await.unwrap();
-    let shown = k.order(&mixed).await;
-    assert_eq!(
-        (shown.state, reasons(&shown)),
-        (OrderState::Refunded, vec![AttentionReason::RefundFailed])
-    );
-    let open = k.svc().open_refund_problems(&mixed.id).await.unwrap().problems;
-    let open: Vec<_> = open.iter().map(|o| (o.kind.as_str(), o.amount)).collect();
-    assert_eq!(open, [("card_kept", Some(PART))]);
     k.close().await;
 }
 

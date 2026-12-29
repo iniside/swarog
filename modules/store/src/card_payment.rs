@@ -128,4 +128,4 @@ impl Service {
 
 #[cfg(test)]
 #[path = "card_payment_tests.rs"]
-mod tests;
+pub(crate) mod tests;

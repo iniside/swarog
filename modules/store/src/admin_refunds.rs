@@ -155,6 +155,15 @@ fn problem_line(p: &RefundProblem) -> String {
         "card_kept" => {
             format!("The provider returned its part of the payment. {amount} paid with a gift card was not given back.")
         }
+        "card_return_refused" => {
+            format!("{amount} of the order was paid with a gift card and cannot be given back to it.")
+        }
+        "card_return_unclear" => format!(
+            "{amount} of the order is to go back to a gift card, and the gift cards do not confirm it. They are asked again."
+        ),
+        "card_not_released" => {
+            format!("A gift card is not on the order any more, but the gift cards say that {amount} was taken off it for good.")
+        }
         other => format!("{other}: {amount}."),
     };
     match p.detail.as_deref().filter(|d| !d.is_empty()) {

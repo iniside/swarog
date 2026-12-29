@@ -208,6 +208,11 @@ pub trait PaymentProvider: Send + Sync {
 
     async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError>;
 
+    /// Whether an accepted `refund` is made, so that nothing is asked before it or after.
+    fn refunds_at_once(&self) -> bool {
+        false
+    }
+
     /// Refunds part of a payment. `idempotency_key` is the store's id of the refund: the provider keeps it with
     /// the refund, and a repeat under it answers the refund it already holds. A refusal binds this request only:
     /// an earlier one under the same id whose answer was lost may still land after it, so a refused repeat does not
@@ -255,8 +260,8 @@ pub(crate) const TAKEOVER_GRACE: Duration = Duration::from_secs(120);
 #[derive(Default)]
 pub(crate) struct Providers {
     by_name: BTreeMap<String, Arc<dyn PaymentProvider>>,
-    /// Answers for the charges of recurring orders, and is no provider a customer can pay at.
-    pub(crate) internal: Option<Arc<dyn PaymentProvider>>,
+    /// Answer for payments another module made, by their reserved names, and are no providers a customer can pay at.
+    internal: BTreeMap<String, Arc<dyn PaymentProvider>>,
 }
 
 impl Providers {
@@ -269,6 +274,10 @@ impl Providers {
         }
         self.by_name.insert(name, provider);
         Ok(())
+    }
+
+    pub(crate) fn answer_inside(&mut self, provider: Arc<dyn PaymentProvider>) {
+        self.internal.insert(provider.name().to_owned(), provider);
     }
 }
 
@@ -440,12 +449,10 @@ impl Service {
         self.providers.read().ok()?.by_name.get(name).cloned()
     }
 
-    /// The provider that answers for a payment or session the store has recorded, the internal one included.
+    /// The provider that answers for a payment or session the store has recorded, the internal ones included.
     pub(crate) fn holder(&self, name: &str) -> Option<Arc<dyn PaymentProvider>> {
-        if name == CHARGED {
-            return self.providers.read().ok()?.internal.clone();
-        }
-        self.provider(name)
+        let inside = self.providers.read().ok()?.internal.get(name).cloned();
+        inside.or_else(|| self.provider(name))
     }
 
     pub fn provider_names(&self) -> Vec<String> {

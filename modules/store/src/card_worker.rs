@@ -105,6 +105,11 @@ const REFUSED_SQL: &str = "\
 UPDATE store.order_cards SET state = 'refused', next_attempt_at = NULL, last_error = $2, updated_at = now() \
  WHERE id = $1 AND state = 'spending'";
 
+/// The store let the card go, and only the operator can tell what the money is for. It is not asked again.
+const NOT_RELEASED_SQL: &str = "\
+UPDATE store.order_cards SET next_attempt_at = NULL, last_error = $2, updated_at = now() \
+ WHERE id = $1 AND state = 'releasing'";
+
 const TELL_AGAIN_SQL: &str = "\
 UPDATE store.order_cards SET next_attempt_at = now() + make_interval(secs => $3), last_error = $4, updated_at = now() \
  WHERE id = $1 AND generation = $2 AND state IN ('releasing', 'spending')";
@@ -179,7 +184,12 @@ impl Service {
                     return Ok(Some(true));
                 }
                 Ok(other) => {
-                    self.record_refused(&card, &other).await?;
+                    let why = match other {
+                        SpendAnswer::Spent { amount } => format!("giftcards spent {amount} of the card"),
+                        SpendAnswer::Released => "giftcards says that the hold was released".to_owned(),
+                        SpendAnswer::NoSuchHold => "giftcards does not know the hold".to_owned(),
+                    };
+                    self.show_operator(REFUSED_SQL, &card, &why).await?;
                     return Ok(Some(true));
                 }
                 Err(e) => e.msg,
@@ -194,7 +204,11 @@ impl Service {
                     self.told(RELEASED_SQL, &card.id).await?;
                     return Ok(Some(true));
                 }
-                Ok(ReleaseAnswer::Spent { amount }) => format!("giftcards says that {amount} of it is spent"),
+                Ok(ReleaseAnswer::Spent { amount }) => {
+                    let why = format!("giftcards says that {amount} of it is spent");
+                    self.show_operator(NOT_RELEASED_SQL, &card, &why).await?;
+                    return Ok(Some(true));
+                }
                 Err(e) => e.msg,
             }
         };
@@ -215,19 +229,14 @@ impl Service {
         Ok(())
     }
 
-    /// The order is paid with a hold that `giftcards` will never spend: an operator sees it among the refund problems.
-    async fn record_refused(&self, card: &ToTell, answer: &SpendAnswer) -> Result<(), Error> {
-        let why = match answer {
-            SpendAnswer::Spent { amount } => format!("giftcards spent {amount} of the card"),
-            SpendAnswer::Released => "giftcards says that the hold was released".to_owned(),
-            SpendAnswer::NoSuchHold => "giftcards does not know the hold".to_owned(),
-        };
-        tracing::error!(order_id = card.order_id, key = card.id, error = %why, "store: a gift card did not pay its part of an order");
+    /// `giftcards` will never end the hold as the order did: an operator sees it among the refund problems.
+    async fn show_operator(&self, sql: &'static str, card: &ToTell, why: &str) -> Result<(), Error> {
+        tracing::error!(order_id = card.order_id, key = card.id, spending = card.spending, error = %why, "store: a gift card and its order do not agree");
         let mut tx = self.pool.begin().await.map_err(internal)?;
         lock_order_on(&mut tx, &card.order_id).await?;
-        sqlx::query(REFUSED_SQL)
+        sqlx::query(sql)
             .bind(&card.id)
-            .bind(&why)
+            .bind(why)
             .execute(&mut *tx)
             .await
             .map_err(internal)?;

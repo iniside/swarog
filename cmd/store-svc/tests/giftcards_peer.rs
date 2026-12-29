@@ -1,4 +1,5 @@
-//! The modules of store-svc against a live edge of `giftcards`: a card is held for an order, released and spent over it. An older
+//! The modules of store-svc against a live edge of `giftcards`: a card is held for an order, released, spent and
+//! given its value back over it. An older
 //! peer or none at all is an error, never a refusal of the card, and stops neither the process nor the shop.
 
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,7 @@ struct Cards {
     asked: Mutex<Vec<NewHold>>,
     released: Mutex<Vec<String>>,
     spent: Mutex<Vec<String>>,
+    returned: Mutex<Vec<(String, i64)>>,
 }
 
 #[async_trait::async_trait]
@@ -39,8 +41,9 @@ impl Holds for Cards {
         Ok(SpendAnswer::Spent { amount: 1_000 })
     }
 
-    async fn give_back(&self, _: String, _: String, _: i64) -> Result<GiveBackAnswer, Error> {
-        unreachable!("nothing is given back here")
+    async fn give_back(&self, key: String, _: String, amount: i64) -> Result<GiveBackAnswer, Error> {
+        self.returned.lock().unwrap().push((key, amount));
+        Ok(GiveBackAnswer::Returned)
     }
 }
 
@@ -128,21 +131,30 @@ async fn store_svc_holds_and_spends_a_card_over_the_edge_and_sells_without_its_g
     shop.put_card_on_order(anna(), order.clone(), CARD.into())
         .await
         .unwrap();
-    let paid = shop.pay_order_with_card(anna(), order).await.unwrap();
+    let paid = shop.pay_order_with_card(anna(), order.clone()).await.unwrap();
     assert_eq!(
         (paid.state, card_of(paid)),
         (OrderState::Paid, (OrderCardState::On, Some(1_000), 0))
     );
     assert!(cards.spent.lock().unwrap().is_empty(), "the worker tells it");
     let key = cards.asked.lock().unwrap().last().unwrap().key.clone();
+    let queued: String = sqlx::query_scalar("SELECT store.queue_refund('giftcards', $1, false)")
+        .bind(&key)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, "queued");
     process.store.start(&process.ctx).await.unwrap();
     let told = async {
-        while !cards.spent.lock().unwrap().contains(&key) {
+        while !cards.spent.lock().unwrap().contains(&key)
+            || shop.get_my_order(anna(), order.clone()).await.unwrap().state != OrderState::Refunded
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
     tokio::time::timeout(Duration::from_secs(20), told).await.unwrap();
     process.store.stop(&process.ctx).await.unwrap();
+    assert_eq!(*cards.returned.lock().unwrap(), [(key, 1_000)]);
 
     let older = peer(None);
     let nobody = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();

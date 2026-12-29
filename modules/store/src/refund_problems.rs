@@ -84,10 +84,22 @@ LANGUAGE sql STABLE AS $fn$
 		SELECT 'card:' || c.id || ':refused', 'card_refused', c.amount, c.currency, c.last_error
 		  FROM store.order_cards c WHERE c.order_id = p_order AND c.state = 'refused'
 		UNION ALL
-		-- The provider returned its part by itself, and nothing gives the part of the card back.
+		-- An older store refunded the order and queued no return for its card: the worker does.
 		SELECT 'card:' || c.id || ':kept', 'card_kept', c.amount, c.currency, NULL
 		  FROM store.order_cards c, o
-		 WHERE c.order_id = o.id AND o.state = 'refunded' AND c.state IN ('held', 'spending', 'spent')
+		 WHERE c.order_id = o.id AND o.state = 'refunded' AND o.paid_provider <> 'giftcards'
+		   AND c.state NOT IN ('asking', 'releasing', 'released')
+		   AND NOT EXISTS (SELECT 1 FROM store.card_returns r WHERE r.order_card_id = c.id)
+		UNION ALL
+		SELECT 'card:' || r.order_card_id || ':return:' || r.part || ':' || r.state,
+		       CASE r.state WHEN 'refused' THEN 'card_return_refused' ELSE 'card_return_unclear' END,
+		       r.amount, r.currency, r.last_error
+		  FROM store.card_returns r WHERE r.order_id = p_order AND r.state IN ('refused', 'unclear')
+		UNION ALL
+		-- Let go by the store, and not asked about any more: giftcards says that it is spent.
+		SELECT 'card:' || c.id || ':not-released', 'card_not_released', c.amount, c.currency, c.last_error
+		  FROM store.order_cards c
+		 WHERE c.order_id = p_order AND c.state = 'releasing' AND c.next_attempt_at IS NULL
 		UNION ALL
 		-- A failed refund is shown until a later one for the same lines was made, or a whole refund is on its way or
 		-- done. A parked one does not hide it: the operator may have settled that before this failure.

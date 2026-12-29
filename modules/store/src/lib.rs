@@ -14,6 +14,7 @@ mod admin;
 mod capabilities;
 mod card_on_order;
 mod card_payment;
+mod card_returns;
 mod card_words;
 mod card_worker;
 mod cart_products;
@@ -516,6 +517,7 @@ impl Module for StoreModule {
             .sql(method_change::SESSION_CLOSINGS_DDL)
             .sql(session_end::SESSION_ENDS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_TABLES_DDL)
+            .sql(card_returns::CARD_RETURNS_TABLES_DDL)
             .sql(charge_returns::FAILED_RETURNS_DDL)
             .sql(refund_problems::REFUND_PROBLEMS_FUNCTIONS_DDL)
             .sql(partial_refunds::PARTIAL_REFUND_FUNCTIONS_DDL)
@@ -554,6 +556,7 @@ impl Module for StoreModule {
             .sql(card_on_order::CARD_ON_ORDER_FUNCTIONS_DDL)
             .sql(card_payment::CARD_PAYMENT_FUNCTIONS_DDL)
             .sql(card_worker::CARD_WORKER_FUNCTIONS_DDL)
+            .sql(card_returns::CARD_RETURNS_FUNCTIONS_DDL)
             .index(
                 "store.payout_missing_due_idx",
                 "CREATE INDEX payout_missing_due_idx ON store.payout_missing (next_attempt_at) \
@@ -590,6 +593,8 @@ impl Module for StoreModule {
             .index(order_cards::ONE_CARD_INDEX, order_cards::ONE_CARD_INDEX_DDL)
             .index(order_cards::ORDER_INDEX, order_cards::ORDER_INDEX_DDL)
             .index(order_cards::DUE_INDEX, order_cards::DUE_INDEX_DDL)
+            .index(card_returns::DUE_INDEX, card_returns::DUE_INDEX_DDL)
+            .index(card_returns::ORDER_INDEX, card_returns::ORDER_INDEX_DDL)
             .index(card_worker::UNWATCHED_INDEX, card_worker::UNWATCHED_INDEX_DDL)
             .index(card_worker::OPEN_EXPIRIES_INDEX, card_worker::OPEN_EXPIRIES_INDEX_DDL)
             .index(
@@ -746,10 +751,11 @@ impl Module for StoreModule {
             ctx.registry()
                 .require::<dyn CompanyDirectory>(companiesapi::company_directory_rpc::REGISTRY_KEY),
         );
-        let _ = svc.holds.set(
+        svc.connect_gift_cards(
             ctx.registry()
                 .require::<dyn Holds>(giftcardsapi::holds_rpc::REGISTRY_KEY),
-        );
+        )
+        .map_err(|e| anyhow::anyhow!(e.msg))?;
         svc.connect_payments(
             ctx.registry()
                 .require::<dyn Charges>(paymentsapi::charges_rpc::REGISTRY_KEY),

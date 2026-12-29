@@ -102,7 +102,7 @@ BEGIN
 		RETURN;
 	END IF;
 
-	-- Not kept under the key: it is refused only until the part of the card can be given back.
+	-- Not kept under the key: it is refused only until a share of the card can be given back.
 	IF v_order.state IN ('paid', 'fulfilled') AND store.card_part(p_order) IS NOT NULL THEN
 		outcome := 'gift_card';
 		RETURN;

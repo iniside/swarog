@@ -35,6 +35,8 @@ pub(crate) enum Goes {
     /// The call does not arrive.
     Away,
     Says(HoldAnswer),
+    /// What a return is answered; nothing goes back.
+    GivesBack(GiveBackAnswer),
 }
 
 #[derive(Default)]
@@ -43,6 +45,8 @@ struct Kept {
     left: HashMap<String, i64>,
     /// What was asked under each key and the answer it has for good; a key released before its hold has no contents.
     holds: HashMap<String, (Option<NewHold>, HoldAnswer)>,
+    /// What went back, by the keys of the hold and of the return.
+    returned: HashMap<(String, String), i64>,
     asked: Vec<String>,
 }
 
@@ -167,8 +171,36 @@ impl Holds for Cards {
         leave(&goes, told)
     }
 
-    async fn give_back(&self, _: String, _: String, _: i64) -> Result<GiveBackAnswer, Error> {
-        unreachable!("nothing is given back to a card yet")
+    async fn give_back(&self, key: String, return_key: String, amount: i64) -> Result<GiveBackAnswer, Error> {
+        let goes = self.arrive("give back")?;
+        if let Goes::GivesBack(answer) = goes {
+            return Ok(answer);
+        }
+        let kept = &mut *self.kept.lock().unwrap();
+        let (card, spent) = match kept.holds.get_mut(&key) {
+            None => return leave(&goes, GiveBackAnswer::NoSuchHold),
+            Some((Some(hold), answer)) => match *answer {
+                HoldAnswer::Held { amount, .. } | HoldAnswer::Spent { amount } => {
+                    *answer = HoldAnswer::Spent { amount };
+                    (hold.card_id.clone(), amount)
+                }
+                _ => return leave(&goes, GiveBackAnswer::Released),
+            },
+            Some(_) => return leave(&goes, GiveBackAnswer::Released),
+        };
+        let of_hold = kept.returned.iter().filter(|((hold, _), _)| *hold == key);
+        let left = spent - of_hold.map(|(_, amount)| amount).sum::<i64>();
+        let told = match kept.returned.get(&(key.clone(), return_key.clone())) {
+            Some(before) if *before == amount => GiveBackAnswer::Returned,
+            Some(_) => GiveBackAnswer::OtherContents,
+            None if amount > left => GiveBackAnswer::TooMuch { left },
+            None => {
+                kept.returned.insert((key, return_key), amount);
+                *kept.left.get_mut(&card).unwrap() += amount;
+                GiveBackAnswer::Returned
+            }
+        };
+        leave(&goes, told)
     }
 }
 
@@ -176,7 +208,7 @@ impl Holds for Cards {
 pub(crate) async fn with_card(left: i64) -> Option<(Kit, Arc<Cards>)> {
     let k = Kit::new().await?;
     let cards = Cards::with(&[(CARD, left), (OTHER, 100_000)]);
-    let _ = k.svc().holds.set(cards.clone());
+    k.svc().connect_gift_cards(cards.clone()).unwrap();
     Some((k, cards))
 }
 

@@ -17,6 +17,7 @@ use crate::catalog::{is_uuid_text, LOCK_EXISTING_SQL};
 use crate::company_approval_fit::{self, misfit, Named, Priced};
 use crate::company_obstacle::Obstacle;
 use crate::delivery::check_key;
+use crate::order_cards::BY_CARD;
 use crate::order_company;
 use crate::order_delivery::{self, OrderDelivery};
 use crate::order_number;
@@ -543,7 +544,10 @@ impl Service {
         let unsendable = recurring && (state == "cancelled" || (state == "pending" && account_gone));
         if fact.currency != currency || fact.amount != worth || another_payment || unsendable {
             // The card of a cancelled order may be released by now, so no later payment makes up its whole amount.
-            let give_back = unsendable || (recurring && state != "pending") || (carded && state == "cancelled");
+            // Beside an order paid wholly by card another payment is one too many, and its customer has no choice about it.
+            let paid_by_card = another_payment && paid_provider.as_deref() == Some(BY_CARD);
+            let give_back =
+                unsendable || paid_by_card || (recurring && state != "pending") || (carded && state == "cancelled");
             keep_mismatch_on(conn, fact, give_back).await?;
             return Ok(PaidOutcome::Mismatch);
         }

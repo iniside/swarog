@@ -5,11 +5,14 @@ use opsapi::Error;
 use sqlx::PgConnection;
 use storeevents::RefundReason;
 
+use crate::card_returns::queue_card_return_on;
+use crate::order_cards::BY_CARD;
 use crate::order_read::event_lines_on;
 use crate::orders::{VerifiedPayment, LOCK_ORDER_PRODUCTS_SQL};
 use crate::partial_refund_worker::lock_order_on;
 use crate::partial_refunds::stop_for_chargeback_on;
 use crate::payments::{PaymentProvider, PaymentStatus, ProviderError, RefundRequest, StatusQuery, VerifiedReversal};
+use crate::recurring_charges::CHARGED;
 use crate::refund_problems::settle_attention_on;
 use crate::returned_payments::in_parts_on;
 use crate::service::{internal, Service};
@@ -20,26 +23,37 @@ pub const AUTO_REFUND_AFTER_ENV: &str = "STORE_AUTO_REFUND_AFTER";
 
 pub(crate) const JOB_LEASE: Duration = Duration::from_secs(60);
 
-/// Whose refunds a pass works on. The charges of `payments` have passes of their own, so one that does not answer delays no
-/// refund at another provider.
+/// Whose refunds a pass works on. The charges of `payments` and the gift cards have passes of their own, so a module that does
+/// not answer delays no refund of another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lane {
     Providers,
     Charges,
+    GiftCards,
 }
 
-/// Whether a row of `provider` is in the lane whose [`Lane::is_charges`] is `$2`.
+/// Whether a row of `provider` is in the lane whose [`Lane::word`] is `$2`.
 macro_rules! in_lane {
     ($provider:literal) => {
-        concat!("(", $provider, " = 'payments') = $2")
+        concat!(
+            "CASE WHEN ",
+            $provider,
+            " IN ('payments', 'giftcards') THEN ",
+            $provider,
+            " ELSE 'providers' END = $2"
+        )
     };
 }
 
 pub(crate) use in_lane;
 
 impl Lane {
-    pub(crate) fn is_charges(self) -> bool {
-        self == Lane::Charges
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Lane::Providers => "providers",
+            Lane::Charges => CHARGED,
+            Lane::GiftCards => BY_CARD,
+        }
     }
 }
 
@@ -161,10 +175,8 @@ BEGIN
 		IF NOT FOUND THEN
 			RETURN 'unknown';
 		END IF;
-	ELSIF store.card_part(v_order) IS NOT NULL THEN
-		-- Nothing gives the part of the card back yet, and a refund of the rest alone would end the order as refunded.
-		RETURN 'gift_card';
 	ELSE
+		-- What a gift card paid beside it goes back once this is made: store.queue_card_return.
 		v_amount := store.payment_amount(v_order, p_provider);
 	END IF;
 
@@ -315,7 +327,7 @@ async fn expire_checkout(provider: &dyn PaymentProvider, job: &ClaimedJob) -> Jo
 
 /// Refused for now, not for good.
 pub(crate) fn paid_with_card() -> Error {
-    Error::conflict("a gift card paid the order or a part of it; the shop cannot refund such an order yet")
+    Error::conflict("a gift card paid the order or a part of it; the shop cannot refund a part of such an order yet")
 }
 
 impl Service {
@@ -355,7 +367,6 @@ impl Service {
             "partial_made" => Err(Error::conflict(
                 "part of this order was already refunded; refund the rest as a partial refund",
             )),
-            "gift_card" => Err(paid_with_card()),
             other => Err(internal(format!("unknown refund outcome {other:?}"))),
         }
     }
@@ -389,7 +400,7 @@ impl Service {
     pub(crate) async fn claim_job_of(&self, lane: Lane) -> Result<Option<ClaimedJob>, Error> {
         let row: Option<JobRow> = sqlx::query_as(CLAIM_JOB_SQL)
             .bind(JOB_LEASE.as_secs_f64())
-            .bind(lane.is_charges())
+            .bind(lane.word())
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;
@@ -427,6 +438,25 @@ impl Service {
                 let (Some(amount), Some(currency)) = (job.amount, job.currency.clone()) else {
                     return JobOutcome::Park("a refund job without its amount".into());
                 };
+                let request = RefundRequest {
+                    order_id: job.order_id.clone(),
+                    payment_ref: job.reference.clone(),
+                    amount,
+                    currency,
+                    idempotency_key: job.id.clone(),
+                };
+                if provider.refunds_at_once() {
+                    return match provider.refund(&request).await {
+                        Ok(reversal_ref) => JobOutcome::Verified(VerifiedReversal {
+                            order_id: request.order_id,
+                            provider: job.provider.clone(),
+                            payment_ref: request.payment_ref,
+                            reversal_ref,
+                            reason: RefundReason::Refund,
+                        }),
+                        Err(e) => failed(e),
+                    };
+                }
                 let query = StatusQuery {
                     order_id: job.order_id.clone(),
                     payment_ref: Some(job.reference.clone()),
@@ -438,13 +468,6 @@ impl Service {
                     Ok(_) => {}
                     Err(e) => return failed(e),
                 }
-                let request = RefundRequest {
-                    order_id: job.order_id.clone(),
-                    payment_ref: job.reference.clone(),
-                    amount,
-                    currency,
-                    idempotency_key: job.id.clone(),
-                };
                 if let Err(e) = provider.refund(&request).await {
                     return failed(e);
                 }
@@ -632,8 +655,9 @@ impl Service {
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
-        if matches!(fact.reason, RefundReason::Chargeback) {
-            stop_for_chargeback_on(&self.bus, conn, &fact.order_id).await?;
+        match fact.reason {
+            RefundReason::Refund => queue_card_return_on(conn, &fact.order_id).await?,
+            RefundReason::Chargeback => stop_for_chargeback_on(&self.bus, conn, &fact.order_id).await?,
         }
         settle_attention_on(conn, &fact.order_id).await?;
         let refunded = storeevents::OrderRefunded {

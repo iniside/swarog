@@ -365,7 +365,7 @@ impl Service {
     pub(crate) async fn claim_partial_refund_of(&self, lane: Lane) -> Result<Option<ClaimedRefund>, Error> {
         let row: Option<ClaimTuple> = sqlx::query_as(CLAIM_SQL)
             .bind(REFUND_LEASE.as_secs_f64())
-            .bind(lane.is_charges())
+            .bind(lane.word())
             .fetch_optional(&self.pool)
             .await
             .map_err(internal)?;

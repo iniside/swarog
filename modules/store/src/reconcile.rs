@@ -146,6 +146,12 @@ impl Service {
         self.give_back(Lane::Charges, max).await
     }
 
+    /// One worker pass over what goes back to gift cards.
+    pub(crate) async fn card_returns_pass(&self, max: usize) -> Result<(), Error> {
+        self.drain_card_returns(max).await?;
+        self.give_back(Lane::GiftCards, max).await
+    }
+
     /// One worker pass over the due payouts and what they leave open. The walks come first, as they wait for nobody.
     pub(crate) async fn payouts_pass(&self, max: usize) -> Result<(), Error> {
         self.walk_payouts(max, WALK_PAGE).await?;
@@ -307,14 +313,15 @@ impl Service {
 
 /// The charges of recurring orders and their refunds have passes of their own beside the others, and so do the payouts, so a
 /// `payments` that does not answer delays no refund, expiry or check of another order, and its payouts delay no charge. The
-/// gift cards have one too, for a `giftcards` that does not answer.
+/// gift cards have two, for a `giftcards` that does not answer: one ends the holds, and one gives back.
 pub(crate) fn spawn_worker(svc: Arc<Service>, stop: watch::Receiver<bool>) -> JoinHandle<()> {
     tokio::spawn(async move {
         tokio::join!(
             every_tick(stop.clone(), || svc.reconcile_pass(WORKER_BATCH)),
             every_tick(stop.clone(), || svc.charges_pass(WORKER_BATCH)),
             every_tick(stop.clone(), || svc.payouts_pass(WORKER_BATCH)),
-            every_tick(stop, || svc.cards_pass(WORKER_BATCH)),
+            every_tick(stop.clone(), || svc.cards_pass(WORKER_BATCH)),
+            every_tick(stop, || svc.card_returns_pass(WORKER_BATCH)),
         );
     })
 }

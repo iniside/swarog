@@ -5,7 +5,6 @@
 use opsapi::Error;
 use storeapi::{MismatchState, MismatchedPayment, ProblemAnswer, ProblemChoice, ProblemRefusal, StockDecision};
 
-use crate::refunds::paid_with_card;
 use crate::service::{internal, Service};
 
 /// `mismatch_returns` keeps a mismatched payment past its `payment_mismatches` row, which goes with the refund.
@@ -50,8 +49,7 @@ LANGUAGE sql STABLE AS $fn$
 	              OR EXISTS (SELECT 1 FROM store.partial_refunds r WHERE r.order_id = o.id AND r.state <> 'failed')
 	              OR EXISTS (SELECT 1 FROM store.returned_payments t
 	                          WHERE t.provider = o.paid_provider AND t.payment_ref = o.payment_ref
-	                            AND (t.state <> 'settled' OR t.outside_amount > 0)) THEN 'refund_begun'
-	            WHEN k.choice = 'refund' AND store.card_part(o.id) IS NOT NULL THEN 'gift_card' END
+	                            AND (t.state <> 'settled' OR t.outside_amount > 0)) THEN 'refund_begun' END
 	  FROM store.orders o
 	 CROSS JOIN (VALUES ('wait'::text), ('refund'::text)) k (choice)
 	  LEFT JOIN store.stock_choices c ON c.order_id = o.id
@@ -231,7 +229,6 @@ impl Service {
                 Ok(ProblemAnswer::Accepted(Box::new(order)))
             }
             "no_order" => Ok(ProblemAnswer::UnknownOrder),
-            "gift_card" => Err(paid_with_card()),
             other => Ok(ProblemAnswer::Refused(parse_refusal(other)?)),
         }
     }
