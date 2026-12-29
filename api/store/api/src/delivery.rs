@@ -48,6 +48,10 @@ pub struct OrderDelivery {
     /// The net amount of `price`; only an order with a `company` has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub net_price: Option<i64>,
+    /// The method's `DeliveryMethod::estimated_days` when the order was made: an estimate, never a promise. Absent
+    /// for an order made before the store kept it, and in a `CompanyApproval`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_days: Option<u32>,
 }
 
 impl DeliveryMethod {

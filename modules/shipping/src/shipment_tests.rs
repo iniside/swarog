@@ -55,6 +55,7 @@ async fn an_unpaid_order_with_an_address_is_answered_without_its_email() {
             cancelled_at: None,
             address: address("Jan"),
             locker: None,
+            parcel: None,
         }
     );
     cleanup(&pool, &id).await;

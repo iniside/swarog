@@ -104,6 +104,11 @@ number, address, and when it was shipped, delivered or cancelled. A time is the 
 so a corrected tracking number moves nothing; a cancel by a refund has the refund's time. It never answers the email. An
 order without an address, another user's and an unknown one are the same `NotFound` (`modules/shipping/src/shipment.rs`).
 
+The optional `parcel` is what the carrier told (**The carrier of a parcel**): `carrier`, `number`, `state`, `estimated_at`, `answered_at`,
+`page_url` and `events`, the newest first, each with `state`, `place` and `at`. It is left out without a parcel of the current number and for a
+parcel that is somebody else's. A state can be old, so it is shown with `answered_at`, the time of the carrier's last answer. The carrier's
+words, an event that has only such a word, and the errors of the questions are never in it.
+
 ### Returns
 
 The owner of a delivered order asks for a return, withdraws it and reads it (`modules/shipping/src/returns.rs`):
@@ -662,6 +667,8 @@ An operator keeps them on Shop → Delivery methods (role operator or admin; `mo
   it as the optional `kind` (`DELIVERY_KIND_LOCKER`), left out for a courier. The price, the free delivery and the quote do not depend on it.
   A word this version does not know is never read as a courier: the method is not listed and a checkout that names it is a 409, the admin
   shows the word as a warning, and an order answers the word as it is.
+- **Days.** An order keeps the estimated days its method had when the order was made in `store.order_delivery_days`; its `delivery` carries them as
+  the optional `estimated_days`, counted from `paid_at`. An order made by an older store has none, and the page then shows no estimate of the shop.
 - **Before a locker method is switched on** every store, shipping and gateway process and the shop page must run this version, and lockers must be
   searchable. An older store would keep the order as one by courier.
 - From the first method that is on in a currency, a checkout in it must name one. A caller that sends none is refused from then on.

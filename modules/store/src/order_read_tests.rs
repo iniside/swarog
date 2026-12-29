@@ -47,6 +47,7 @@ async fn each_listed_order_carries_its_own_number_breakdown_and_time_limit() {
             price: PRICE,
             kind: None,
             net_price: None,
+            estimated_days: Some(2),
         })
     );
     assert_ne!(delivered.number, bare.number);

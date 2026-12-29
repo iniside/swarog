@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize};
 
 mod lockers;
 mod order_problems;
+mod parcels;
 mod returns;
 
 pub use lockers::*;
 pub use order_problems::*;
+pub use parcels::*;
 pub use returns::*;
 
 /// Where a shipment is. On the wire as `"awaiting"`, `"shipped"`, `"delivered"` or
@@ -160,6 +162,10 @@ pub struct OrderShipment {
     /// Absent for a delivery by courier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locker: Option<OrderLocker>,
+    /// The parcel of the current `tracking`. Absent when no carrier is asked about it, when the carrier tells of
+    /// somebody else's parcel under that number, and in the answer of an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parcel: Option<OrderParcel>,
 }
 
 /// What the fulfilling side (`erp`, the admin page) tells shipping and reads back.

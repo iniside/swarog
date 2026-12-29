@@ -96,10 +96,11 @@ fn an_order_shipment_leaves_out_the_times_it_has_not_reached() {
         cancelled_at: None,
         address: Address::default(),
         locker: None,
+        parcel: None,
     };
     let wire = serde_json::to_value(&shipment).unwrap();
     assert!(wire.get("delivered_at").is_none() && wire.get("cancelled_at").is_none());
-    assert!(wire.get("locker").is_none());
+    assert!(wire.get("locker").is_none() && wire.get("parcel").is_none());
     assert_eq!(serde_json::from_value::<OrderShipment>(wire).unwrap(), shipment);
     let to_locker = OrderShipment {
         locker: Some(OrderLocker {
@@ -107,11 +108,47 @@ fn an_order_shipment_leaves_out_the_times_it_has_not_reached() {
             code: "WAW01TEST".into(),
             name: "Test locker".into(),
         }),
-        ..shipment
+        ..shipment.clone()
     };
     let wire = serde_json::to_value(&to_locker).unwrap();
     assert_eq!(wire["locker"]["code"], "WAW01TEST");
     assert_eq!(serde_json::from_value::<OrderShipment>(wire).unwrap(), to_locker);
+
+    let mut followed = OrderShipment {
+        parcel: Some(OrderParcel {
+            carrier: "Test Express".into(),
+            number: "T-1".into(),
+            state: None,
+            estimated_at: None,
+            answered_at: None,
+            page_url: None,
+            events: Vec::new(),
+        }),
+        ..shipment
+    };
+    let wire = serde_json::to_value(&followed).unwrap();
+    assert_eq!(
+        wire["parcel"],
+        json!({"carrier": "Test Express", "number": "T-1", "events": []})
+    );
+    let parcel = followed.parcel.as_mut().unwrap();
+    parcel.state = Some(ParcelState::OutForDelivery);
+    parcel.events.push(OrderParcelEvent {
+        state: ParcelState::OutForDelivery,
+        place: "Łódź".into(),
+        at: "2026-01-03T03:04:05.000006Z".into(),
+    });
+    let wire = serde_json::to_value(&followed).unwrap();
+    assert_eq!(serde_json::from_value::<OrderShipment>(wire).unwrap(), followed);
+}
+
+#[test]
+fn a_parcel_state_is_its_text_on_the_wire() {
+    for state in ParcelState::ALL {
+        assert_eq!(serde_json::to_value(state).unwrap(), json!(state.text()));
+        assert_eq!(ParcelState::parse(state.text()), Some(state));
+    }
+    assert_eq!(ParcelState::parse("lost"), None);
 }
 
 #[test]

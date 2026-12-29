@@ -375,3 +375,39 @@ async fn a_press_that_waited_for_the_first_answers_its_order_though_the_method_c
     assert_eq!(s.orders_of(&r.key).await, 1);
     forget(&pool).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_keeps_the_days_its_method_had_and_an_older_order_has_none() {
+    let Some(pool) = test_pool().await else { return };
+    let _g = DB_LOCK.lock().await;
+    let s = shop(&pool).await;
+    let who = user();
+    let r = request(&s.product, 1, Some(&s.courier), None);
+    let made = s.svc().checkout(who.clone(), r).await.unwrap();
+    assert_eq!(made.delivery.as_ref().unwrap().estimated_days, Some(2));
+    let edited = MethodSettings {
+        estimated_days: 0,
+        ..settings(PRICE)
+    };
+    s.save(&s.courier, Some(1), &edited).await;
+    assert_eq!(s.svc().get_my_order(who.clone(), made.id.clone()).await.unwrap(), made);
+    let r = request(&s.product, 1, Some(&s.courier), None);
+    let same_day = s.svc().checkout(who.clone(), r).await.unwrap();
+    assert_eq!(same_day.delivery.unwrap().estimated_days, Some(0));
+
+    // An order of an older store has its delivery and no row of the days.
+    sqlx::query("DELETE FROM store.order_delivery_days WHERE order_id = $1")
+        .bind(&made.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let older = s
+        .svc()
+        .get_my_order(who, made.id.clone())
+        .await
+        .unwrap()
+        .delivery
+        .unwrap();
+    assert_eq!((older.key, older.estimated_days), (s.courier.clone(), None));
+    forget(&pool).await;
+}

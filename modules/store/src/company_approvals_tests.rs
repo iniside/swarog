@@ -152,6 +152,7 @@ async fn a_request_over_the_limit_keeps_what_the_quote_showed_and_holds_nothing(
             price: 0,
             kind: sent.delivery.as_ref().unwrap().kind.clone(),
             net_price: Some(0),
+            estimated_days: None,
         }),
         total: quote.total,
         net_total: net,

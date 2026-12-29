@@ -74,6 +74,7 @@ fn delivered_by(k: &Kit, id: &str, kind: Option<&str>) {
             price: 0,
             kind: kind.map(str::to_owned),
             net_price: None,
+            estimated_days: None,
         })
     });
 }

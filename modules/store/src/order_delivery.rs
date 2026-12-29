@@ -28,6 +28,15 @@ CREATE TABLE IF NOT EXISTS store.order_delivery_kinds (
 );
 "#;
 
+/// The estimated days of the order's method when the order was made. An order of an older store has no row.
+pub(crate) const ORDER_DELIVERY_DAYS_TABLES_DDL: &str = r#"
+CREATE TABLE IF NOT EXISTS store.order_delivery_days (
+	order_id       text    CONSTRAINT order_delivery_days_pkey PRIMARY KEY
+		REFERENCES store.order_deliveries (order_id) ON DELETE CASCADE,
+	estimated_days integer NOT NULL CHECK (estimated_days BETWEEN 0 AND 90)
+);
+"#;
+
 const METHOD_SQL: &str = "\
 SELECT m.key, m.name_pl, m.name_en, m.price, m.currency, m.free_from, m.estimated_days, k.kind, m.erp_ref, m.active, \
        v.rate_bp \
@@ -42,6 +51,8 @@ WITH delivery AS ( \
   VALUES ($1, $2, $3, $4, $5, $6) \
 ), rated AS ( \
   INSERT INTO store.order_delivery_vat_rates (order_id, rate_bp) SELECT $1, $8::int WHERE $8::int IS NOT NULL \
+), timed AS ( \
+  INSERT INTO store.order_delivery_days (order_id, estimated_days) VALUES ($1, $9) \
 ) \
 INSERT INTO store.order_delivery_kinds (order_id, kind) SELECT $1, $7::text WHERE $7::text IS NOT NULL";
 
@@ -154,6 +165,7 @@ pub(crate) async fn store_on(
         .bind(&delivery.erp_ref)
         .bind(&delivery.method.kind)
         .bind(delivery.vat_rate_bp)
+        .bind(delivery.method.estimated_days as i32)
         .execute(conn)
         .await
         .map_err(internal)?;

@@ -241,6 +241,7 @@ impl ApprovalRow {
                 price,
                 kind: self.delivery_kind,
                 net_price: net_of_delivery((self.delivery_vat_rate_bp, price)),
+                estimated_days: None,
             });
         let decision = match self.verdict.zip(self.decided_at) {
             None => None,

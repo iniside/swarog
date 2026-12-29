@@ -481,6 +481,7 @@ impl Module for StoreModule {
             .sql(delivery::DELIVERY_KIND_FUNCTIONS_DDL)
             .sql(order_delivery::ORDER_DELIVERY_TABLES_DDL)
             .sql(order_delivery::ORDER_DELIVERY_KIND_TABLES_DDL)
+            .sql(order_delivery::ORDER_DELIVERY_DAYS_TABLES_DDL)
             .sql(vat::METHOD_VAT_TABLES_DDL)
             .sql(vat::METHOD_VAT_FUNCTIONS_DDL)
             .sql(vat::ORDER_VAT_TABLES_DDL)

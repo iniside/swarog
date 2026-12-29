@@ -461,6 +461,7 @@ fn wire_types_round_trip() {
             price: 0,
             kind: None,
             net_price: Some(0),
+            estimated_days: Some(2),
         }),
         number: Some("7K3M9QXA".into()),
         lines: vec![OrderLine {

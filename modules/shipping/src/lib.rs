@@ -499,6 +499,8 @@ mod order_mail_text_tests;
 #[cfg(test)]
 mod parcel_delivery_tests;
 #[cfg(test)]
+mod parcel_read_tests;
+#[cfg(test)]
 mod parcel_worker_tests;
 #[cfg(test)]
 mod parcels_tests;

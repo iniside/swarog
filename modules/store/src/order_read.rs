@@ -37,7 +37,7 @@ const ORDERS_SQL: &str = concat!(
     ts!("o.expires_at"),
     " END AS payable_until, n.number, \
        d.method_key AS delivery_key, d.name_pl AS delivery_pl, d.name_en AS delivery_en, d.price AS delivery_price, \
-       dk.kind AS delivery_kind, dv.rate_bp AS delivery_vat_rate_bp, \
+       dk.kind AS delivery_kind, dv.rate_bp AS delivery_vat_rate_bp, dd.estimated_days AS delivery_days, \
        pc.code, pc.percent AS code_percent, pc.taken_off AS code_taken_off, \
        co.company_id, co.name AS company_name, co.tax_number AS company_tax_number, co.line1 AS company_line1, \
        co.line2 AS company_line2, co.postal_code AS company_postal_code, co.city AS company_city, \
@@ -73,6 +73,7 @@ const ORDERS_SQL: &str = concat!(
        LEFT JOIN store.order_deliveries d ON d.order_id = o.id \
        LEFT JOIN store.order_delivery_kinds dk ON dk.order_id = o.id \
        LEFT JOIN store.order_delivery_vat_rates dv ON dv.order_id = o.id \
+       LEFT JOIN store.order_delivery_days dd ON dd.order_id = o.id \
        LEFT JOIN store.order_companies co ON co.order_id = o.id \
        LEFT JOIN store.company_approval_orders ao ON ao.order_id = o.id \
        LEFT JOIN store.order_promo_codes pc ON pc.order_id = o.id \
@@ -129,6 +130,7 @@ struct OrderRow {
     delivery_price: Option<i64>,
     delivery_kind: Option<String>,
     delivery_vat_rate_bp: Option<i32>,
+    delivery_days: Option<i32>,
     code: Option<String>,
     code_percent: Option<i32>,
     code_taken_off: Option<i64>,
@@ -293,6 +295,7 @@ async fn load_orders_on(conn: &mut PgConnection, order_ids: &[&str]) -> Result<V
                 price,
                 kind: row.delivery_kind,
                 net_price: delivery_net,
+                estimated_days: row.delivery_days.map(|days| days.max(0) as u32),
             });
         let code = row.code.zip(row.code_percent).zip(row.code_taken_off);
         let code = code.map(|((code, percent), taken_off)| OrderCode {

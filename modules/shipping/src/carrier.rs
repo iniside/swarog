@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+pub(crate) use shippingapi::ParcelState;
 use sqlx::PgPool;
 use url::Url;
 
@@ -30,53 +31,6 @@ const MAX_KEY_BYTES: usize = 128;
 /// Characters kept of a carrier's word, a place and an error.
 pub(crate) const MAX_TEXT_CHARS: usize = 300;
 const MAX_PAGE_BYTES: usize = 2048;
-
-/// Where a parcel is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ParcelState {
-    /// The carrier knows the number and has no parcel yet.
-    Registered,
-    Accepted,
-    InTransit,
-    OutForDelivery,
-    ReadyToCollect,
-    Delivered,
-    AttemptFailed,
-    Returning,
-    Returned,
-}
-
-impl ParcelState {
-    pub(crate) const ALL: [ParcelState; 9] = [
-        ParcelState::Registered,
-        ParcelState::Accepted,
-        ParcelState::InTransit,
-        ParcelState::OutForDelivery,
-        ParcelState::ReadyToCollect,
-        ParcelState::Delivered,
-        ParcelState::AttemptFailed,
-        ParcelState::Returning,
-        ParcelState::Returned,
-    ];
-
-    pub(crate) fn text(self) -> &'static str {
-        match self {
-            ParcelState::Registered => "registered",
-            ParcelState::Accepted => "accepted",
-            ParcelState::InTransit => "in_transit",
-            ParcelState::OutForDelivery => "out_for_delivery",
-            ParcelState::ReadyToCollect => "ready_to_collect",
-            ParcelState::Delivered => "delivered",
-            ParcelState::AttemptFailed => "attempt_failed",
-            ParcelState::Returning => "returning",
-            ParcelState::Returned => "returned",
-        }
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<ParcelState> {
-        ParcelState::ALL.into_iter().find(|state| state.text() == text)
-    }
-}
 
 /// One thing that happened to a parcel.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,7 +1,8 @@
 //! The owner's read of one order's shipment.
 
 use opsapi::{Error, Identity};
-use shippingapi::{Address, OrderLocker, OrderShipment};
+use shippingapi::{Address, OrderLocker, OrderParcel, OrderShipment};
+use sqlx::types::Json;
 
 use crate::service::{caller, internal, is_uuid_text, parse_status, Service};
 
@@ -25,6 +26,24 @@ macro_rules! first_record {
     };
 }
 
+// The keys are those of `OrderParcel`. An event without a state is known only by the carrier's word, which is for the
+// operator.
+macro_rules! parcel {
+    () => {
+        concat!(
+            "CASE WHEN p.id IS NOT NULL THEN json_build_object(\
+               'carrier', p.carrier, 'number', p.tracking, 'state', p.state, 'page_url', p.page_url, 'estimated_at', ",
+            ts!("p.estimated_at"),
+            ", 'answered_at', ",
+            ts!("p.answered_at"),
+            ", 'events', COALESCE((SELECT json_agg(json_build_object('state', e.state, 'place', e.place, 'at', ",
+            ts!("e.happened_at"),
+            ") ORDER BY e.happened_at DESC, e.seq DESC) \
+                   FROM shipping.parcel_events e WHERE e.parcel_id = p.id AND e.state IS NOT NULL), '[]')) END"
+        )
+    };
+}
+
 // A refund cancels without a record, and a later tracking correction adds one: LEAST keeps the refund's time.
 const MY_SHIPMENT_SQL: &str = concat!(
     "SELECT s.status, s.tracking, ",
@@ -37,11 +56,15 @@ const MY_SHIPMENT_SQL: &str = concat!(
         first_record!("cancelled"),
         "), f.refunded_at) END"
     )),
-    ", a.recipient, a.line1, a.line2, a.postal_code, a.city, a.country, a.phone, l.carrier, l.code, l.name \
+    ", a.recipient, a.line1, a.line2, a.postal_code, a.city, a.country, a.phone, l.carrier, l.code, l.name, ",
+    parcel!(),
+    " \
        FROM shipping.shipments s \
        JOIN shipping.addresses a ON a.order_id = s.order_id \
        LEFT JOIN shipping.order_lockers l ON l.order_id = s.order_id \
        LEFT JOIN shipping.order_facts f ON f.order_id = s.order_id \
+       LEFT JOIN shipping.parcels p ON p.order_id = s.order_id AND p.replaced_at IS NULL \
+                                   AND p.tracking = s.tracking AND p.doubted_at IS NULL \
       WHERE s.order_id = $1 AND s.user_id = $2"
 );
 
@@ -61,6 +84,7 @@ type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<Json<OrderParcel>>,
 );
 
 impl Service {
@@ -92,6 +116,7 @@ impl Service {
             carrier,
             code,
             name,
+            parcel,
         ) = row.ok_or_else(missing)?;
         Ok(OrderShipment {
             order_id,
@@ -113,6 +138,7 @@ impl Service {
                 .zip(code)
                 .zip(name)
                 .map(|((carrier, code), name)| OrderLocker { carrier, code, name }),
+            parcel: parcel.map(|Json(parcel)| parcel),
         })
     }
 }

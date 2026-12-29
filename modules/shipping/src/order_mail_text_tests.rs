@@ -41,6 +41,7 @@ pub(crate) fn paid_order(id: &str, user_id: &str) -> Order {
             price: 1_500,
             kind: None,
             net_price: None,
+            estimated_days: None,
         }),
         number: Some("KV-1024".into()),
         attention: Vec::new(),
